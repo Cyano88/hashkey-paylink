@@ -153,3 +153,19 @@ assert.equal(bankRouting.body.total,undefined)
 assert.equal(bankRouting.body.rows.find(r=>r.network==='arc').balance,null)
 assert.equal(bankRouting.body.rows.find(r=>r.network==='base').balance,2.5)
 console.log('PASS bank routing excludes Ethereum reads, includes Polygon, and isolates failed sources without publishing a partial total')
+
+const slowNetworkHandler = createPocketBalancesHandler({
+  verifyUser: async () => ({ userId: 'slow-network-fixture' }),
+  readLink: async key => {
+    const chain = key.split(':').at(-1)
+    if (chain !== 'base' && chain !== 'solana') return null
+    return { chain, purpose: 'payment', circleWalletAddress: chain, circleWalletId: chain, updatedAt: 1 }
+  },
+  readBalance: async network => network === 'solana' ? new Promise(() => {}) : 31.884657,
+})
+const partial = await request(slowNetworkHandler)
+assert.equal(isPocketBalancesReadData(partial.body), true)
+assert.equal(partial.body.totalComplete, false)
+assert.deepEqual(partial.body.unavailableNetworks, ['solana'])
+assert.equal(partial.body.rows.find(row => row.key === 'base').balance, 31.884657)
+console.log('PASS stalled network retains its own error while current Base USDC reaches the client.')

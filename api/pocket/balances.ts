@@ -180,7 +180,13 @@ export function createPocketBalancesHandler(dependencies: PocketBalancesHandlerD
         }
         try {
           if (network !== 'solana') links[network] = link
-          const display = dependencies.readDisplayBalance ? await dependencies.readDisplayBalance(link, () => dependencies.readBalance(network, link.circleWalletAddress, true), req.query?.refresh === '1') : { balance: await dependencies.readBalance(network, link.circleWalletAddress, req.query?.refresh === '1'), observedAt: Date.now() }
+          // Return completed networks before the mobile snapshot deadline. A late
+          // provider read still fills the shared provider cache for the next refresh.
+          const fresh = req.query?.refresh === '1'
+          const read = dependencies.readDisplayBalance
+            ? dependencies.readDisplayBalance(link, () => dependencies.readBalance(network, link.circleWalletAddress, true), fresh)
+            : dependencies.readBalance(network, link.circleWalletAddress, fresh).then(balance => ({ balance, observedAt: Date.now() }))
+          const display = await withTimeout(read, LABELS[network], 4_500)
           const balance = display.balance
           if (!Number.isFinite(balance) || balance < 0) throw new Error('Balance reader returned an invalid amount.')
           return { key: network, label: LABELS[network], balance, status: 'ok', walletRevision, observedAt: display.observedAt, ...('usdt' in display && typeof display.usdt === 'number' && Number.isFinite(display.usdt) && display.usdt >= 0 ? {usdt:display.usdt} : {}) }
