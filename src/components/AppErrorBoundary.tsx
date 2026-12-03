@@ -19,7 +19,7 @@ export default class AppErrorBoundary extends React.Component<{ children: ReactN
         <HashPayLinkCheckoutBrand/>
         <section className="rounded-3xl border border-gray-200 p-6 text-center">
           <h1 className="text-xl font-semibold">Checkout could not load</h1>
-          <p className="mt-3 text-sm leading-6 text-gray-500">Check your connection and reload to continue.</p>
+          <p className="mt-3 text-sm leading-6 text-gray-500">Reload this checkout to try again.</p>
           <button type="button" onClick={()=>window.location.reload()} className="mt-6 min-h-12 w-full rounded-full bg-gray-950 px-4 text-sm font-semibold text-white">Reload checkout</button>
         </section>
         <CheckoutFooter/>

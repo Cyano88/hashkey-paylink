@@ -553,6 +553,9 @@ function ActivePaymentPage({ pocketScan }: { pocketScan?: PocketPaymentContext }
   useEffect(() => { onPayChainChange(chain) }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Flexible amount (payer-entered) ──────────────────────────────────────
+  // Capture event params from the INITIAL URL at mount — before the direct-send
+  // V2 flow can overwrite ?id= via window.history.replaceState.
+  const [initParams] = useState(() => new URLSearchParams(pocketScan?.params ?? window.location.search))
   const [flexAmt,     setFlexAmt]     = useState(()=>initParams.get('qr_amount')||'')
   const [flexMemo,    setFlexMemo]    = useState('')
   const [fxInputMode, setFxInputMode] = useState<'usdc' | 'local'>('usdc')
@@ -578,9 +581,6 @@ function ActivePaymentPage({ pocketScan }: { pocketScan?: PocketPaymentContext }
   const [polymarketBridgeLatestTx, setPolymarketBridgeLatestTx] = useState('')
 
   // ── Event mode ─────────────────────────────────────────────────────────────
-  // Capture event params from the INITIAL URL at mount — before the direct-send
-  // V2 flow can overwrite ?id= via window.history.replaceState.
-  const [initParams] = useState(() => new URLSearchParams(pocketScan?.params ?? window.location.search))
   const isEventMode      = hasPaylinkFlag(initParams, 'event', 'v')
   const eventId          = initParams.get('id') ?? ''
   const [collectionError,setCollectionError] = useState('')
