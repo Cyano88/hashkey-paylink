@@ -1,3 +1,4 @@
+import {assertSwapMinimum} from './swap-minimum.js'
 import {xLayerFeeAssets,xLayerFeeScale,type XLayerFeeAsset} from '../../src/pocket/lib/pocketXLayerFeeAssets.js'
 import {quoteStockMaximum} from './xstocks-max.js'
 import {stockClient,stockTokenAbi,stockUsdc,stockUsdt} from '../../src/pocket/lib/pocketXStocksWallet.js'
@@ -35,6 +36,9 @@ export function createStockSwapHandler(overrides: Partial<{identity:typeof verif
       const prepare=async(amount:string)=>{
       mark('provider_quote')
       const quote = await quoteStockSwap({...input,amount})
+      const walletTokens=['USDC','USDT','USDG','USDe','OKB']
+      if(walletTokens.includes(quote.tokenIn.symbol)&&walletTokens.includes(quote.tokenOut.symbol))
+        assertSwapMinimum(BigInt(quote.amountUnits),quote.decimalsIn,quote.tokenIn.symbol,quote.inputUsdPrice)
       let sponsorship
       if(reimbursedSwapAsset(quote)&&(['USDC','USDT'].includes(quote.tokenIn.symbol)||stockSaleReimbursement(quote)||req.body.extendedReimbursement==='true')){
         const config=configuredXLayerReimbursement(),embedded=user.linkedAccounts.find(a=>a.type==='wallet'&&a.walletClientType==='privy'&&a.chainType==='ethereum'&&a.address.toLowerCase()===wallet.toLowerCase()) as {id?:string}|undefined

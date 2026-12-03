@@ -1,3 +1,4 @@
+import {assertSwapMinimum} from './swap-minimum.js'
 import type {Request,Response} from 'express'
 import {getAddress,isAddress,parseUnits,formatUnits} from 'viem'
 import {openBscSwap,quoteBscSwap,sealBscSwap} from './bsc-swap-quote.js'
@@ -53,6 +54,7 @@ export function createBscSwapHandler(d:Dependencies){
     if(typeof amount!=='string'||! /^(0|[1-9]\d{0,30})(?:\.\d{1,18})?$/.test(amount)||parseUnits(amount,18)<=0n)return res.status(400).json({ok:false,error:'Enter a valid amount.'})
     const q=await quoteBscSwap({...binding,from:req.body.from,to:req.body.to,totalInputUnits:String(parseUnits(amount,18))},d.runtime)
     const prices=await d.runtime.readPrices()
+    assertSwapMinimum(BigInt(q.totalInputUnits),18,q.from,formatUnits(BigInt(prices[q.from].scaled8),8))
     return res.json({ok:true,sufficientBalance:true,quote:{...bscSwapReview(q),inputUsdPrice:Number(prices[q.from].scaled8)/1e8,outputUsdPrice:Number(prices[q.to].scaled8)/1e8},quoteToken:sealBscSwap(q,d.secret,d.now())})
    }
    const q=openBscSwap(String(req.body.quoteToken||''),binding,d.secret,d.now(),action!=='prepare')
@@ -81,7 +83,7 @@ export function createBscSwapHandler(d:Dependencies){
    if((error as any)?.status===401)return res.status(401).json({ok:false,error:'Sign in again to continue.'})
    // Never leak provider diagnostics, RPC credentials or wallet SDK payloads.
    const message=error instanceof Error?error.message:''
-   const safe=message==='Your previous bridge is still being confirmed. Check Activity.'||message==='Network fees are high. Try this route again shortly.'||/^(Insufficient (BNB|USDC|USDT)(\.| for the swap and network fee\.)|The amount is too small to cover the network fee\.|Confirm with your PIN or fingerprint\.|Your previous swap is still being confirmed\.|Swap confirmation is still being verified\.|Network fee changed\. Review the swap again\.|Swap fees are still being verified\.|BNB Chain sponsorship is paused for a fee review\.)$/.test(message)
+   const safe=message==='Minimum swap is $1.00.'||message==='Your previous bridge is still being confirmed. Check Activity.'||message==='Network fees are high. Try this route again shortly.'||/^(Insufficient (BNB|USDC|USDT)(\.| for the swap and network fee\.)|The amount is too small to cover the network fee\.|Confirm with your PIN or fingerprint\.|Your previous swap is still being confirmed\.|Swap confirmation is still being verified\.|Network fee changed\. Review the swap again\.|Swap fees are still being verified\.|BNB Chain sponsorship is paused for a fee review\.)$/.test(message)
    return res.status(409).json({ok:false,error:safe?message:'Could not update this swap. Try again.'})
   }
  }

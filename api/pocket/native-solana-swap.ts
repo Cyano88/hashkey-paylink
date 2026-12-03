@@ -1,3 +1,4 @@
+import {assertSwapMinimum} from './swap-minimum.js'
 import {quoteNativeSwap} from './native-swap-quote.js'
 import type {Request,Response} from 'express'
 import {Connection} from '@solana/web3.js'
@@ -32,7 +33,9 @@ export function createNativeSolanaSwapHandler(overrides:Partial<typeof defaults>
     return res.json({ok:true,quote})
    }
    const rpc=d.rpc();if(await rpc.getGenesisHash()!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('Wrong Solana network.')
-   if(action==='quote'){const q=await d.quote({ownerId,walletId:link.circleWalletId,walletAddress:link.circleWalletAddress,from:req.body.from,to:req.body.to,amount:req.body.amount},rpc);return res.json({ok:true,quote:solSwapReview(q),quoteToken:sealSolSwap(q),sufficientBalance:true})}
+   if(action==='quote'){const q=await d.quote({ownerId,walletId:link.circleWalletId,walletAddress:link.circleWalletAddress,from:req.body.from,to:req.body.to,amount:req.body.amount},rpc);const review=solSwapReview(q)
+    assertSwapMinimum(BigInt(q.amountUnits),review.tokenIn.decimals,review.tokenIn.symbol,q.inputUsdPrice)
+    return res.json({ok:true,quote:review,quoteToken:sealSolSwap(q),sufficientBalance:true})}
    const token=String(req.body.quoteToken||''),q=openSolSwap(token,ownerId,true,d.now()),key='pocket:native-swap:'+q.id
    if(q.walletId!==link.circleWalletId||q.walletAddress!==link.circleWalletAddress)return res.status(409).json({ok:false,error:'Your Solana wallet changed. Reopen this swap.'})
    const existing=await d.find(ownerId,key,actionName)

@@ -1,3 +1,4 @@
+import {assertSwapMinimum} from './swap-minimum.js'
 import { readCircleTokenDisplay } from './circle-token-display.js'
 import type { Request, Response } from 'express'
 import { createPublicClient, formatUnits, getAddress, http, parseAbi, parseUnits, type Hex } from 'viem'
@@ -54,6 +55,7 @@ export function createArcSwapHandler(overrides: Partial<{ identity: typeof verif
     const action = req.body?.action
     if (action === 'quote') {
       const quote = await quoteArcSwap({ ownerId: identity.userId, walletId: link.circleWalletId, walletAddress: getAddress(link.circleWalletAddress), tokenIn: String(req.body.tokenIn ?? ''), tokenOut: String(req.body.tokenOut ?? ''), amount: String(req.body.amount ?? '') })
+      assertSwapMinimum(BigInt(quote.amountUnits),quote.tokenIn.decimals,quote.tokenIn.symbol,quote.tokenIn.priceUSD)
       return res.json(await arcSwapQuotePreview(quote,()=>readCircleTokenDisplay(link,quote.tokenIn,()=>d.client.readContract({address:quote.tokenIn.address,abi:TOKEN_ABI,functionName:'balanceOf',args:[quote.walletAddress]}))))
     }
     if (action !== 'execute' && action !== 'status' && action !== 'cancel') return res.status(400).json({ ok: false, error: 'Unsupported swap action.' })

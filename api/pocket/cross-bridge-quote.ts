@@ -1,3 +1,4 @@
+import {assertSwapMinimum} from './swap-minimum.js'
 import {celoCashGas} from './celo-cash-gas.js'
 import {buildCrossBridgeChargedPlan} from './cross-bridge-reimbursement.js'
 import {pendingApprovalUnits} from './cross-bridge-reservation.js'
@@ -100,6 +101,7 @@ export async function quoteCrossBridgeOwned(input:Omit<CrossBridgeInput,'sender'
    return {quote,amountUnits,totalUnits:amountUnits,expiresAt:quote.quote.expiresAt}
   }
   const prices=await readCrossBridgePrices(input.source,input.from),policy=crossBridgeConfiguredPolicy(input.source,input.from,prices.assetPrice,env)
+  if(!input.purpose)assertSwapMinimum(amountUnits,provider.route.tokenIn.decimals,input.from,formatUnits(BigInt(prices.assetPrice.scaled8),8))
   const charged=await quoteCrossBridgeCharges(provider.route,wallets,crossBridgeReimbursementRecipient(input.source,env),policy,readers)
   await revalidateCrossBridgeWallets(wallets)
   const quotedUsd=provider.route.provider==='lifi'?provider.route.lifi.receiveUsdValue:provider.route.receiveUsdValue
