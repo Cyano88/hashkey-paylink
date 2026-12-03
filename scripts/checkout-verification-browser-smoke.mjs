@@ -37,7 +37,7 @@ try{for(const width of [390,1280]){
  await mkdir('output/playwright',{recursive:true});await page.screenshot({path:'output/playwright/checkout-verification-'+width+'.png'})
  await page.getByRole('button',{name:'Continue to payment',exact:true}).click()
  await page.getByRole('button',{name:'Pay securely',exact:true}).waitFor()
- if(width===390){await page.getByText('Nigeria',{exact:false}).filter({has:page.locator('img[src="/brand/countries/ng.svg"]')}).waitFor()}else assert.equal(await page.locator('img[src="/brand/countries/ng.svg"]').count(),0)
+ if(width===390){await page.getByText('Nigeria',{exact:true}).waitFor();assert.match(await page.locator('img[src="/brand/countries/ng.svg"]').locator('..').textContent(),/Nigeria\s+Verified/)}else assert.equal(await page.locator('img[src="/brand/countries/ng.svg"]').count(),0)
  assert.equal(await page.evaluate(()=>window.sends),0);assert.ok(statusReads>=4);assert.deepEqual(errors,[])
  if(width===390){
    await page.getByText('Verified Test Payer',{exact:true}).waitFor()

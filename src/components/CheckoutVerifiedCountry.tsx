@@ -25,11 +25,11 @@ export default function CheckoutVerifiedCountry({getAccessToken,payerEmail}:{pay
   },[showPayer])
   const pill=country&&<span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-700 dark:bg-white/10 dark:text-gray-200">
     <img src={'/brand/countries/'+country.toLowerCase()+'.svg'} alt="" width="16" height="12" className="rounded-sm"/>
-    {names[country]}<CheckBadgeIcon aria-hidden="true" className="h-3.5 w-3.5 text-green-600 dark:text-green-400"/>Verified
+    <span>{names[country]}</span>{' '}<span className="inline-flex items-center gap-1"><CheckBadgeIcon aria-hidden="true" className="h-3.5 w-3.5 text-green-600 dark:text-green-400"/>Verified</span>
   </span>
   if(!showPayer)return pill
   return <div className="min-w-0">
-    <p className="text-xs text-gray-500 dark:text-gray-400">Paying as</p>
+    {(name||payerEmail)&&<p className="text-xs text-gray-500 dark:text-gray-400">Paying as</p>}
     <p className="mt-1 break-words text-sm font-semibold [overflow-wrap:anywhere]">{name||payerEmail}</p>
     {pill}
   </div>
