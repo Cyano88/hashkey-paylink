@@ -976,10 +976,17 @@ function hostedCheckoutUiUrl(record: CheckoutRecord) {
     : `/pay/c/${encodeURIComponent(record.id)}?attempt=${encodeURIComponent(hostedCheckoutPaymentAttempt(record).id)}`
 }
 
+class ExpiredHostedCheckout extends Error {
+  constructor(readonly details:{returnUrl?:string;merchantName?:string;brandImageUrl?:string}) {
+    super('Checkout expired.')
+  }
+}
+
 async function invokeCheckoutHandler(handler:(req:Request,res:Response)=>unknown,request:unknown):Promise<any> {
   let code=200,result:any
   const response={setHeader(){},status(value:number){code=value;return this},json(value:unknown){result=value;return this},sendStatus(value:number){code=value;return this}}
   await handler(request as Request,response as unknown as Response)
+  if(code===410&&result?.error==='Checkout expired.')throw new ExpiredHostedCheckout({returnUrl:result.returnUrl,merchantName:result.merchantName,brandImageUrl:result.brandImageUrl})
   if(code>=400||!result?.ok)throw Error(result?.error||'Checkout could not be prepared.')
   return result
 }
@@ -1013,12 +1020,17 @@ export function createHostedCheckoutsHandler(overrides: Partial<Dependencies> = 
         return res.json({...result,status:result.status||'pending',settlementMode:result.settlementMode||'usdc'})
       }
       if(req.method==='GET'){
+        res.setHeader('Cache-Control','no-store')
         try{
           const result=await invokeCheckoutHandler(selection,req)
           if(!result.selectedCheckoutId)return res.json(result)
           const child=await invokeCheckoutHandler(createHostedCheckoutsHandler(dependencies),checkoutChildStatusRequest(req,result.selectedCheckoutId))
-          return res.json(checkoutSelectionPublicResult(result,child))
-        }catch(error){return res.status(409).json({ok:false,error:(error as Error).message})}
+          const merged=checkoutSelectionPublicResult(result,child)
+          if(merged.status==='expired')throw new ExpiredHostedCheckout({returnUrl:result.returnUrl,merchantName:result.checkout.merchantName,brandImageUrl:result.checkout.brandImageUrl})
+          return res.json(merged)
+        }catch(error){
+          if(error instanceof ExpiredHostedCheckout)return res.status(410).json({ok:false,error:error.message,...error.details})
+          return res.status(409).json({ok:false,error:(error as Error).message})}
       }
       return selection(req,res)
     }

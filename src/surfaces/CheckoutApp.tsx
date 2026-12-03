@@ -29,8 +29,9 @@ function CheckoutHome() {
 }
 function PocketCheckoutFallback() {
   const {checkoutId=''}=useParams(),location=useLocation()
-  if(checkoutId.startsWith('xp_')){try{return <Navigate replace to={qrCheckoutHandoff(checkoutId,new URLSearchParams(location.search).get('method')==='cash_balance').fallback}/>}catch{return <CheckoutHome/>}}
-  try{return <Navigate replace to={checkoutHandoff(checkoutId,new URLSearchParams(location.search).get('attempt')||'',new URLSearchParams(location.search).get('method')==='cash_balance').fallback}/>}
+  const method=new URLSearchParams(location.search).get('method'),cash=method===null?null:method==='cash_balance'
+  if(checkoutId.startsWith('xp_')){try{return <Navigate replace to={qrCheckoutHandoff(checkoutId,cash).fallback}/>}catch{return <CheckoutHome/>}}
+  try{return <Navigate replace to={checkoutHandoff(checkoutId,new URLSearchParams(location.search).get('attempt')||'',cash).fallback}/>}
   catch{return <CheckoutHome/>}
 }
 export default function CheckoutApp() {

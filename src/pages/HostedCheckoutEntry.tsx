@@ -37,9 +37,9 @@ export default function HostedCheckoutEntry() {
   const browser = new URLSearchParams(location.search).get('browser') === '1'
 
   const pocketMode=new URLSearchParams(location.search).get('mode')==='pocket'
-  const handoffChange=(cash:boolean,opened:boolean)=>{
+  const handoffChange=(cash:boolean|null,opened:boolean)=>{
     const query=new URLSearchParams(location.search)
-    if(opened){query.set('mode','pocket');query.set('method',cash?'cash_balance':'stablecoins');query.delete('change')}
+    if(opened){query.set('mode','pocket');if(cash===null)query.delete('method');else query.set('method',cash?'cash_balance':'stablecoins');query.delete('change')}
     else {query.delete('mode');query.delete('method');query.set('change','1')}
     navigate({pathname:location.pathname,search:query.toString()},{replace:true})
   }

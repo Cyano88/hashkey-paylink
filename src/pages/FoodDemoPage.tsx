@@ -12,7 +12,7 @@ function savedBasket(){
 }
 export default function FoodDemoPage(){
  const navigate=useNavigate()
- const [cart,setCart]=useState<Record<string,number>>(()=>savedBasket().cart),[screen,setScreen]=useState<'menu'|'review'|'order'>(()=>new URLSearchParams(location.search).has('order')?'order':savedBasket().screen),[live,setLive]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[order,setOrder]=useState<any>(null)
+ const [cart,setCart]=useState<Record<string,number>>(()=>savedBasket().cart),[screen,setScreen]=useState<'menu'|'review'|'order'>(()=>new URLSearchParams(location.search).has('order')?'order':new URLSearchParams(location.search).get('menu')==='1'?'menu':savedBasket().screen),[live,setLive]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[order,setOrder]=useState<any>(null)
  const [menu,setMenu]=useState<Array<Omit<(typeof foodMenu)[number],'cents'>&{cents:number}>>([...foodMenu]),[currency,setCurrency]=useState(''),[quoteId,setQuoteId]=useState<string>(),[quoteExpiresAt,setQuoteExpiresAt]=useState<number>()
  const money=(cents:number)=>currency?new Intl.NumberFormat('en-NG',{style:'currency',currencyDisplay:'code',currency,minimumFractionDigits:2,maximumFractionDigits:2}).format(cents/100):<span aria-label="Loading price" className="inline-block h-5 w-20 animate-pulse rounded bg-gray-200"/>
  const lines=menu.filter(m=>cart[m.id]).map(m=>({...m,quantity:cart[m.id]})),total=lines.reduce((sum,m)=>sum+m.cents*m.quantity,0),count=lines.reduce((sum,m)=>sum+m.quantity,0)

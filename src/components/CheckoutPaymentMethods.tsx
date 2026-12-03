@@ -37,7 +37,7 @@ export function CheckoutUpcomingMethods({plain=false}:{plain?:boolean}) {
     <span aria-hidden="true" className={'flex h-10 w-14 shrink-0 items-center justify-center '+(src?'rounded-lg bg-white':'text-gray-500 dark:text-gray-400')}>
      {src?<img src={src} alt="" className="h-7 w-10 object-contain"/>:Icon?<Icon className="h-7 w-7"/>:null}
     </span>
-    <span className="min-w-0 flex-1 text-sm font-medium text-gray-600 dark:text-gray-300">{name}</span>
+    <span className="min-w-0 flex-1 text-sm font-medium text-gray-600 dark:text-gray-300">{name}{name==='WalletConnect Pay'&&<span className="mt-0.5 block text-xs font-normal">Stablecoins from external wallets</span>}</span>
     <span className="shrink-0 rounded-full bg-gray-100 px-2 py-1 text-[10px] font-medium text-gray-600 dark:bg-white/10 dark:text-gray-400">Coming soon</span>
    </button>)}</div>
 }
