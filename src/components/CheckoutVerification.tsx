@@ -1,3 +1,4 @@
+import {CheckoutBackButton} from './CheckoutChrome'
 import {useState} from 'react'
 import {usePrivy} from '@privy-io/react-auth'
 import PocketKycPanel from '../pocket/components/PocketKycPanel'
@@ -26,7 +27,7 @@ export default function CheckoutVerification({email,level,expired,onBack,onConti
   finally{setBusy(false)}
  }
  return <section className="mt-5">
-  <button type="button" disabled={busy} onClick={onBack} className="min-h-11 text-sm font-medium">← Back to payment</button>
+  <CheckoutBackButton disabled={busy} onClick={onBack} label="Back to payment"/>
   <h2 className="mt-3 text-xl font-semibold">Verify your identity</h2>
   <p className="mt-2 text-sm leading-6 text-gray-500">Complete the checks here to use this payment method. Your verification is shared with Pocket on the same account.</p>
   <PocketKycPanel key={user?.id} email={email} getAccessToken={getAccessToken} surface="checkout" initialLevel={level}/>

@@ -1,5 +1,12 @@
+import {ArrowLeftIcon} from '@heroicons/react/24/outline'
 import {BrandAttribution} from './BrandAttribution'
 import { cn } from '../lib/utils'
+
+export function CheckoutBackButton({onClick,label='Back',disabled=false,className}:{onClick:()=>void;label?:string;disabled?:boolean;className?:string}) {
+  return <button type="button" onClick={onClick} disabled={disabled} className={cn('inline-flex min-h-11 items-center gap-2 rounded-lg pr-3 text-sm font-medium text-gray-600 hover:text-gray-950 disabled:opacity-50 dark:text-gray-400 dark:hover:text-white',className)}>
+    <ArrowLeftIcon aria-hidden="true" className="h-4 w-4 shrink-0"/>{label}
+  </button>
+}
 
 export function CheckoutFooter() {
   return <footer aria-label="Checkout information" className="mt-5 text-center text-xs leading-5 text-gray-500 dark:text-gray-400">
