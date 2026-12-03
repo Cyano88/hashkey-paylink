@@ -34,7 +34,9 @@ export default createWalletEventWebhook({key:circleNotificationKey,save:async ev
  // Ignore other products/unlinked wallets; never infer ownership from an address.
  const link=await findPaymentCircleLinkByWallet(event.walletId)
  if(!link||link.circleBlockchain!==event.blockchain)return
- await mutateDurableJson<WalletEvent>(walletEventKey(event),old=>old||event)
+ const stored=await mutateDurableJson<WalletEvent>(walletEventKey(event),old=>old||event)
+ // Only the transaction that inserted this event wakes the existing worker.
+ if(stored===event)void drainWalletEvents().catch(()=>console.warn('[wallet-events] worker deferred'))
 }})
 let running=false
 export async function drainWalletEvents(){
