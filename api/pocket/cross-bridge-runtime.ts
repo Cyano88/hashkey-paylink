@@ -45,12 +45,14 @@ export const reconcileCrossBridge=createCrossBridgeCircleSettlement({overrides:{
  }})
  return readCrossBridgeCircleSourceState(review,record.sourceHash)
 }}})
-export function crossBridgeEnabled(owner:string,env:NodeJS.ProcessEnv=process.env){return env.POCKET_CROSS_BRIDGE_ENABLED==='true'&&(env.POCKET_CROSS_BRIDGE_OWNER_IDS||'').split(',').map(x=>x.trim()).includes(owner)}
+export function crossBridgeEnabled(_owner:string,env:NodeJS.ProcessEnv=process.env){
+ return env.POCKET_CROSS_BRIDGE_ENABLED==='true'
+}
 /** Uses the existing wallet-wide billing guard plus a transaction-bound ledger
  * for the new routes. Missing invoices/IDs never become invented zero charges. */
 export async function crossBridgePolicyGuard(review:Review,env:NodeJS.ProcessEnv=process.env){
  const q=review.quote,source=q.input.source
- if(!crossBridgeEnabled(q.ownerId,env))throw Error('This bridge is not enabled for this account.')
+ if(!crossBridgeEnabled(q.ownerId,env))throw Error('Cross-chain swaps are temporarily unavailable.')
  if(q.wallets.source.provider!=='privy'||q.walletGasUnits)return
  if(env.POCKET_PRIVY_TRANSACTION_BILLING_ENABLED!=='true'&&env.POCKET_PRIVY_COMBINED_BILLING_ENABLED!=='true')throw Error('Bridge sponsorship billing is unavailable.')
  const manual=await readManualBridgeRetry(retryScope(q))

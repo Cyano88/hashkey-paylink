@@ -28,7 +28,7 @@ export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
    if(req.method==='GET')return res.json({ok:true,enabled:d.enabled(owner),networks:CROSS_BRIDGE_ROLLOUT_NETWORKS,pending:await Promise.all((await d.list(owner)).filter(r=>!['prepared','cancelled','not_submitted'].includes(r.state)).slice(0,50).map(d.response))})
    const b=req.body||{},action=b.action
    if(!['preview','quote','prepare','submit','signed','status','cancel'].includes(action))return res.status(400).json({ok:false,error:'Unsupported bridge action.'})
-   if(['preview','quote','prepare','submit'].includes(action)&&!d.enabled(owner))return res.status(409).json({ok:false,error:'This bridge is not enabled for this account.'})
+   if(['preview','quote','prepare','submit'].includes(action)&&!d.enabled(owner))return res.status(409).json({ok:false,error:'Cross-chain swaps are temporarily unavailable.'})
    if(action==='quote'||action==='preview'){
     const source=crossBridgeNetwork(b.source),destination=crossBridgeNetwork(b.destination),pair=crossBridgePair(source,destination,b.from,b.to)
     if(typeof b.amount!=='string'||!new RegExp('^\\d{1,20}(?:\\.\\d{1,'+pair.tokenIn.decimals+'})?$').test(b.amount))return res.status(400).json({ok:false,error:'Enter a valid amount.'})
