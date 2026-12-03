@@ -35,7 +35,7 @@ export default function CheckoutChoice({cashOnly=false,initialCash=false,stablec
   <CheckoutCountdown seconds={seconds}/>
   <div ref={navigation} className="mt-6">{step==='menu'?<section aria-label="Payment methods" className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200 dark:divide-white/10 dark:border-white/15">
    {(acceptsStablecoins||acceptsCash)&&<button type="button" onClick={()=>changeStep('channel')} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left">
-    <span className="flex w-14 shrink-0 justify-center"><img src="/brand/payments/pocket-app.svg" alt="" width="36" height="36"/></span>
+    <span className="flex w-14 shrink-0 justify-center"><img src="/pocket-mark.svg" alt="" width="36" height="36" className="dark:invert"/></span>
     <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
      <span className="text-sm font-semibold">Pocket</span>
      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-white/10 dark:text-gray-300">{acceptsStablecoins?'Stablecoins':'Cash balance'}</span>
