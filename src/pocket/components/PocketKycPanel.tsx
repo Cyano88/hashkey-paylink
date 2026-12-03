@@ -1,3 +1,4 @@
+import PocketCountrySelect from './PocketCountrySelect'
 import {PERSONAL_BANK_DAILY_USD} from '../../lib/purchaseLimits'
 import VerificationPhoneHandoff from '../../developer/VerificationPhoneHandoff'
 import {readPocketCountry,savePocketCountry} from '../lib/pocketCountryPreference'
@@ -23,8 +24,9 @@ function loadSmile() {
   return Promise.resolve()
 }
 
-export default function PocketKycPanel({ getAccessToken, email = '', surface = 'pocket', initialLevel, phoneSessionToken }: { phoneSessionToken?:string; email?:string; surface?:'pocket'|'developer'|'checkout'; initialLevel?:'basic'|'advanced'; getAccessToken: () => Promise<string | null> }) {
-  const [country,setCountry]=useState<'NG'|'UG'>(()=>surface==='developer' && ['NG','UG'].includes(new URLSearchParams(window.location.search).get('verificationCountry')||'') ? new URLSearchParams(window.location.search).get('verificationCountry') as 'NG'|'UG' : readPocketCountry(email))
+export default function PocketKycPanel({ getAccessToken, email = '', surface = 'pocket', initialLevel, phoneSessionToken, cashCheckout=false }: { cashCheckout?:boolean; phoneSessionToken?:string; email?:string; surface?:'pocket'|'developer'|'checkout'; initialLevel?:'basic'|'advanced'; getAccessToken: () => Promise<string | null> }) {
+  const [country,setCountry]=useState<'NG'|'UG'>(()=>surface==='developer' && ['NG','UG'].includes(new URLSearchParams(window.location.search).get('verificationCountry')||'') ? new URLSearchParams(window.location.search).get('verificationCountry') as 'NG'|'UG' : cashCheckout?'NG':readPocketCountry(email))
+  const [checkoutCountrySelected,setCheckoutCountrySelected]=useState(false)
   const [ugandaIdentity,setUgandaIdentity]=useState({fullName:'',idNumber:'',cardNumber:'',dob:''})
   const identityRef=useRef(ugandaIdentity);identityRef.current=ugandaIdentity
   const countryRef=useRef(country);countryRef.current=country
@@ -101,6 +103,7 @@ export default function PocketKycPanel({ getAccessToken, email = '', surface = '
     finally{opening.current=false;if(mounted.current)setBusy(false)}
   }
   const start = async () => {
+    if (cashCheckout&&!state?.jobId&&!checkoutCountrySelected)return
     if (!consent || opening.current || busy || Date.now() < retryNotBefore.current) return
     opening.current=true; requestGeneration.current++; setBusy(true); setError(''); setAutoRetry(true)
     try {
@@ -159,7 +162,11 @@ export default function PocketKycPanel({ getAccessToken, email = '', surface = '
     {!state && !error && <div role="status" aria-label="Loading verification" className="h-44 animate-pulse rounded-3xl bg-gray-200/70 dark:bg-white/10" />}
     {state && <>
       {state.environment === 'sandbox' && <p className="rounded-xl bg-gray-50 px-4 py-3 text-xs leading-5 text-gray-600 dark:bg-[#121212] dark:text-gray-300">{country==='UG'?'Sandbox test. Use Smile ID test details. This does not verify your real identity.':'Sandbox test. Real BVN/NIN records are not checked here. Use Smile ID test details and a matching test photo. This does not verify your real identity.'}</p>}
-      {!state.jobId && <div><p className="mb-2 text-xs text-gray-500">Identity document country</p><PocketSelect value={country} options={[{value:'NG',label:'Nigeria'},{value:'UG',label:'Uganda'}]} onChange={value=>{setCountry(value as 'NG'|'UG');savePocketCountry(email,value as 'NG'|'UG');setUgandaIdentity({fullName:'',idNumber:'',cardNumber:'',dob:''});setConsent(false);setError('');setSelectedLevel('basic')}} disabled={busy} ariaLabel="Identity document country" /></div>}
+      {!state.jobId && <div><p className="mb-2 text-xs text-gray-500">Identity document country</p>{cashCheckout?<PocketCountrySelect value={checkoutCountrySelected?country:''} ariaLabel="Identity document country" options={[
+        {value:'NG',label:'Nigeria'},
+        {value:'UG',label:'Uganda',comingSoon:true},
+        {value:'KE',label:'Kenya',comingSoon:true},
+      ]} disabled={busy} onChange={value=>{if(value==='NG'){setCountry('NG');setCheckoutCountrySelected(true);setConsent(false);setError('')}}}/>:<PocketSelect value={country} options={[{value:'NG',label:'Nigeria'},{value:'UG',label:'Uganda'}]} onChange={value=>{setCountry(value as 'NG'|'UG');savePocketCountry(email,value as 'NG'|'UG');setUgandaIdentity({fullName:'',idNumber:'',cardNumber:'',dob:''});setConsent(false);setError('');setSelectedLevel('basic')}} disabled={busy} ariaLabel="Identity document country" />}</div>}
       <div aria-label="Verification levels" className="space-y-3">
         <button type="button" onClick={()=>setSelectedLevel('basic')} className={`w-full rounded-2xl border p-4 text-left ${selectedLevel==='basic'?'border-gray-900 dark:border-white':'border-gray-200 dark:border-[#262626]'}`}>
           <span className="flex items-center justify-between text-sm font-semibold"><span>{country==='UG'?'Identity verification':'Basic'}</span>{basicPassed&&<Check aria-label="Basic complete" className="h-4 w-4 text-green-600"/>}</span>
@@ -180,7 +187,7 @@ export default function PocketKycPanel({ getAccessToken, email = '', surface = '
         </label>)}
       </fieldset>}
       {surface==='developer' && retryable && !busy && !providerVisible && new URLSearchParams(window.location.search).get('continueOnPhone')!=='1' && <VerificationPhoneHandoff sessionToken={phoneSessionToken} level={selectedLevel} country={country} method={selectedLevel==='advanced'?selectedAdditionalMethod:basicMethod==='bvn'?'bvn':'nin'} open={phoneOpen} onOpenChange={setPhoneOpen} />}
-      {retryable && !phoneOpen && <>
+      {retryable && !phoneOpen && (!cashCheckout||state.jobId||checkoutCountrySelected) && <>
         {country==='UG' && <div className="space-y-4">
           <p className="text-xs text-gray-500">Checks your National ID details. No selfie is required.</p>
           {([{key:'fullName',label:'Full name for payment records',type:'text',max:160},{key:'idNumber',label:'National ID number',type:'text',max:14},{key:'cardNumber',label:'Card number',type:'text',max:40},{key:'dob',label:'Date of birth',type:'date',max:10}] as const).map(field=><label key={field.key} className="block text-sm">{field.label}<input type={field.type} maxLength={field.max} autoComplete="off" disabled={busy} value={ugandaIdentity[field.key]} onChange={e=>setUgandaIdentity(value=>({...value,[field.key]:e.target.value}))} className="mt-2 block w-full rounded-xl border border-gray-200 bg-transparent px-4 py-3 dark:border-white/15" /></label>)}
