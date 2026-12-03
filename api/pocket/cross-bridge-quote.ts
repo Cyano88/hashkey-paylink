@@ -79,6 +79,8 @@ export async function quoteCrossBridgeOwned(input:Omit<CrossBridgeInput,'sender'
   }
   const recipient=crossBridgeReimbursementRecipient(input.source,env)
   if(input.walletGas&&input.purpose==='cash'&&input.source==='celo'&&input.destination==='base'&&input.to==='USDC'&&['USDC','USDT','cNGN'].includes(input.from)){
+   const inputPrice=input.from==='USDC'?undefined:await readCrossBridgePrices(input.source,input.from)
+   assertSwapMinimum(amountUnits,provider.route.tokenIn.decimals,input.from,inputPrice&&formatUnits(BigInt(inputPrice.assetPrice.scaled8),8),'cash')
    const built=await buildCrossBridgeChargedPlan(provider.route,wallets,0n,recipient,true)
    if(built.plan.kind!=='evm')throw Error('Celo transaction unavailable.')
    const [balance,gas]=await Promise.all([readers.balance(),celoCashGas(wallets.source.address as Hex,built.plan.callData,env,provider.route.provider==='lifi')])
@@ -86,7 +88,7 @@ export async function quoteCrossBridgeOwned(input:Omit<CrossBridgeInput,'sender'
    await revalidateCrossBridgeWallets(wallets)
    const feeAsset=input.from==='cNGN'?'CELO':input.from
    // A fresh fiat valuation classifies the warning. The payable amount is measured in CELO.
-   const prices=await within(readCrossBridgePrices('celo',feeAsset),1800)
+   const prices=input.from===feeAsset&&inputPrice?inputPrice:await within(readCrossBridgePrices('celo',feeAsset),1800)
    const routeValue=provider.route.provider==='lifi'?BigInt(provider.route.lifi.nativeValueUnits):0n
    if(gas.balance<gas.units+routeValue)throw Object.assign(Error('Add CELO to cover the route and network fee.'),{status:422,code:'celo_cash_gas_needed'})
    let highNetworkFee=false
@@ -101,7 +103,7 @@ export async function quoteCrossBridgeOwned(input:Omit<CrossBridgeInput,'sender'
    return {quote,amountUnits,totalUnits:amountUnits,expiresAt:quote.quote.expiresAt}
   }
   const prices=await readCrossBridgePrices(input.source,input.from),policy=crossBridgeConfiguredPolicy(input.source,input.from,prices.assetPrice,env)
-  if(!input.purpose)assertSwapMinimum(amountUnits,provider.route.tokenIn.decimals,input.from,formatUnits(BigInt(prices.assetPrice.scaled8),8))
+  assertSwapMinimum(amountUnits,provider.route.tokenIn.decimals,input.from,formatUnits(BigInt(prices.assetPrice.scaled8),8),input.purpose)
   const charged=await quoteCrossBridgeCharges(provider.route,wallets,crossBridgeReimbursementRecipient(input.source,env),policy,readers)
   await revalidateCrossBridgeWallets(wallets)
   const quotedUsd=provider.route.provider==='lifi'?provider.route.lifi.receiveUsdValue:provider.route.receiveUsdValue

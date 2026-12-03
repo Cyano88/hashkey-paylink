@@ -71,7 +71,7 @@ export function createNativeEvmSwapHandler(overrides:Partial<typeof defaults>={}
     const rate=pair.tokenIn.native||['EURC','cNGN'].includes(pair.tokenIn.symbol)?undefined:await d.rate(network==='polygon'?'polygon':'ethereum',undefined,d.now,pair.tokenIn.symbol as 'USDC'|'USDT')
     if(req.body.purpose!==undefined&&(req.body.purpose!=='cash'||network!=='base'||req.body.to!=='USDC'||!['ETH','cNGN'].includes(req.body.from)))return res.status(400).json({ok:false,error:'Choose a supported cash funding asset.'})
     const quote=await d.quote({...(req.body.purpose==='cash'?{purpose:'cash' as const}:{}),ownerId,walletId,walletAddress,network,from:req.body.from,to:req.body.to,amount:req.body.amount},estimate,undefined,d.now,preflight,rate)
-    if(!quote.purpose)assertSwapMinimum(BigInt(quote.totalInputUnits??quote.amountUnits),pair.tokenIn.decimals,pair.tokenIn.symbol,quote.inputUsdPrice)
+    assertSwapMinimum(BigInt(quote.totalInputUnits??quote.amountUnits),pair.tokenIn.decimals,pair.tokenIn.symbol,quote.inputUsdPrice,quote.purpose)
     return res.json({ok:true,quote:nativeSwapReview(quote),quoteToken:sealNativeEvmSwap(quote),sufficientBalance:await preflight(quote)})
    }
    const quote=q!,key='pocket:native-swap:'+quote.id

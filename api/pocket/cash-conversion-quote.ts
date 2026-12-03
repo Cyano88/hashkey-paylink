@@ -1,3 +1,4 @@
+import {assertSwapMinimum} from './swap-minimum.js'
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {decodeFunctionData,encodeFunctionData,formatUnits,getAddress,isAddress,parseAbi,type Abi,type Hex} from 'viem'
 import routerAbi from '../../src/pocket/lib/pocketOkxRouterAbi.json' with {type:'json'}
@@ -58,6 +59,7 @@ export async function quoteCashConversion(b:CashConversionBinding,estimate:(data
  const route=data?.routerResult
  if(!route||String(route.chainIndex)!=='8453'||String(route.fromTokenAmount)!==String(units)||route.swapMode&&route.swapMode!=='exactIn')fail()
  for(const [actual,expected] of [[route.fromToken,BASE_STABLECOINS.USDT],[route.toToken,BASE_STABLECOINS.USDC]])if(!actual||!sameCashAddress(actual.tokenContractAddress,expected.address)||String(actual.decimal)!=='6'||actual.isHoneyPot===true||actual.taxRate==null||!/^0(?:\.0+)?$/.test(String(actual.taxRate)))fail()
+ if(!b.fundingBridge)assertSwapMinimum(units,6,'USDT',route.fromToken.tokenUnitPrice,'cash')
  const approval=await read('approve-transaction',{chainIndex:'8453',tokenContractAddress:BASE_STABLECOINS.USDT.address,approveAmount:String(units)})
  if(!sameCashAddress(approval?.dexContractAddress,NATIVE_SWAP_CONTRACTS.base.spender)||!data?.tx)fail()
  const q:CashConversionQuote={...b,feeRoutingVersion:2,amount:formatUnits(units,6),version:1,id:randomUUID(),amountUnits:String(units),expectedOutUnits:String(route.toTokenAmount),minimumOutUnits:String(data.tx.minReceiveAmount),feeUnits:'1',priceImpact:route.priceImpactPercent,tx:{from:data.tx.from,to:data.tx.to,data:data.tx.data,value:String(data.tx.value??'0')},callData:'0x',issuedAt,expiresAt:issuedAt+45000}
