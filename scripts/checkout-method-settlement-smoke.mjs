@@ -4,7 +4,8 @@ const refund='0x'+'1'.repeat(40),merchant='0x'+'2'.repeat(40),payer='0x'+'3'.rep
 let store={sessions:{},keys:{}},calls=[],bankCalls=0;
 const policy={partnerId:'dev_methods',environment:'live',checkoutMode:'human',settlementMode:'ngn',capabilities:['hosted_checkout'],merchantName:'Merchant',allowedOrigins:['https://store.test'],defaultNetwork:'base',paymentOptions:[{network:'base',recipient:refund}],stablecoinPaymentOptions:['base','arc','arbitrum','polygon','ethereum','solana'].map(network=>({network,recipient:merchant})),nairaSettlement:{refundAddress:refund},bscCheckout:{recipient:merchant,assets:checkoutStablecoins('bsc').map(a=>a.address.toLowerCase())},xlayerCheckout:{recipient:merchant,assets:checkoutStablecoins('xlayer').map(a=>a.address.toLowerCase())}};
 const deps={now:Date.now,ready:()=>true,secret:()=>secret,read:async()=>structuredClone(store),mutate:async f=>(store=f(structuredClone(store))),policy:async()=>policy,currentPolicy:async()=>policy,enabled:()=>true,cashPayer:async()=>({owner:'payer',address:payer})};
-const h=createCheckoutSelectionHandler(async(p,r)=>{const child=checkoutSelectionChildPolicy(p,r);calls.push(child);if(child.settlementMode==='ngn')bankCalls++;const id='chk_method'+calls.length+'12345678';return {checkoutId:id,checkoutUrl:'/pay/c/'+id}},deps);
+let rejectCash=false;
+const h=createCheckoutSelectionHandler(async(p,r)=>{if(rejectCash&&r.cashPayer)throw Error("KYB: Complete or resubmit KYB verification to create orders");const child=checkoutSelectionChildPolicy(p,r);calls.push(child);if(child.settlementMode==='ngn')bankCalls++;const id='chk_method'+calls.length+'12345678';return {checkoutId:id,checkoutUrl:'/pay/c/'+id}},deps);
 async function req(method,body={},query={},key='method-separation-test-001'){let code=200,data;await h({method,body,query,headers:{'idempotency-key':key}},{setHeader(){},status(n){code=n;return this},json(d){data=d;return this},sendStatus(n){code=n}});return {code,data}}
 const create=key=>req('POST',{currency:'NGN',amount:'2000',returnUrl:'https://store.test/order'},{},key);
 for(const network of ['base','arc','arbitrum','polygon','ethereum','solana','bsc','xlayer']){
@@ -12,6 +13,16 @@ for(const network of ['base','arc','arbitrum','polygon','ethereum','solana','bsc
  const selected=await req('POST',{network,asset},{id:made.data.checkoutId,action:'select-payment'});assert.equal(selected.code,200,JSON.stringify(selected));const child=calls.at(-1);assert.equal(child.settlementMode,'usdc');assert.equal(child.nairaSettlement,undefined);assert.equal(child.defaultNetwork,network);if(!['bsc','xlayer'].includes(network))assert.deepEqual(child.paymentOptions,[{network,recipient:merchant}]);else assert.equal(child[network==='bsc'?'bscCheckout':'xlayerCheckout'].recipient,merchant);
 }
 assert.equal(bankCalls,0,'Stablecoin routing must never prepare a bank payout');
+const rejectedOrder=await create('method-reject-kyb-0001')
+const rejectedQuery={id:rejectedOrder.data.checkoutId,action:'select-payment'}
+rejectCash=true
+const rejection=await req('POST',{paymentMethod:'cash_balance',network:'base',asset:'USDC'},rejectedQuery)
+assert.equal(rejection.data.code,'CASH_SETTLEMENT_UNAVAILABLE')
+assert.equal(rejection.data.error,'Cash balance is unavailable for this payment.')
+const fallback=await req('POST',{paymentMethod:'stablecoins',network:'base',asset:'USDC'},rejectedQuery)
+assert.equal(fallback.code,200)
+assert.equal(calls.at(-1).settlementMode,'usdc')
+rejectCash=false
 const cashMade=await create('method-cash-switch-0001'),id=cashMade.data.checkoutId,q={id,action:'select-payment'};
 const stable=await req('POST',{network:'polygon',asset:'USDT'},q),old=stable.data.selectedCheckoutId;
 const cash=await req('POST',{network:'base',asset:'USDC',paymentMethod:'cash_balance',expectedCheckoutId:old},q);assert.equal(cash.code,200,JSON.stringify(cash));assert.equal(cash.data.settlementMode,'ngn');assert.equal(cash.data.checkout.paymentMethod,'cash_balance');assert.equal(calls.at(-1).nairaSettlement.refundAddress,payer);assert.equal(bankCalls,1);

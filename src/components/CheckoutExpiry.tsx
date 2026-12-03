@@ -22,7 +22,7 @@ export function CheckoutCountdown({seconds}:{seconds:number|null}) {
   if(seconds===null)return null
   return <p role="timer" aria-live="off" className="mt-3 text-center text-xs tabular-nums text-gray-500">{seconds===0?'Checkout expired':`Time left ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`}</p>
 }
-export function CheckoutExpired({returnUrl,merchant,brandImageUrl}:{returnUrl?:string;merchant?:string;brandImageUrl?:string}) {
+export function checkoutMerchantReturn(returnUrl?:string){
   let destination:URL|undefined
   try {
     const url=new URL(returnUrl||'')
@@ -30,6 +30,10 @@ export function CheckoutExpired({returnUrl,merchant,brandImageUrl}:{returnUrl?:s
   } catch {}
   const menu=destination?.origin==='https://app.hashpaylink.com'&&destination.pathname==='/launchroom'
   const href=menu?'https://app.hashpaylink.com/launchroom?menu=1':destination?.href
+  return {menu,href}
+}
+export function CheckoutExpired({returnUrl,merchant,brandImageUrl}:{returnUrl?:string;merchant?:string;brandImageUrl?:string}) {
+  const {menu,href}=checkoutMerchantReturn(returnUrl)
   return <main className="mx-auto flex min-h-[calc(100svh-6rem)] w-full max-w-md flex-col py-6 text-center text-gray-950 dark:text-white">
     <HashPayLinkCheckoutBrand/>
     <section className="flex flex-1 flex-col items-center justify-center px-4 py-10">

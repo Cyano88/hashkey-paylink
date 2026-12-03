@@ -45,6 +45,10 @@ export async function claimCheckoutSelectionPayment(childId:string|undefined,d=d
  })
 }
 
+function businessVerificationBlocksOrder(error:unknown){
+ return error instanceof Error&&/\bcomplete or resubmit KYB verification to create orders\b/i.test(error.message)
+}
+
 export function createCheckoutSelectionHandler(child:Child,overrides:Partial<typeof defaults>={}){
  const d={...defaults,...overrides}
  return async(req:Request,res:Response)=>{
@@ -101,7 +105,19 @@ export function createCheckoutSelectionHandler(child:Child,overrides:Partial<typ
       const reserved=(await d.read()).sessions[id]
       let made:Awaited<ReturnType<Child>>
       try{made=await child(r.currency?p:{...p,profileCountry:undefined},{...reserved,choice:chosen,cashPayer:payer},recoverCash)}
-      catch(error){if(!cash)await d.mutate(s=>{const current=s.sessions[id];if(valid(current,d.secret())&&current.selecting===routeKey){delete current.selecting;current.integrity=sign(current,d.secret())}return s});throw error}
+      catch(error){
+        const rejected=cash&&!recoverCash&&businessVerificationBlocksOrder(error)
+        if(!cash||rejected)await d.mutate(s=>{
+          const current=s.sessions[id]
+          if(valid(current,d.secret())&&current.selecting===routeKey&&!current.paymentLock){
+            delete current.selecting
+            if(rejected)delete current.preparing
+            current.integrity=sign(current,d.secret())
+          }
+          return s
+        })
+        throw error
+      }
       if(!/^chk(?:b|x)?_[a-zA-Z0-9]{8,40}$/.test(made.checkoutId)||!made.checkoutUrl.startsWith('/pay/c/'+made.checkoutId))throw Error('Checkout could not be verified.')
       await d.mutate(s=>{
         const current=s.sessions[id]
@@ -140,6 +156,9 @@ export function createCheckoutSelectionHandler(child:Child,overrides:Partial<typ
    let result:Selection|undefined
    await d.mutate(s=>{const existing=s.sessions[s.keys[scope]];if(existing){if(!valid(existing,d.secret())||existing.requestHash!==hash)throw Error('Idempotency key conflict.');result=existing;return s}validateCheckoutCurrency(p,req.body?.currency,amount);if(Object.keys(s.sessions).length>=20000)throw Error('Checkout capacity reached.');const available=options(p,d.enabled,p.settlementMode==='ngn').filter(o=>!!o.unavailableReason||!ngnPrice||['USDC','USDT'].includes(o.asset));if(!available.length&&!(p.settlementMode==='ngn'&&ngnPrice))throw Error('No payment options are available.');const r:Selection={switchable:true as const,routes:{},...(p.settlementMode==='ngn'?{settlementByMethod:true as const}:{}),...(p.settlementMode==='ngn'?{settlementMode:'ngn' as const}:{}),...(ngnPrice?{currency:'NGN' as const}:{}),defaultNetwork:p.checkoutDefaultNetwork||p.payerDefaultNetwork||p.defaultNetwork,id:'chks_'+randomUUID().replace(/-/g,'').slice(0,24),projectId:p.partnerId,amount,title,merchantName:p.merchantName,brandImageUrl:p.brandImageUrl,returnUrl,expiresAt:new Date(d.now()+minutes*60000).toISOString(),options:available,requestHash:hash,integrity:''};r.integrity=sign(r,d.secret());s.sessions[r.id]=r;s.keys[scope]=r.id;result=r;return s})
    return res.status(201).json(publicRecord(result!))
-  }catch(e){return res.status(409).json({ok:false,error:e instanceof Error?e.message:'Checkout could not be prepared.'})}
+  }catch(e){
+    if(req.body?.paymentMethod==='cash_balance'&&businessVerificationBlocksOrder(e))return res.status(409).json({ok:false,code:'CASH_SETTLEMENT_UNAVAILABLE',error:'Cash balance is unavailable for this payment.'})
+    return res.status(409).json({ok:false,error:e instanceof Error?e.message:'Checkout could not be prepared.'})
+   }
  }
 }
