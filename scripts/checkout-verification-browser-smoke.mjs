@@ -13,7 +13,7 @@ try{for(const width of [390,1280]){
  await page.route('https://checkout.test/**',async route=>{
   const path=new URL(route.request().url()).pathname
   if(path==='/api/receipt'&&receiptBlocked)return route.fulfill({status:403,json:{ok:false,code:'KYC_BASIC_REQUIRED',error:'Complete Basic verification.'}})
-  if(path==='/api/pocket/kyc'){statusReads++;return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,environment,status:level==='none'?'not_started':'passed',level,paymentLevel:level,verified:false,workflow:{basicPassed:level!=='none',bvnPassed:level!=='none',complete:false,needsAdditional:false,methods:[]}})})}
+  if(path==='/api/pocket/kyc'){if(route.request().postDataJSON().action==='verified_country')return route.fulfill({json:{ok:true,country:environment==='production'&&level!=='none'?'NG':null}});statusReads++;return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,environment,status:level==='none'?'not_started':'passed',level,paymentLevel:level,verified:false,workflow:{basicPassed:level!=='none',bvnPassed:level!=='none',complete:false,needsAdditional:false,methods:[]}})})}
   if(path.startsWith('/api/'))return route.fulfill({contentType:'application/json',body:'{"ok":true}'})
   if(/\.(png|svg|webp)$/.test(path))return route.fulfill({status:404,body:''})
   return route.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script>'+bundle.outputFiles[0].text.replaceAll('</script','<\\/script')+'</script>'})
@@ -37,6 +37,7 @@ try{for(const width of [390,1280]){
  await mkdir('output/playwright',{recursive:true});await page.screenshot({path:'output/playwright/checkout-verification-'+width+'.png'})
  await page.getByRole('button',{name:'Continue to payment',exact:true}).click()
  await page.getByRole('button',{name:'Pay securely',exact:true}).waitFor()
+ if(width===390){await page.getByText('Nigeria',{exact:false}).filter({has:page.locator('img[src="/brand/countries/ng.svg"]')}).waitFor()}else assert.equal(await page.locator('img[src="/brand/countries/ng.svg"]').count(),0)
  assert.equal(await page.evaluate(()=>window.sends),0);assert.ok(statusReads>=4);assert.deepEqual(errors,[])
  receiptBlocked=true;await page.evaluate(()=>{window.kycEvents=0;window.addEventListener('pocket:kyc-required',()=>window.kycEvents++)});
  await page.getByRole('button',{name:'Pay securely',exact:true}).click();await page.getByRole('button',{name:'Verify identity',exact:true}).waitFor();

@@ -1,3 +1,4 @@
+import {readPocketKycLevel} from './kyc-level.js'
 import {pocketPurchaseAllowance} from './purchase-allowance.js'
 import {pocketTransferAllowance} from './transfer-allowance.js'
 import { smileIdentityMatchKey } from './smile-v3.js'
@@ -205,9 +206,14 @@ export async function pocketLegacyKycCallback(req: Request, res: Response) {
 }
 
 export default async function pocketKyc(req: Request, res: Response) {
-  if(req.method==='POST'&&['limits','purchase_limits'].includes(req.body?.action)){
+  if(req.method==='POST'&&['limits','purchase_limits','verified_country'].includes(req.body?.action)){
     res.setHeader('Cache-Control','no-store')
-    try{const identity=await verifiedPrivyUser(req);return res.json({ok:true,...await (req.body.action==='purchase_limits'?pocketPurchaseAllowance(identity.userId):pocketTransferAllowance(identity.userId))})}
+    try{const identity=await verifiedPrivyUser(req)
+      if(req.body.action==='verified_country'){
+        const verification=await readPocketKycLevel(identity.userId)
+        return res.json({ok:true,country:verification.level==='none'?null:verification.country||null})
+      }
+      return res.json({ok:true,...await (req.body.action==='purchase_limits'?pocketPurchaseAllowance(identity.userId):pocketTransferAllowance(identity.userId))})}
     catch(error){return res.status((error as any).status||503).json({ok:false,error:'Verification status could not load. Try again.'})}
   }
   // Emergency pause preserves records, results and callback reconciliation.
