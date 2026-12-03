@@ -7,7 +7,7 @@ import {QRCodeSVG} from 'qrcode.react'
 import {pocketStoreUrl} from '../lib/pocketStoreUrl'
 import {checkoutHandoff} from '../lib/checkoutHandoff'
 import {CheckoutUpcomingMethods} from './CheckoutPaymentMethods'
-import {WalletIcon,ChevronRightIcon} from '@heroicons/react/24/outline'
+import {ChevronRightIcon} from '@heroicons/react/24/outline'
 export default function CheckoutChoice({cashOnly=false,initialCash=false,stablecoinsEnabled=true,id,attempt,merchant,brandImageUrl,title,amount,onBrowser,onCash,onPocket,onHandoffChange,autoOpenPocket=false,expiresAt,returnUrl}:{cashOnly?:boolean;initialCash?:boolean;stablecoinsEnabled?:boolean;onCash?:()=>void;onPocket?:()=>void;onHandoffChange?:(cash:boolean|null,opened:boolean)=>void;autoOpenPocket?:boolean;expiresAt?:string;returnUrl?:string;id:string;attempt?:string;merchant:string;brandImageUrl?:string;title?:string;amount:string;onBrowser:()=>void}) {
  const [opened,setOpened]=useState(autoOpenPocket)
  const fallback=new URLSearchParams(window.location.search).get('pocketFallback')==='1'
@@ -34,7 +34,14 @@ export default function CheckoutChoice({cashOnly=false,initialCash=false,stablec
   {title&&<p className="mt-2 text-center text-sm text-gray-500">{title}</p>}
   <CheckoutCountdown seconds={seconds}/>
   <div ref={navigation} className="mt-6">{step==='menu'?<section aria-label="Payment methods" className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200 dark:divide-white/10 dark:border-white/15">
-   {(acceptsStablecoins||acceptsCash)&&<button type="button" onClick={()=>changeStep('channel')} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left"><span className="flex w-14 justify-center"><WalletIcon aria-hidden="true" className="h-7 w-7"/></span><span className="flex-1 text-sm font-semibold">Pocket</span>{!mixed&&<span className="rounded-full bg-gray-100 px-2 py-1 text-xs dark:bg-white/10">{cash?'Cash balance':'Stablecoins'}</span>}<ChevronRightIcon aria-hidden="true" className="h-5 w-5"/></button>}
+   {(acceptsStablecoins||acceptsCash)&&<button type="button" onClick={()=>changeStep('channel')} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left">
+    <span className="flex w-14 shrink-0 justify-center"><img src="/brand/payments/pocket-app.svg" alt="" width="36" height="36"/></span>
+    <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+     <span className="text-sm font-semibold">Pocket</span>
+     <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-white/10 dark:text-gray-300">{acceptsStablecoins?'Stablecoins':'Cash balance'}</span>
+    </span>
+    <ChevronRightIcon aria-hidden="true" className="h-5 w-5 shrink-0"/>
+   </button>}
    <CheckoutUpcomingMethods/>
   </section>:step==='web'?<div className="space-y-3" aria-label="Choose how to pay">{(['Stablecoins','Cash balance'] as const).map(method=><button key={method} type="button" onClick={()=>enterWeb(method==='Cash balance')} className="flex min-h-12 w-full items-center justify-between rounded-2xl border border-gray-200 px-4 text-sm font-semibold dark:border-white/15">{method}<ChevronRightIcon aria-hidden="true" className="h-5 w-5"/></button>)}</div>:<div className="space-y-3" aria-label="Pocket payment options">
    {fallback&&storeUrl?<a href={storeUrl} className="flex min-h-12 w-full items-center justify-center rounded-full bg-gray-950 px-4 text-sm font-semibold text-white dark:bg-white dark:text-gray-950">Get Pocket</a>:<a href={handoff?(android?handoff.android:handoff.url):'#'} onClick={event=>{if(checkoutSecondsLeft(expiresAt)===0){event.preventDefault();return}if(onPocket){event.preventDefault();onPocket();return}setOpened(true);onHandoffChange?.(mixed?null:cash,true);if(!android){event.preventDefault()}}} className="flex min-h-12 w-full items-center justify-center rounded-full bg-gray-950 px-4 text-sm font-semibold text-white dark:bg-white dark:text-gray-950">{fallback?'Try opening Pocket':'Pay in Pocket app'}</a>}
