@@ -1,6 +1,6 @@
 import {createCrossBridgeCircleRuntime} from './cross-bridge-circle-runtime.js'
-import {parseAbi,parseUnits,type Hex} from 'viem'
-import {inboundBridgeClient,inboundChains} from './inbound-bridge-networks.js'
+import {parseUnits,type Hex} from 'viem'
+import {readBridgeAssetBalance} from './cross-bridge-read-balance.js'
 import {readCrossBridgePrices} from './cross-bridge-prices.js'
 import {fetchCrossBridgeRelayReview,type CrossBridgeInput} from './cross-bridge-provider.js'
 import {resolveCrossBridgeWallets,revalidateCrossBridgeWallets,type CrossBridgeWalletBinding} from './cross-bridge-wallets.js'
@@ -14,9 +14,7 @@ type Review=Awaited<ReturnType<typeof openCrossBridgeReview>>
 type EstimateInput={chain:Source;userToken:string;walletId:string;walletAddress:string;callData:string}
 const defaults={now:Date.now,wallets:resolveCrossBridgeWallets,revalidate:revalidateCrossBridgeWallets,prices:readCrossBridgePrices,provider:fetchCrossBridgeRelayReview,
  balance:async(source:Source,asset:string,wallet:string)=>{
-  const token=crossBridgeAsset(source,asset),client=inboundBridgeClient(source)
-  if(await client.getChainId()!==inboundChains[source].id)throw Error('Bridge source network changed.')
-  return token.native?client.getBalance({address:wallet as Hex}):client.readContract({address:token.address as Hex,abi:parseAbi(['function balanceOf(address) view returns(uint256)']),functionName:'balanceOf',args:[wallet as Hex]})
+  return readBridgeAssetBalance(source,crossBridgeAsset(source,asset),wallet as Hex)
  },
  estimate:async(input:EstimateInput)=>(await import('../circle-solana-email.js')).estimateCircleOwnedEvmBatch(input),
 }

@@ -1,3 +1,4 @@
+import {readBridgeAssetBalance} from './cross-bridge-read-balance.js'
 import {assertSwapMinimum} from './swap-minimum.js'
 import {celoCashGas} from './celo-cash-gas.js'
 import {buildCrossBridgeChargedPlan} from './cross-bridge-reimbursement.js'
@@ -27,7 +28,7 @@ function within<T>(promise:Promise<T|undefined>,timeoutMs:number):Promise<T|unde
 export function crossBridgeReaders(wallets:CrossBridgeWalletBinding,asset:string,userToken:string,env:NodeJS.ProcessEnv=process.env){
  const source=wallets.source.network,token=crossBridgeAsset(source,asset)
  if(source==='solana')return createCrossBridgeSolanaCost(wallets,asset,new Connection(getRpc(),'confirmed'),loadRelayer().publicKey)
- const client=inboundBridgeClient(source,env),balance=async()=>{if(await client.getChainId()!==inboundChains[source].id)throw Error('Bridge network changed.');return token.native?client.getBalance({address:wallets.source.address as Hex}):client.readContract({address:token.address as Hex,abi:parseAbi(['function balanceOf(address) view returns(uint256)']),functionName:'balanceOf',args:[wallets.source.address as Hex]})}
+ const client=inboundBridgeClient(source,env),balance=async()=>{if(source!=='bsc'&&source!=='xlayer')return readBridgeAssetBalance(source,token,wallets.source.address as Hex);if(await client.getChainId()!==inboundChains[source].id)throw Error('Bridge network changed.');return token.native?client.getBalance({address:wallets.source.address as Hex}):client.readContract({address:token.address as Hex,abi:parseAbi(['function balanceOf(address) view returns(uint256)']),functionName:'balanceOf',args:[wallets.source.address as Hex]})}
  if(source==='bsc'||source==='xlayer'||source==='celo')return {balance,estimate:createCrossBridgePrivyCost(wallets,asset,{env})}
  if(!userToken||userToken.length>8000)throw Error('Unlock your source wallet.')
  return {balance,estimate:async(plan:CrossBridgeChargedPlan,planHash:string):Promise<CrossBridgeCost>=>{
