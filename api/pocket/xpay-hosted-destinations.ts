@@ -7,11 +7,11 @@ import {readUnifiedXPayStore} from './unified-xpay-store.js'
 import {readBscWallet} from './bsc-wallet.js'
 import {checkoutStablecoin} from '../../src/lib/checkoutStablecoins.js'
 import type {XPayDestination} from '../../src/pocket/lib/pocketUnifiedXPay.js'
-export const XPAY_HOSTED_NETWORKS=['xlayer','bsc','base','arbitrum','solana','ethereum','polygon'] as const
+export const XPAY_HOSTED_NETWORKS=['xlayer','bsc','base','arbitrum','solana','ethereum','polygon','celo'] as const
 export type XPayHostedNetwork=typeof XPAY_HOSTED_NETWORKS[number]|'arc'
 const sameAddress=(network:string,a:string,b:string)=>network==='solana'?a===b:a.toLowerCase()===b.toLowerCase()
 export async function xpayReceivingWallet(owner:string,network:XPayHostedNetwork){
- if(network==='xlayer'||network==='bsc')return readBscWallet(owner)
+ if(network==='xlayer'||network==='bsc'||network==='celo')return readBscWallet(owner)
  const link=await readCircleLink(circleLinkKey(owner,network,'payment'))
  if(!link||link.privyUserId!==owner||link.chain!==network||!link.circleWalletId||!(network==='solana'?isValidSolanaAddress(link.circleWalletAddress):isAddress(link.circleWalletAddress)))return null
  return {address:link.circleWalletAddress,id:link.circleWalletId}
@@ -33,8 +33,8 @@ export async function resolveXPayHostedDestination(terminalId:string,id:string,n
  const {recipient}=await readPosCryptoFeeContext(id,network)
  return {id,terminalId,owner:terminal.owner,network:network as XPayHostedNetwork,recipient,assets:d.assets,revision:d.revision,name:d.name}
 }
-export function xpayHostedEnabled(network:string){return (network==='arc'||(XPAY_HOSTED_NETWORKS as readonly string[]).includes(network))&&process.env.HASHPAYLINK_XPAY_HOSTED_ENABLED==='true'&&(network==='bsc'?process.env.HASHPAYLINK_BSC_CHECKOUT_ENABLED==='true':network==='xlayer'?process.env.HASHPAYLINK_XSTOCKS_CHECKOUT_ENABLED==='true':true)}
-export function hostedDestinationView(d:HostedDestination):XPayDestination{return {id:d.id,name:d.name,kind:'stablecoins',adapter:d.network,currency:'USD',assets:d.assets,networks:[d.network],revision:d.revision}}
+export function xpayHostedEnabled(network:string){return network!=='celo'&&(network==='arc'||(XPAY_HOSTED_NETWORKS as readonly string[]).includes(network))&&process.env.HASHPAYLINK_XPAY_HOSTED_ENABLED==='true'&&(network==='bsc'?process.env.HASHPAYLINK_BSC_CHECKOUT_ENABLED==='true':network==='xlayer'?process.env.HASHPAYLINK_XSTOCKS_CHECKOUT_ENABLED==='true':true)}
+export function hostedDestinationView(d:HostedDestination):XPayDestination{return {id:d.id,name:d.name,kind:'stablecoins',adapter:d.network,currency:d.network==='celo'?'NGN':'USD',assets:d.assets,networks:[d.network],revision:d.revision}}
 export async function listXPayHostedDestinations(owner:string){return Object.values((await readHostedDestinations()).destinations).filter(d=>d.owner===owner).map(hostedDestinationView)}
 export async function saveXPayHostedDestination(input:Omit<HostedDestination,'id'|'revision'>){
  if(!(input.network==='solana'?isValidSolanaAddress(input.recipient):isAddress(input.recipient))||!input.assets.length||input.assets.some(a=>!checkoutStablecoin(input.network,a)))throw Error('Invalid receiving configuration.')

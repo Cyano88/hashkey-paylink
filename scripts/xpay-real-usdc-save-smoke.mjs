@@ -68,6 +68,20 @@ fixture.owner='merchant';await config('USDT',['xlayer','bsc']);for(const record 
 const history=(await call({action:'history',id:terminal.id})).payments;assert.equal(history.length,7);assert.equal(history.filter(r=>r.asset==='USDT'&&r.amount==='2.48375').length,5)
 assert.equal((fixture.stores.get('hashpaylink:hosted-checkouts:v2').outbox||[]).length,0)
 
-fixture.owner='merchant';const version=terminal.version;const oldWallet=fixture.wallet;fixture.wallet=null;await config('USDT',['bsc'],409);assert.equal(terminal.version,version);fixture.wallet=oldWallet
+fixture.owner='merchant';const beforeCelo=structuredClone(terminal.acceptance.routes)
+await config('cNGN',['base'],400)
+await config('cNGN',['celo'])
+const afterSave=await call({action:'mine'})
+const reopened=afterSave.checkouts.find(c=>c.id===terminal.id)
+const received=reopened.destinations.find(d=>d.adapter==='celo')
+assert.deepEqual(received.assets,['cNGN'])
+assert.equal(received.currency,'NGN')
+assert(reopened.acceptance.routes.some(r=>r.destinationId===received.id&&r.network==='celo'&&r.asset==='cNGN'))
+assert.deepEqual(reopened.acceptance.routes.filter(r=>r.network!=='celo'),beforeCelo)
+assert(!afterSave.hostedNetworks.includes('celo'))
+assert(!(await call({id:terminal.id},200,true)).checkout.destinations.some(d=>d.adapter==='celo'))
+await config('cNGN',[])
+assert.deepEqual(terminal.acceptance.routes,beforeCelo)
+const version=terminal.version;const oldWallet=fixture.wallet;fixture.wallet=null;await config('USDT',['bsc'],409);assert.equal(terminal.version,version);fixture.wallet=oldWallet
 process.env.HASHPAYLINK_XPAY_HOSTED_ENABLED='false';await config('USDT',['bsc'],409);assert.equal(terminal.version,version)
 console.log('PASS real USDC receiving helper plus XPay hosted adapters: PIN/ownership, four coins, exact recipient/precision, signed children across all seven USDT networks, self-payment rejection, immutable attempts, stale configurations, recovery settlement, private history, receipt eligibility and rollout gating. Provider/signing boundaries mocked; no live payment.')

@@ -12,8 +12,8 @@ import {UNIFIED_XPAY_KEY,type UnifiedXPayRecord,type UnifiedXPayStore} from './u
 import {saveXPayHostedDestination,xpayHostedEnabled,xpayReceivingWallet,XPAY_HOSTED_NETWORKS} from './xpay-hosted-destinations.js'
 const circleNetworks=['base','arc','arbitrum','solana','ethereum','polygon']
 export function validateXPayCoinNetworks(asset:unknown,networks:unknown):{asset:string;networks:string[]}{
- if(typeof asset!=='string'||!['USDC','USDT','USDe','USDG'].includes(asset)||!Array.isArray(networks)||networks.length>8||new Set(networks).size!==networks.length||networks.some(n=>typeof n!=='string'||!checkoutStablecoin(n,asset)))throw Object.assign(Error('Choose supported networks for this stablecoin.'),{status:400})
- if(networks.some(n=>(asset!=='USDC'||!circleNetworks.includes(n))&&!xpayHostedEnabled(n)))throw Object.assign(Error('This network is not available for QR payments yet.'),{status:409})
+ if(typeof asset!=='string'||!['USDC','USDT','USDe','USDG','cNGN'].includes(asset)||!Array.isArray(networks)||networks.length>8||new Set(networks).size!==networks.length||networks.some(n=>typeof n!=='string'||!checkoutStablecoin(n,asset)))throw Object.assign(Error('Choose supported networks for this stablecoin.'),{status:400})
+ if(networks.some(n=>(asset!=='USDC'||!circleNetworks.includes(n))&&n!=='celo'&&!xpayHostedEnabled(n)))throw Object.assign(Error('This network is not available for QR payments yet.'),{status:409})
  return {asset,networks:[...networks].sort()}
 }
 export async function configureXPayCoin(req:Request,c:UnifiedXPayRecord,current:XPayDestination[],input:{asset:string;networks:string[]}){
