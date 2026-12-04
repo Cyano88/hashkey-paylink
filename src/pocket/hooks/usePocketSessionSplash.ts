@@ -21,7 +21,11 @@ function resolveInitialState(enabled: boolean): PocketSplashState {
     const nativeRuntime = document.documentElement.dataset.pocketRuntime === 'native'
     // Native launches deliberately hand the Android mark to the matching CSS
     // mark so one continuous animation can assemble the Pocket wordmark.
-    if (nativeRuntime) return nativeLaunchStarted || reduceMotion ? 'idle' : 'entering'
+    if (nativeRuntime) {
+      const boot = document.getElementById('pocket-native-boot')
+      if (boot && (nativeLaunchStarted || reduceMotion || boot.dataset.motionComplete === 'true')) return 'holding'
+      return nativeLaunchStarted || reduceMotion ? 'idle' : 'entering'
+    }
     return reduceMotion || alreadyShown ? 'idle' : 'entering'
   } catch {
     return 'idle'

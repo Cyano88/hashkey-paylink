@@ -205,6 +205,12 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
   const appleCredentials = applePushCredentials()
   if (!serviceAccount && !appleCredentials) return false
   const snapshot = normalized(await readDurableJson<PocketPushStore>(STORE_KEY))
+  // Bound offline Android delivery by the original event time for activity alerts.
+  const activityAlert = !isPocketInboxNotice(input) && input.path.startsWith('/activity')
+  const now = Date.now()
+  const eventTime = Math.min(input.occurredAt ?? now, now)
+  const ttl = Math.ceil((eventTime + 10 * 60_000 - now) / 1000)
+  if (activityAlert && (!Number.isFinite(ttl) || ttl <= 0)) return false
   const deliveryKey = ownerId + ':' + eventId
   if (snapshot.delivered[deliveryKey]) return true
   const devices = Object.values(snapshot.devices).filter(device => device.ownerId === ownerId).slice(0, 500)
@@ -224,7 +230,7 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
         token: device.token,
         notification: { title: input.title, body: input.body },
         data: { path: input.path, eventId },
-        android: { priority: 'high', notification: { channel_id: 'pocket-payments', visibility: 'PRIVATE', ...(input.tag ? { tag: input.tag } : {}) } },
+        android: { priority: 'high', ...(activityAlert ? { ttl: ttl + 's' } : {}), notification: { channel_id: 'pocket-payments', visibility: 'PRIVATE', ...(input.tag ? { tag: input.tag } : {}) } },
         apns: { payload: { aps: { sound: 'default' } } },
       } }),
     })
