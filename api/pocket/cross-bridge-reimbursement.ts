@@ -1,6 +1,6 @@
 import {encodePrivyValueBatch} from './xlayer-sponsored-cost.js'
 import {createHash} from 'node:crypto'
-import {encodeFunctionData,parseAbi,isAddress,type Hex} from 'viem'
+import {encodeFunctionData,formatUnits,parseAbi,isAddress,type Hex} from 'viem'
 import {PublicKey,SystemProgram,type TransactionInstruction} from '@solana/web3.js'
 import {createTransferCheckedInstruction,getAssociatedTokenAddress} from '../solana-token.js'
 import {EVM_GAS_REIMBURSEMENT} from '../../src/lib/platformFees.js'
@@ -90,8 +90,8 @@ export async function quoteCrossBridgeCharges(route:Route,binding:CrossBridgeWal
   const [balanceRead,costRead]=await Promise.allSettled([deps.balance(),deps.estimate(built.plan,built.planHash)])
   if(balanceRead.status==='rejected')throw balanceRead.reason
   const balance=balanceRead.value
-  if(balance<built.totalUnits)throw Object.assign(Error('Insufficient '+route.tokenIn.symbol+' for the amount and fee.'),{status:422,code:'insufficient_balance',maximumAmountUnits:String(balance>fee?balance-fee:0n)})
-  if(costRead.status==='rejected')throw costRead.reason
+  const shortfall=()=>Object.assign(Error('Insufficient '+route.tokenIn.symbol+' for the amount and fee.'),{status:422,code:'insufficient_balance',maximumAmountUnits:String(balance>fee?balance-fee:0n)})
+  if(costRead.status==='rejected'){if(balance<built.totalUnits)throw shortfall();throw costRead.reason}
   const cost=costRead.value
   // Require explicit account-rent coverage, including zero for existing ATAs.
   // A gas-only estimate must not silently omit a Solana account creation cost.
@@ -104,6 +104,11 @@ export async function quoteCrossBridgeCharges(route:Route,binding:CrossBridgeWal
   const expiresAt=route.expiresAt
   if(expiresAt<=now())fail('Bridge quote expired. Review this route again.','route_expired',{source:route.source,asset:route.tokenIn.symbol,expiredByMs:now()-expiresAt})
   // Recheck the coverage floor against the existing reserve, not a fresh margin.
+  if((pass===0?priced.feeUnits:priced.coverageFeeUnits)<=fee && balance<built.totalUnits){
+   const providerFees=route.provider==='lifi'?BigInt(route.lifi.providerFeeUnits)+BigInt(route.lifi.integratorFeeUnits||0)+BigInt(route.lifi.bridgeFeeInputUnits||0):0n
+   const estimate={source:route.source,destination:route.destination,from:route.tokenIn.symbol,to:route.tokenOut.symbol,amount:formatUnits(BigInt(route.amountUnits),route.tokenIn.decimals),receive:formatUnits(BigInt(route.receiveUnits),route.tokenOut.decimals),receiveUsdValue:route.provider==='lifi'?route.lifi.receiveUsdValue:route.receiveUsdValue,fee:formatUnits(fee+providerFees,route.tokenIn.decimals),total:formatUnits(built.totalUnits,route.tokenIn.decimals),expiresAt}
+   throw Object.assign(shortfall(),{estimate})
+  }
   if((pass===0?priced.feeUnits:priced.coverageFeeUnits)<=fee)return {...built,highNetworkFee:fee>policy.maximumFeeUnits,reimbursementUnits:fee,reimbursementRecipient,sourceAsset:route.tokenIn.symbol,sourceDecimals:route.tokenIn.decimals,expiresAt,walletFingerprint:binding.fingerprint}
   fee=priced.feeUnits
  }
