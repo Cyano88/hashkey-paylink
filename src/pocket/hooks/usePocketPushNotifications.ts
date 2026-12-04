@@ -34,30 +34,39 @@ export default function usePocketPushNotifications(input: {
   useEffect(() => {
     if (!POCKET_PUSH_ENABLED || !userEnabled || !Capacitor.isNativePlatform() || !input.ready || !input.authenticated) return
     const handles: Array<{ remove(): Promise<void> }> = []
+    let active = true
+    const track = async (pending: Promise<{ remove(): Promise<void> }>) => {
+      const handle = await pending
+      if (active) handles.push(handle)
+      else await handle.remove()
+    }
     const register = async () => {
-      handles.push(await PushNotifications.addListener('registration', async registration => {
+      await track(PushNotifications.addListener('registration', async registration => {
         const accessToken = await input.getAccessToken()
-        if (!accessToken) return
+        if (!active || !accessToken) return
         const response = await fetch(POCKET_API.pushDevices, {
           method: 'POST',
           headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: registration.value, platform: Capacitor.getPlatform() }),
         }).catch(() => null)
-        if (!response?.ok) return
+        if (!active || !response?.ok) return
         rememberPocketPushToken(registration.value)
       }))
-      handles.push(await PushNotifications.addListener('registrationError', () => {
+      await track(PushNotifications.addListener('registrationError', () => {
         // Permission can remain granted while FCM registration is temporarily
         // unavailable. The next authenticated app launch retries safely.
       }))
-      handles.push(await PushNotifications.addListener('pushNotificationReceived', () => {
+      await track(PushNotifications.addListener('pushNotificationReceived', () => {
+        if (!active) return
         void refreshPocketData()
       }))
-      handles.push(await PushNotifications.addListener('pushNotificationActionPerformed', action => {
+      await track(PushNotifications.addListener('pushNotificationActionPerformed', action => {
+        if (!active) return
         const path = pocketNotificationPath(action.notification.data?.path)
         if (path) input.navigate(POCKET_BASE_PATH + path)
         void refreshPocketData()
       }))
+      if (!active) return
       await PushNotifications.createChannel({
         id: 'pocket-payments',
         name: 'Pocket notifications',
@@ -66,11 +75,12 @@ export default function usePocketPushNotifications(input: {
         visibility: 0,
       }).catch(() => undefined)
       let permission = await PushNotifications.checkPermissions()
-      if (permission.receive === 'prompt') permission = await PushNotifications.requestPermissions()
-      if (permission.receive === 'granted') await PushNotifications.register()
+      if (active && permission.receive === 'prompt') permission = await PushNotifications.requestPermissions()
+      if (active && permission.receive === 'granted') await PushNotifications.register()
     }
     void register().catch(() => undefined)
     return () => {
+      active = false
       handles.forEach(handle => { void handle.remove() })
     }
   }, [input.authenticated, input.getAccessToken, input.navigate, input.ready, userEnabled])

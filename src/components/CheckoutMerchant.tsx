@@ -1,4 +1,11 @@
 import {useEffect,useState} from 'react'
+export function XPayCheckoutHeading({ merchant }: { merchant: string }) {
+ return <header className="text-center">
+  <p className="text-xs font-medium text-gray-500 dark:text-gray-400">XPay &middot; QR checkout</p>
+  <h1 className="mt-2 break-words text-3xl font-semibold tracking-tight">Pay {merchant}</h1>
+ </header>
+}
+
 export default function CheckoutMerchant({name,logo}:{name:string;logo?:string}){
  const [failed,setFailed]=useState(false)
  useEffect(()=>setFailed(false),[logo])

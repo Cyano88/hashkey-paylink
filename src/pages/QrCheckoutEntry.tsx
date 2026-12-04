@@ -19,7 +19,7 @@ export default function QrCheckoutEntry(){
  const options=wallets.flatMap(d=>(d.networks||[]).flatMap(network=>d.assets.map(asset=>({network,asset}))))
  const bank=banks[0]
  const enter=(cash:boolean)=>navigate(location.pathname+'?browser=1&method='+(cash?'cash_balance':'stablecoins'))
- if(!browser)return <div className="py-6"><CheckoutChoice id={checkout.id} merchant={checkout.name} amount="" stablecoinsEnabled={options.length>0} onCash={bank?()=>enter(true):undefined} onBrowser={()=>enter(false)} initialCash={cash}/></div>
+ if(!browser)return <div className="py-6"><CheckoutChoice xpay id={checkout.id} merchant={checkout.name} amount="" stablecoinsEnabled={options.length>0} onCash={bank?()=>enter(true):undefined} onBrowser={()=>enter(false)} initialCash={cash}/></div>
  if(cash&&!bank)return <main className="mx-auto max-w-md py-6"><HashPayLinkCheckoutBrand/><p role="alert">Cash balance is not accepted by this merchant.</p><CheckoutBackButton onClick={()=>navigate(location.pathname)}/><CheckoutFooter/></main>
  return <CheckoutAssetChoice key={checkout.id+cash} cash={cash} checkout={{id:checkout.id,merchantName:checkout.name,amount:'',expiresAt:'',options,canChange:true}} qr={{currency:cash?bank.currency:undefined,onBack:()=>navigate(location.pathname),prepare:async(choice,amount,token)=>{
   const destination=cash?bank:wallets.find(d=>d.assets.includes(choice.asset)&&d.networks?.includes(choice.network))

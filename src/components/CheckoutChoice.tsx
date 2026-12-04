@@ -1,6 +1,6 @@
 import {qrCheckoutHandoff} from '../lib/qrCheckoutHandoff'
 import {CheckoutCountdown,CheckoutExpired,useCheckoutExpiry,checkoutSecondsLeft} from './CheckoutExpiry'
-import CheckoutMerchant from './CheckoutMerchant'
+import CheckoutMerchant, { XPayCheckoutHeading } from './CheckoutMerchant'
 import {CheckoutBackButton,CheckoutFooter,HashPayLinkCheckoutBrand} from './CheckoutChrome'
 import {useEffect,useRef,useState} from 'react'
 import {QRCodeSVG} from 'qrcode.react'
@@ -8,7 +8,7 @@ import {pocketStoreUrl} from '../lib/pocketStoreUrl'
 import {checkoutHandoff} from '../lib/checkoutHandoff'
 import {CheckoutUpcomingMethods} from './CheckoutPaymentMethods'
 import {ChevronRightIcon} from '@heroicons/react/24/outline'
-export default function CheckoutChoice({cashOnly=false,initialCash=false,stablecoinsEnabled=true,id,attempt,merchant,brandImageUrl,title,amount,onBrowser,onCash,onPocket,onHandoffChange,autoOpenPocket=false,expiresAt,returnUrl}:{cashOnly?:boolean;initialCash?:boolean;stablecoinsEnabled?:boolean;onCash?:()=>void;onPocket?:()=>void;onHandoffChange?:(cash:boolean|null,opened:boolean)=>void;autoOpenPocket?:boolean;expiresAt?:string;returnUrl?:string;id:string;attempt?:string;merchant:string;brandImageUrl?:string;title?:string;amount:string;onBrowser:()=>void}) {
+export default function CheckoutChoice({xpay=false,cashOnly=false,initialCash=false,stablecoinsEnabled=true,id,attempt,merchant,brandImageUrl,title,amount,onBrowser,onCash,onPocket,onHandoffChange,autoOpenPocket=false,expiresAt,returnUrl}:{xpay?:boolean;cashOnly?:boolean;initialCash?:boolean;stablecoinsEnabled?:boolean;onCash?:()=>void;onPocket?:()=>void;onHandoffChange?:(cash:boolean|null,opened:boolean)=>void;autoOpenPocket?:boolean;expiresAt?:string;returnUrl?:string;id:string;attempt?:string;merchant:string;brandImageUrl?:string;title?:string;amount:string;onBrowser:()=>void}) {
  const [opened,setOpened]=useState(autoOpenPocket)
  const fallback=new URLSearchParams(window.location.search).get('pocketFallback')==='1'
  const acceptsStablecoins=stablecoinsEnabled&&!cashOnly
@@ -29,8 +29,9 @@ export default function CheckoutChoice({cashOnly=false,initialCash=false,stablec
  const android=/Android/i.test(navigator.userAgent)
  return <div className="mx-auto w-full max-w-md"><HashPayLinkCheckoutBrand/><section className="rounded-3xl border border-gray-200 bg-white p-6 text-gray-950 dark:border-white/10 dark:bg-[#101114] dark:text-white sm:p-8">
   <div>{step!=='menu'&&<CheckoutBackButton className="mb-3" onClick={()=>changeStep(step==='web'?'channel':'menu')}/>}</div>
+  {xpay ? <XPayCheckoutHeading merchant={merchant}/> : <>
   <CheckoutMerchant name={merchant} logo={brandImageUrl}/>
-  <h1 className="mt-4 break-words text-center text-3xl font-semibold tracking-tight">{amount || 'Payment request'}</h1>
+  <h1 className="mt-4 break-words text-center text-3xl font-semibold tracking-tight">{amount || 'Payment request'}</h1></>}
   {title&&<p className="mt-2 text-center text-sm text-gray-500">{title}</p>}
   <CheckoutCountdown seconds={seconds}/>
   <div ref={navigation} className="mt-6">{step==='menu'?<section aria-label="Payment methods" className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200 dark:divide-white/10 dark:border-white/15">
@@ -42,7 +43,7 @@ export default function CheckoutChoice({cashOnly=false,initialCash=false,stablec
     </span>
     <ChevronRightIcon aria-hidden="true" className="h-5 w-5 shrink-0"/>
    </button>}
-   <CheckoutUpcomingMethods/>
+   <CheckoutUpcomingMethods xpay={xpay}/>
   </section>:step==='web'?<div className="space-y-3" aria-label="Choose how to pay">{(['Stablecoins','Cash balance'] as const).map(method=><button key={method} type="button" onClick={()=>enterWeb(method==='Cash balance')} className="flex min-h-12 w-full items-center justify-between rounded-2xl border border-gray-200 px-4 text-sm font-semibold dark:border-white/15">{method}<ChevronRightIcon aria-hidden="true" className="h-5 w-5"/></button>)}</div>:<div className="space-y-3" aria-label="Pocket payment options">
    {fallback&&storeUrl?<a href={storeUrl} className="flex min-h-12 w-full items-center justify-center rounded-full bg-gray-950 px-4 text-sm font-semibold text-white dark:bg-white dark:text-gray-950">Get Pocket</a>:<a href={handoff?(android?handoff.android:handoff.url):'#'} onClick={event=>{if(checkoutSecondsLeft(expiresAt)===0){event.preventDefault();return}if(onPocket){event.preventDefault();onPocket();return}setOpened(true);onHandoffChange?.(mixed?null:cash,true);if(!android){event.preventDefault()}}} className="flex min-h-12 w-full items-center justify-center rounded-full bg-gray-950 px-4 text-sm font-semibold text-white dark:bg-white dark:text-gray-950">{fallback?'Try opening Pocket':'Pay in Pocket app'}</a>}
    <button onClick={()=>mixed?changeStep('web'):enterWeb(cash)} className="min-h-12 w-full rounded-full border border-gray-200 px-4 text-sm font-semibold dark:border-white/15">Pay on web</button>

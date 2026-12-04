@@ -205,6 +205,8 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
   const appleCredentials = applePushCredentials()
   if (!serviceAccount && !appleCredentials) return false
   const snapshot = normalized(await readDurableJson<PocketPushStore>(STORE_KEY))
+  // Allow delayed reconciliation to deliver once; bound how long FCM queues it offline.
+  const activityAlert = !isPocketInboxNotice(input) && input.path.startsWith('/activity')
   const deliveryKey = ownerId + ':' + eventId
   if (snapshot.delivered[deliveryKey]) return true
   const devices = Object.values(snapshot.devices).filter(device => device.ownerId === ownerId).slice(0, 500)
@@ -224,7 +226,7 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
         token: device.token,
         notification: { title: input.title, body: input.body },
         data: { path: input.path, eventId },
-        android: { priority: 'high', notification: { channel_id: 'pocket-payments', visibility: 'PRIVATE', ...(input.tag ? { tag: input.tag } : {}) } },
+        android: { priority: 'high', ...(activityAlert ? { ttl: '600s' } : {}), notification: { channel_id: 'pocket-payments', visibility: 'PRIVATE', ...(input.tag ? { tag: input.tag } : {}) } },
         apns: { payload: { aps: { sound: 'default' } } },
       } }),
     })
