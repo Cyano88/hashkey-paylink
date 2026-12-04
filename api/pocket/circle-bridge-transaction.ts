@@ -4,6 +4,8 @@ export async function circleKitApprovalNotSubmitted(challengeId:string,read:(pat
  const {challenge}=await read('/v1/w3s/user/challenges/'+encodeURIComponent(challengeId)) as {challenge?:Record<string,unknown>}
  if(!challenge)return false
  if(challenge.id!==challengeId)throw Error('Wallet confirmation reference changed.')
+ // Circle omits correlationIds for an unexecuted challenge with its explicit expiry error.
+ if(challenge.correlationIds===undefined && challenge.status==='EXPIRED' && challenge.errorCode===155121)return true
  if(!Array.isArray(challenge.correlationIds)||challenge.correlationIds.length!==0)return false
  return ['FAILED','EXPIRED','CANCELLED','CANCELED'].includes(String(challenge.status??challenge.state??'').toUpperCase())
 }
