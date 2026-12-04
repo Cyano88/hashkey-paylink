@@ -1,4 +1,3 @@
-import {pocketFeeLimitError} from './fee-limit-error.js'
 import {encodePrivyValueBatch} from './xlayer-sponsored-cost.js'
 import {createHash} from 'node:crypto'
 import {encodeFunctionData,parseAbi,isAddress,type Hex} from 'viem'
@@ -42,8 +41,7 @@ export function priceCrossBridgeReimbursement(network:CrossBridgeNetwork,asset:s
  const buffered=ceil((networkFee+allowance)*BigInt(10000+policy.marginBps),10000n)
  const fee=buffered>policy.minimumFeeUnits?buffered:policy.minimumFeeUnits
  if(fee<=0n)fail()
- if(fee>policy.maximumFeeUnits)throw pocketFeeLimitError(network,fee,policy.maximumFeeUnits)
- return {feeUnits:fee,coverageFeeUnits:floor,expiresAt:Math.min(gasPrice.observedAt,assetPrice.observedAt)+30000}
+ return {highNetworkFee:fee>policy.maximumFeeUnits,feeUnits:fee,coverageFeeUnits:floor,expiresAt:Math.min(gasPrice.observedAt,assetPrice.observedAt)+30000}
 }
 const batchAbi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)'])
 const transferAbi=parseAbi(['function transfer(address to,uint256 amount) returns(bool)'])
@@ -106,7 +104,7 @@ export async function quoteCrossBridgeCharges(route:Route,binding:CrossBridgeWal
   const expiresAt=route.expiresAt
   if(expiresAt<=now())fail('Bridge quote expired. Review this route again.','route_expired',{source:route.source,asset:route.tokenIn.symbol,expiredByMs:now()-expiresAt})
   // Recheck the coverage floor against the existing reserve, not a fresh margin.
-  if((pass===0?priced.feeUnits:priced.coverageFeeUnits)<=fee)return {...built,reimbursementUnits:fee,reimbursementRecipient,sourceAsset:route.tokenIn.symbol,sourceDecimals:route.tokenIn.decimals,expiresAt,walletFingerprint:binding.fingerprint}
+  if((pass===0?priced.feeUnits:priced.coverageFeeUnits)<=fee)return {...built,highNetworkFee:fee>policy.maximumFeeUnits,reimbursementUnits:fee,reimbursementRecipient,sourceAsset:route.tokenIn.symbol,sourceDecimals:route.tokenIn.decimals,expiresAt,walletFingerprint:binding.fingerprint}
   fee=priced.feeUnits
  }
  return fail('Bridge fee estimate changed. Review a new quote.')

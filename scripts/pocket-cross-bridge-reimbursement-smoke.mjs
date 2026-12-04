@@ -35,7 +35,8 @@ const higherGas=priceCrossBridgeReimbursement('xlayer','USDT',20000000000000000n
 assert.ok(higherGas.coverageFeeUnits>quotedMinimum.feeUnits,'Actual cost growth still rejects an underfunded signed charge')
 assert.equal(priceCrossBridgeReimbursement('bsc','USDT',123456789n,price(60000000000n),price(99000000n),bscPolicy,now).feeUnits,priceBscSponsorship(123456789n,price(60000000000n),price(99000000n),bscPolicy,now))
 for(const bad of [{...price(),observedAt:now-30000},{...price(),observedAt:now+5001},price(0n)])assert.throws(()=>priceCrossBridgeReimbursement('base','ETH',1n,bad,price(),policy,now))
-assert.throws(()=>priceCrossBridgeReimbursement('base','ETH',10n**18n,price(),price(),{...policy,maximumFeeUnits:1n},now))
+const expensive=priceCrossBridgeReimbursement('base','ETH',10n**18n,price(),price(),{...policy,maximumFeeUnits:1n},now)
+assert.equal(expensive.highNetworkFee,true);assert.equal(expensive.feeUnits,10n**18n)
 const treasury='0x3333333333333333333333333333333333333333',solTreasury=Keypair.fromSeed(new Uint8Array(32).fill(7)).publicKey.toBase58(),transferAbi=parseAbi(['function transfer(address to,uint256 amount) returns(bool)'])
 for(const network of CROSS_BRIDGE_NETWORKS){
  const token=crossBridgeAssets(network)[0],destination=network==='base'?'polygon':'base',{q,i}=fixture(network,destination,token.symbol,'USDC'),route=validateCrossBridgeRelayQuote(q,i,now)
@@ -59,4 +60,4 @@ for(const network of CROSS_BRIDGE_NETWORKS){
  await assert.rejects(()=>quoteCrossBridgeCharges(route,binding,recipient,policy,{...deps,balance:async()=>BigInt(i.amountUnits)}),e=>e.status===422)
  await assert.rejects(()=>quoteCrossBridgeCharges(route,binding,recipient,policy,{...deps,estimate:async()=>({...await deps.estimate(null,'wrong')})}))
 }
-console.log('PASS reimbursement pricing for '+cases+' network/assets; exact Arc/Solana/BNB decimals, EURC value, BNB policy parity, stale-price/cap rejection, atomic fee plans, explicit Solana rent, affordability and estimate binding; Arc included. Fixtures only.')
+console.log('PASS reimbursement pricing for '+cases+' network/assets; exact Arc/Solana/BNB decimals, EURC value, BNB policy parity, stale-price rejection and high-fee warning, atomic fee plans, explicit Solana rent, affordability and estimate binding; Arc included. Fixtures only.')

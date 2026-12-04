@@ -94,11 +94,10 @@ export async function quoteCrossBridgeOwned(input:Omit<CrossBridgeInput,'sender'
    if(gas.balance<gas.units+routeValue)throw Object.assign(Error('Add CELO to cover the route and network fee.'),{status:422,code:'celo_cash_gas_needed'})
    let highNetworkFee=false
    try{
-    if(prices)priceCrossBridgeReimbursement('celo',feeAsset,gas.units+routeValue,prices.gasPrice,prices.assetPrice,crossBridgeConfiguredPolicy('celo',feeAsset,prices.assetPrice,env))
+    if(prices)highNetworkFee=priceCrossBridgeReimbursement('celo',feeAsset,gas.units+routeValue,prices.gasPrice,prices.assetPrice,crossBridgeConfiguredPolicy('celo',feeAsset,prices.assetPrice,env)).highNetworkFee
    }catch(error){
     const issue=error as {code?:string;feeCheck?:{reason?:string}}
-    if(issue.code==='pocket_fee_limit')highNetworkFee=true
-    else if(issue.feeCheck?.reason!=='stale_fee_price')throw error
+    if(issue.feeCheck?.reason!=='stale_fee_price')throw error
    }
    const quote=await createCrossBridgeReview({wallets,input:request,providerQuote,appFee,...built,reimbursementUnits:0n,reimbursementRecipient:recipient,walletGasUnits:String(gas.units),highNetworkFee,receiveUsdValue:provider.route.provider==='relay'?provider.route.receiveUsdValue:undefined,expiresAt:Math.min(provider.route.expiresAt,provider.requestedAt+45000)})
    return {quote,amountUnits,totalUnits:amountUnits,expiresAt:quote.quote.expiresAt}
@@ -158,7 +157,7 @@ export function crossBridgePreflight(userToken:string,guard:(review:Review)=>Pro
  fresh()
  if(cost.expiresAt<=d.now())throw Object.assign(Error('Bridge cost expired. Review again.'),{status:409,code:'bridge_review_invalid'})
  const policy=crossBridgeConfiguredPolicy(q.input.source,q.input.from,cost.assetPrice,env),price=priceCrossBridgeReimbursement(q.input.source,route.tokenIn.symbol,cost.nativeUnits+cost.rentUnits,cost.gasPrice,cost.assetPrice,policy,d.now())
- if(!crossBridgeFeeCovered(q.input.source,route.tokenIn.symbol,BigInt(q.reimbursementUnits),price.coverageFeeUnits,cost.assetPrice)||BigInt(q.reimbursementUnits)>policy.maximumFeeUnits)throw Object.assign(Error('Bridge fee changed. Review again.'),{status:409,code:'cross_bridge_fee_changed',feeCheck:{source:q.input.source,asset:q.input.from,reservedUnits:q.reimbursementUnits,requiredUnits:String(price.coverageFeeUnits),maximumUnits:String(policy.maximumFeeUnits),quoteAgeMs:d.now()-q.issuedAt,remainingMs:q.expiresAt-d.now()}})
+ if(!crossBridgeFeeCovered(q.input.source,route.tokenIn.symbol,BigInt(q.reimbursementUnits),price.coverageFeeUnits,cost.assetPrice))throw Object.assign(Error('Bridge fee changed. Review again.'),{status:409,code:'cross_bridge_fee_changed',feeCheck:{source:q.input.source,asset:q.input.from,reservedUnits:q.reimbursementUnits,requiredUnits:String(price.coverageFeeUnits),maximumUnits:String(policy.maximumFeeUnits),quoteAgeMs:d.now()-q.issuedAt,remainingMs:q.expiresAt-d.now()}})
  fresh()
  return {readAt:started,asset:q.input.from,units:String(charged.totalUnits),balance:String(balance-(manual?.reservedUnits??0n)),...(nativeBalance!==undefined&&route.provider==='lifi'?{extra:{asset:'CELO',units:route.lifi.nativeValueUnits,balance:String(nativeBalance)}}:{})}
 }}
