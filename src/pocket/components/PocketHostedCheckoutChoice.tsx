@@ -1,3 +1,4 @@
+import PocketCeloPriceReview from './PocketCeloPriceReview'
 import {MoneyText,MoneyAmount} from '../../components/MoneyText'
 import usePocketIdentity from '../hooks/usePocketIdentity'
 import {useEffect,useRef,useState} from 'react'
@@ -8,7 +9,7 @@ import {checkoutPriceLabel} from '../../lib/checkoutPricing'
 import {selectHostedCheckoutOption,type CheckoutSelectionView} from '../../lib/checkoutSelection'
 import {useCheckoutExpiry,CheckoutCountdown} from '../../components/CheckoutExpiry'
 import {pocketApiUrl} from '../lib/pocketRoutes'
-const names:Record<string,string>={base:'Base',arc:'Arc',arbitrum:'Arbitrum',solana:'Solana',ethereum:'Ethereum',polygon:'Polygon',xlayer:'X Layer',bsc:'BNB Chain'}
+const names:Record<string,string>={celo:'Celo',base:'Base',arc:'Arc',arbitrum:'Arbitrum',solana:'Solana',ethereum:'Ethereum',polygon:'Polygon',xlayer:'X Layer',bsc:'BNB Chain'}
 export default function PocketHostedCheckoutChoice({checkout,onSelected,onClose,onBack,initialMethods=false}:{checkout:CheckoutSelectionView;onSelected:(path:string)=>void;onClose:()=>void;onBack?:()=>void;initialMethods?:boolean}){
  const {getAccessToken}=usePocketIdentity()
  const cashEnabled=checkout.paymentMethods?.includes('cash_balance')===true
@@ -16,6 +17,7 @@ export default function PocketHostedCheckoutChoice({checkout,onSelected,onClose,
  const [cash,setCash]=useState(cashEnabled&&checkout.paymentMethod==='cash_balance')
  const [methods,setMethods]=useState(initialMethods)
  const available=stablecoinsEnabled?checkout.options.filter(o=>!o.unavailableReason):[]
+ if(checkout.celoPriceReview===true&&stablecoinsEnabled)available.push({network:'celo',asset:'USDT'})
  const [choice,setChoice]=useState(available.find(o=>o.network===checkout.selected?.network&&o.asset===checkout.selected?.asset)||available.find(o=>o.network===checkout.defaultNetwork)||available[0])
  const [busy,setBusy]=useState(false),[error,setError]=useState('')
  const lock=useRef(false),abort=useRef<AbortController|null>(null)
@@ -29,6 +31,7 @@ export default function PocketHostedCheckoutChoice({checkout,onSelected,onClose,
   catch(e){if(!controller.signal.aborted)setError((e as Error).message||'Payment could not be prepared.')}
   finally{if(!controller.signal.aborted&&!handedOff){lock.current=false;setBusy(false)}}
  }
+ if(checkout.resumeCeloPayment===true)return <PocketBottomSheet quietBackdrop title="Payment status" onClose={onClose} showCloseButton><h2 className="text-center font-semibold">{checkout.merchantName}</h2><PocketCeloPriceReview checkout={checkout}/></PocketBottomSheet>
  return <PocketBottomSheet quietBackdrop title={methods?'Payment methods':cash?'Cash balance':'Stablecoins'} layer={initialMethods?95:85} onClose={onClose} onBack={methods?(onBack||(initialMethods?onClose:()=>setMethods(false))):initialMethods?()=>setMethods(true):undefined} showCloseButton dismissOnBackdrop={false} dismissible={!busy}>
   <h2 className="mb-3 text-center text-base font-semibold">{checkout.merchantName}</h2>
   <><p className="text-center text-2xl font-semibold"><MoneyText>{checkoutPriceLabel(checkout.currency?{currency:checkout.currency,amount:checkout.amount}:undefined,checkout.amount+' '+(choice?.asset||''))}</MoneyText></p><CheckoutCountdown seconds={seconds}/></>
@@ -38,7 +41,7 @@ export default function PocketHostedCheckoutChoice({checkout,onSelected,onClose,
     <div><p className="mb-2 text-xs text-gray-500">Pay with</p><PocketSelect ariaLabel="Payment asset" showNetworkBalances={false} value={choice?.asset||''} options={assets.map(o=>({value:o.asset,label:o.asset}))} disabled={busy} onChange={asset=>{setChoice(assets.find(o=>o.asset===asset)!);setError('')}} layer={105}/></div>
    </>}</div>
    {error&&<p role="alert" className="mt-4 text-center text-xs text-gray-500">{error}</p>}
-   <button className="pocket-cta-primary mt-6 flex w-full items-center justify-center gap-2" type="button" aria-busy={busy} disabled={busy||cash&&!cashEnabled||!cash&&!choice} onClick={()=>void proceed()}>{busy?<span role="status" aria-label="Preparing payment" className="h-4 w-24 animate-pulse rounded bg-current/20"/>:'Continue'}</button>
+   {!cash&&choice?.network==='celo'?<PocketCeloPriceReview checkout={checkout}/>:<button className="pocket-cta-primary mt-6 flex w-full items-center justify-center gap-2" type="button" aria-busy={busy} disabled={busy||cash&&!cashEnabled||!cash&&!choice} onClick={()=>void proceed()}>{busy?<span role="status" aria-label="Preparing payment" className="h-4 w-24 animate-pulse rounded bg-current/20"/>:'Continue'}</button>}
    {!initialMethods&&<button type="button" disabled={busy} onClick={()=>setMethods(true)} className="mt-2 min-h-11 w-full text-xs font-medium">Change payment method</button>}
   </>}
  </PocketBottomSheet>

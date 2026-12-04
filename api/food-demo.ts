@@ -13,7 +13,7 @@ import {acceptedCheckoutAssets} from '../src/lib/checkoutAcceptance.js'
 import {checkoutStablecoins} from '../src/lib/checkoutStablecoins.js'
 const STORE='hashpaylink:food-demo-orders:v1'
 type MenuQuote={id:string;expiresAt:number;prices:Record<string,number>}
-type Order={orderPrice?:{currency:'NGN';amount:string};receiptId?:string;id:string;fingerprint:string;lines:ReturnType<typeof foodBasket>['lines'];cents:number;asset:FoodAsset;hosted?:boolean;rail?:'circle'|'xlayer'|'bsc';network?:string;selectedNetwork?:string;amount:string;payableAmount?:string;settlementMode?:'usdc'|'ngn'|'ugx';createdAt:number;checkoutId?:string;checkoutUrl?:string;paid?:boolean}
+type Order={orderPrice?:{currency:'NGN';amount:string};receiptId?:string;id:string;fingerprint:string;lines:ReturnType<typeof foodBasket>['lines'];cents:number;asset:FoodAsset;hosted?:boolean;rail?:'circle'|'xlayer'|'bsc';network?:string;selectedNetwork?:string;amount:string;payableAmount?:string;settlementMode?:'usdc'|'ngn'|'ugx'|'cngn';createdAt:number;checkoutId?:string;checkoutUrl?:string;paid?:boolean}
 type Draft={id:string;lines:ReturnType<typeof foodBasket>['lines'];cents:number;createdAt:number}
 type Store={menuQuote?:MenuQuote;orders:Record<string,Order>;drafts?:Record<string,Draft>}
 async function projectChoices():Promise<XPayDestination[]>{
@@ -40,9 +40,10 @@ async function refreshFoodOrder(d:typeof defaults,order:Order){
  if(!matches){if(order.paid)return 'paid';throw Error('Payment status could not be verified. Please check again.')}
  const pricing=status.pricing||status.checkout?.pricing
  const priceMatches=!order.orderPrice||(pricing?.currency===order.orderPrice.currency&&pricing?.amount===order.orderPrice.amount)
- const expectedSettlement=order.checkoutId.startsWith('chks_')&&status.settlementByMethod?(status.paymentMethod==='cash_balance'?'ngn':'usdc'):(order.settlementMode||'usdc')
+ const celoSettlement=order.checkoutId.startsWith('chks_')&&status.settlementMode==='cngn'&&status.network==='celo'&&status.asset==='USDT'&&order.orderPrice?.currency==='NGN'&&status.merchantCredit?.asset==='cNGN'&&status.merchantCredit.amount===order.orderPrice.amount&&/^0x[a-f0-9]{64}$/i.test(status.merchantCredit.txHash)&&/^0x[a-f0-9]{64}$/i.test(status.payment?.txHash)
+ const expectedSettlement=celoSettlement?'cngn':order.checkoutId.startsWith('chks_')&&status.settlementByMethod?(status.paymentMethod==='cash_balance'?'ngn':'usdc'):(order.settlementMode||'usdc')
  const paidAmount=String(status.payment?.amount||status.checkout?.amount||'')
- const amountMatches=order.orderPrice?priceMatches&&pricing.paymentAsset===(status.asset||status.checkout?.asset)&&/^\d+(?:\.\d{1,18})?$/.test(paidAmount)&&parseUnits(paidAmount,18)===parseUnits(expectedSettlement==='usdc'?pricing.paymentAmount:(order.checkoutId.startsWith('chks_')?status.amount:order.payableAmount)||'0',18):status.payment?.amount===(order.checkoutId.startsWith('chks_')&&order.settlementMode!=='usdc'?status.amount:order.payableAmount||order.amount)
+ const amountMatches=order.orderPrice?priceMatches&&pricing.paymentAsset===(status.asset||status.checkout?.asset)&&/^\d+(?:\.\d{1,18})?$/.test(paidAmount)&&parseUnits(paidAmount,18)===parseUnits((expectedSettlement==='usdc'||expectedSettlement==='cngn')?pricing.paymentAmount:(order.checkoutId.startsWith('chks_')?status.amount:order.payableAmount)||'0',18):status.payment?.amount===(order.checkoutId.startsWith('chks_')&&order.settlementMode!=='usdc'?status.amount:order.payableAmount||order.amount)
  if(status.status==='paid'&&priceMatches&&(!order.checkoutId.startsWith('chks_')||['USDC','USDT','USDe','USDG'].includes(status.asset))&&(order.rail==='circle'?status.settlementMode===expectedSettlement&&amountMatches:status.checkout.asset===order.asset&&status.checkout.amount===order.amount)){
   if(order.checkoutId.startsWith('chks_')&&['USDC','USDT','USDe','USDG'].includes(status.asset))order.asset=status.asset
   // Circle attaches the canonical receipt to its payment attempt. Prefer its
@@ -53,7 +54,7 @@ async function refreshFoodOrder(d:typeof defaults,order:Order){
   if(typeof receiptId==='string'&&/^[a-zA-Z0-9_.-]{8,1024}$/.test(receiptId))order.receiptId=receiptId
   else if(/^chk_[a-zA-Z0-9]{8,40}$/.test(status.selectedCheckoutId||order.checkoutId))order.receiptId=status.selectedCheckoutId||order.checkoutId
   if(order.orderPrice||order.checkoutId.startsWith('chks_')&&order.settlementMode!=='usdc')order.payableAmount=paidAmount
-  order.settlementMode=expectedSettlement;order.paid=true;order.network=status.network||status.checkout?.network||(order.rail==='bsc'?'bsc':'xlayer')
+  order.settlementMode=expectedSettlement;order.paid=true;order.network=status.payment?.network||status.network||status.checkout?.network||order.network||(order.rail==='bsc'||order.rail==='xlayer'?order.rail:undefined)
   await d.mutate(s=>{s.orders[order.id].settlementMode=order.settlementMode;s.orders[order.id].payableAmount=order.payableAmount;s.orders[order.id].paid=true;s.orders[order.id].receiptId=order.receiptId;s.orders[order.id].asset=order.asset;s.orders[order.id].network=order.network;return s})
   return 'paid'
  }

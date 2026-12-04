@@ -1,4 +1,5 @@
 export type CheckoutSelectionView = {
+  celoPriceReview?:boolean; resumeCeloPayment?:boolean;
   paymentMethods?:Array<'stablecoins'|'cash_balance'>; paymentMethod?:'stablecoins'|'cash_balance';
   currency?: 'NGN'; settlementMode?: 'usdc'|'ngn'|'ugx'; defaultNetwork?: string;
   id: string; amount: string; merchantName: string; brandImageUrl?: string; title?: string; expiresAt: string;

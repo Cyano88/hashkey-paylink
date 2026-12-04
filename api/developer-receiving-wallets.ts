@@ -15,6 +15,6 @@ export async function developerReceivingWallets(owner: string, deps = {readLink:
  const wallets:Record<string,string>={}
  for(const entry of entries)if(entry.status === 'fulfilled' && entry.value)wallets[entry.value[0]]=entry.value[1]
  // Pocket uses the same Privy embedded EOA for BNB and X Layer, unlike Circle SCAs.
- try {const embedded=await deps.readEmbedded(owner); if(embedded && isAddress(embedded.address) && !/^0x0{40}$/i.test(embedded.address)){wallets.bsc=getAddress(embedded.address);wallets.xlayer=getAddress(embedded.address)}} catch {}
+ try {const embedded=await deps.readEmbedded(owner); if(embedded && isAddress(embedded.address) && !/^0x0{40}$/i.test(embedded.address)){wallets.celo=getAddress(embedded.address);wallets.bsc=getAddress(embedded.address);wallets.xlayer=getAddress(embedded.address)}} catch {}
  return wallets
 }

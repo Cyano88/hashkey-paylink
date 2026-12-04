@@ -58,6 +58,7 @@ type Project = {
   businessVerification?: BusinessVerification
   acceptedAssets?: CheckoutAcceptance
   checkoutDefaultNetwork?: 'xlayer'|'bsc'
+  celoCheckout?:{recipient:string}
   bscCheckout?:BscCheckoutConfig
   bscCheckoutActivated?:boolean
   xlayerCheckout?: XLayerCheckoutConfig
@@ -104,7 +105,7 @@ const NETWORKS: Array<{ key: Network | 'solana'; label: string; note?: string; d
 ]
 
 function editableProjectState(project:Project) {
-  const fields:Array<keyof Project>=['name','website','brandImageUrl','receiptEmails','useCase','capabilities','settlementMode','networks','defaultNetwork','recipients','refundAddress','allowedOrigins','webhookUrl','acceptedAssets','checkoutDefaultNetwork','bankCode','bankAccountNumber','bankAccountName','bankName','xlayerCheckout','bscCheckout']
+  const fields:Array<keyof Project>=['name','website','brandImageUrl','receiptEmails','useCase','capabilities','settlementMode','networks','defaultNetwork','recipients','refundAddress','allowedOrigins','webhookUrl','acceptedAssets','checkoutDefaultNetwork','bankCode','bankAccountNumber','bankAccountName','bankName','xlayerCheckout','bscCheckout','celoCheckout']
   const receipt={...defaultReceiptEmailSettings,...project.receiptEmails}
   const summary={...defaultBusinessSummaryPreferences,...receipt.businessSummary}
   // Compare visible preferences, not enrollment metadata or omitted defaults.
@@ -346,6 +347,7 @@ export default function DeveloperPortalPage() {
       const data = await api('PUT', {
         action: 'configure', projectId: draft.id, name: draft.name, website: draft.website, brandImageUrl: draft.brandImageUrl, receiptEmails:draft.receiptEmails, useCase: draft.useCase,
         checkoutMode: draft.checkoutMode, capabilities: draft.capabilities,
+        celoCheckout: draft.checkoutMode==='human'&&draft.capabilities.includes('hosted_checkout')?draft.celoCheckout??null:null,
         bscCheckout: draft.checkoutMode==='human'&&draft.capabilities.includes('hosted_checkout')?draft.bscCheckout??null:null,
         xlayerCheckout: draft.checkoutMode === 'human' && draft.capabilities.includes('hosted_checkout') ? draft.xlayerCheckout ?? null : null,
         acceptedAssets:draft.acceptedAssets,checkoutDefaultNetwork:draft.checkoutDefaultNetwork,settlementMode: draft.settlementMode, networks: draft.networks, defaultNetwork: draft.defaultNetwork,
@@ -616,6 +618,11 @@ function SetupPanel({ dirty, saving, onWalletsReady, onWalletBusy, receivingWall
     {!routingRequired && <p className="mt-5 rounded-xl bg-gray-50 p-4 text-sm leading-6 text-gray-500 dark:bg-white/5">No project receiving address is needed for these products. Swaps use the connected user wallet; X Layer agreement recipients and eligible stock assets are bound to each agreement.</p>}
     {draft.checkoutMode === 'human' && draft.capabilities.includes('hosted_checkout') && <XLayerCheckoutSettings defaultRecipient={receivingWallets.xlayer} business={draft.accountType!=='individual'} value={draft.xlayerCheckout} onChange={xlayerCheckout => setDraft({ ...draft, xlayerCheckout,...(!xlayerCheckout&&draft.checkoutDefaultNetwork==='xlayer'?{checkoutDefaultNetwork:undefined}:{}) })} />}
 
+{draft.checkoutMode==='human'&&draft.capabilities.includes('hosted_checkout')&&<section className="mt-6 space-y-2 rounded-2xl border border-gray-200 p-4 dark:border-white/10">
+  <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(draft.celoCheckout)} disabled={!draft.celoCheckout&&!receivingWallets.celo} onChange={e=>setDraft({...draft,celoCheckout:e.target.checked?{recipient:receivingWallets.celo}:undefined})}/>Accept cNGN on Celo</label>
+  {draft.celoCheckout?<p className="break-all text-sm text-gray-500">Pocket receiving wallet<span className="block">{draft.celoCheckout.recipient}</span></p>:!receivingWallets.celo&&<p className="text-sm text-gray-500">Open your Celo wallet in Pocket to get started.</p>}
+  {draft.celoCheckout&&<p role="status" className="text-sm text-gray-500">Checkout activation pending</p>}
+</section>}
 {draft.checkoutMode==='human'&&draft.capabilities.includes('hosted_checkout')&&<BscCheckoutSettings activated={draft.bscCheckoutActivated} defaultRecipient={receivingWallets.bsc} business={draft.accountType!=='individual'} value={draft.bscCheckout} onChange={bscCheckout=>setDraft({...draft,bscCheckout,...(!bscCheckout&&draft.checkoutDefaultNetwork==='bsc'?{checkoutDefaultNetwork:undefined}:{})})}/>}
 {routingRequired && <Field label="Default network" className="mt-4"><PocketSelect showNetworkBalances={false} value={draft.checkoutDefaultNetwork==='bsc'&&draft.bscCheckout?'bsc':draft.checkoutDefaultNetwork === 'xlayer' && draft.xlayerCheckout ? 'xlayer' : draft.defaultNetwork} options={[...draft.networks.filter(network => supportedNetworks.includes(network)).map(network => ({ value: network, label: network === 'arc' ? 'Arc' : network[0].toUpperCase() + network.slice(1) })),...(draft.xlayerCheckout?[{value:'xlayer',label:'X Layer'}]:[]),...(draft.bscCheckout?[{value:'bsc',label:'BNB Chain'}]:[])].sort((a,b)=>CHECKOUT_NETWORK_ORDER.indexOf(a.value as typeof CHECKOUT_NETWORK_ORDER[number])-CHECKOUT_NETWORK_ORDER.indexOf(b.value as typeof CHECKOUT_NETWORK_ORDER[number]))} onChange={value => setDraft({ ...draft, checkoutDefaultNetwork:value==='xlayer'?'xlayer':value==='bsc'?'bsc':undefined,...(!['xlayer','bsc'].includes(value)?{defaultNetwork:value as Network}:{}) })} ariaLabel="Default payment network" /></Field>}
 

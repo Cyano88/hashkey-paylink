@@ -98,6 +98,7 @@ type DeveloperProject = {
   productSettingsVersion?: number
   acceptedAssets?: CheckoutAcceptance
   checkoutDefaultNetwork?: 'xlayer' | 'bsc'
+  celoCheckout?: {recipient:string}
   bscCheckout?: BscCheckoutConfig
   xlayerCheckout?: XLayerCheckoutConfig
   settlementMode: SettlementMode
@@ -142,6 +143,7 @@ export type DeveloperCheckoutPolicy = {
   accountType?: DeveloperAccountType
   acceptedAssets?: CheckoutAcceptance
   checkoutDefaultNetwork?: 'xlayer' | 'bsc'
+  celoCheckout?: {recipient:string}
   bscCheckout?: BscCheckoutConfig
   xlayerCheckout?: XLayerCheckoutConfig
   swapPermission?: boolean
@@ -448,6 +450,7 @@ function projectPublic(project: DeveloperProject, includeOperations = false) {
     productSettingsVersion: project.productSettingsVersion,
     acceptedAssets: project.acceptedAssets,
     checkoutDefaultNetwork: project.checkoutDefaultNetwork,
+    celoCheckout: project.celoCheckout,
     bscCheckout: project.bscCheckout,
     bscCheckoutActivated: checkoutRailEnabled('bsc',project.id),
     xlayerCheckoutActivated: checkoutRailEnabled('xlayer',project.id),
@@ -1088,6 +1091,18 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         const existingCapabilities = effectiveProductCapabilities(currentProject)
         if (capabilities.some(capability => !isSelectableDeveloperProduct(capability) && !existingCapabilities.includes(capability))) return res.status(409).json({ ok: false, error: 'This product is not open for new integrations.' })
         const routingRequired = needsSettlementRouting(capabilities)
+        let celoCheckout=currentProject.celoCheckout
+        if(req.body?.celoCheckout!==undefined){
+          const requested=req.body.celoCheckout
+          if(requested===null)celoCheckout=undefined
+          else if(!requested||typeof requested.recipient!=='string'||!isAddress(requested.recipient)||Object.keys(requested).some(k=>k!=='recipient'))return res.status(400).json({ok:false,error:'Choose your Pocket receiving wallet on Celo.'})
+          else if(requested.recipient.toLowerCase()!==currentProject.celoCheckout?.recipient.toLowerCase()){
+            const wallets=await (dependencies.receivingWallets??developerReceivingWallets)(identity.userId)
+            if(!wallets.celo||wallets.celo.toLowerCase()!==requested.recipient.toLowerCase())return res.status(409).json({ok:false,error:'Open your Celo wallet in Pocket before enabling cNGN.'})
+            celoCheckout={recipient:wallets.celo}
+          }
+        }
+        if(celoCheckout&&(currentCheckoutMode!=='human'||!capabilities.includes('hosted_checkout')))return res.status(400).json({ok:false,error:'cNGN acceptance requires hosted checkout.'})
         let bscCheckout:BscCheckoutConfig|undefined
         try { bscCheckout=normalizeBscCheckoutConfig(req.body?.bscCheckout===undefined?currentProject.bscCheckout:req.body.bscCheckout) } catch(error){return res.status(400).json({ok:false,error:(error as Error).message})}
         let xlayerCheckout: XLayerCheckoutConfig | undefined
@@ -1173,7 +1188,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           if (capabilities.some(capability => !isSelectableDeveloperProduct(capability) && !effectiveProductCapabilities(latest).includes(capability))) throw Object.assign(new Error('This product is not open for new integrations.'), { status: 409 })
           if (isLocalSettlement(settlementMode) && latest.accountType !== 'individual' && latest.businessVerification?.status !== 'approved') throw Object.assign(Error('Business verification must be approved for local fiat.'),{status:403})
           const next: DeveloperProject = {
-            ...latest, receiptEmails:normalizeReceiptEmailSettings(req.body?.receiptEmails,latest.receiptEmails,dependencies.now().toISOString(),identity.userId), name, website, brandImageUrl, useCase, checkoutMode: currentCheckoutMode, capabilities, productSettingsVersion: 2, settlementMode, xlayerCheckout, bscCheckout,
+            ...latest, receiptEmails:normalizeReceiptEmailSettings(req.body?.receiptEmails,latest.receiptEmails,dependencies.now().toISOString(),identity.userId), name, website, brandImageUrl, useCase, checkoutMode: currentCheckoutMode, capabilities, productSettingsVersion: 2, settlementMode, xlayerCheckout, bscCheckout, celoCheckout:req.body?.celoCheckout===undefined?latest.celoCheckout:celoCheckout,
             personalKycVerified: isLocalSettlement(settlementMode) && latest.accountType === 'individual' ? true : latest.personalKycVerified,
             settlementStatus: settlementMode === 'usdc' || bankVerifiedAt ? 'ready' : 'review_required',
             arcMainnetChainId: networks.includes('arc') && req.body?.arcMainnetChainId === 5042 ? 5042 : undefined,
@@ -1303,7 +1318,8 @@ function policyForDeveloperProject(
       stablecoinPaymentOptions: project.networks.flatMap(network=>allowedNetworks.has(network)&&(network!=='arc'||project.arcMainnetChainId===5042)&&project.recipients[network]?[{network,recipient:project.recipients[network]!}]:[]),
       payerOptions: project.networks.flatMap(network=>acceptedCheckoutAssets(network,project.acceptedAssets).map(asset=>({network,asset}))),
       xlayerCheckout: currentXLayerCheckoutConfig(project.xlayerCheckout),
-      bscCheckout: project.bscCheckout,
+      celoCheckout: project.celoCheckout,
+    bscCheckout: project.bscCheckout,
       paymentOptions,
       settlementMode: project.settlementMode,
       environment,
@@ -1329,6 +1345,7 @@ function policyForDeveloperProject(
       profileCountry:project.profileCountry,accountType:project.accountType ?? 'business',
     acceptedAssets: project.acceptedAssets,
     checkoutDefaultNetwork: project.checkoutDefaultNetwork,
+    celoCheckout: project.celoCheckout,
     bscCheckout: project.bscCheckout,
     xlayerCheckout: currentXLayerCheckoutConfig(project.xlayerCheckout),
     ownerId: project.ownerId,
