@@ -57,7 +57,7 @@ for(const network of CROSS_BRIDGE_NETWORKS){
   const rent=await quoteCrossBridgeCharges(route,binding,recipient,policy,{...deps,estimate:async(plan,hash)=>({...await deps.estimate(plan,hash),rentUnits:2039280n})})
   assert.equal(rent.reimbursementUnits,token.native?2049280n:2050n,'Gas plus account rent must both be reimbursed in source token units')
  }
- await assert.rejects(()=>quoteCrossBridgeCharges(route,binding,recipient,policy,{...deps,balance:async()=>BigInt(i.amountUnits)}),e=>e.status===422)
+ await assert.rejects(()=>quoteCrossBridgeCharges(route,binding,recipient,policy,{...deps,balance:async()=>BigInt(i.amountUnits)}),e=>e.status===422&&e.code==='insufficient_balance'&&Number(e.estimate.receive)>0&&Number(e.estimate.fee)>0&&Number(e.estimate.total)>Number(e.estimate.amount)&&!e.estimate.quoteToken)
  await assert.rejects(()=>quoteCrossBridgeCharges(route,binding,recipient,policy,{...deps,estimate:async()=>({...await deps.estimate(null,'wrong')})}))
 }
 console.log('PASS reimbursement pricing for '+cases+' network/assets; exact Arc/Solana/BNB decimals, EURC value, BNB policy parity, stale-price rejection and high-fee warning, atomic fee plans, explicit Solana rent, affordability and estimate binding; Arc included. Fixtures only.')
