@@ -37,13 +37,19 @@ export async function assertBridgeFunds(journal:Journal,next:CrossBridgeReservat
  }
 }
 // Wallet reads include funds held for a Circle approval that has no source debit yet.
-export async function pendingApprovalUnits(owner:string,source:string,address:string,asset:string){
+export async function pendingApprovalUnits(owner:string,source:string,address:string,asset:string,refresh?:(row:CrossBridgeReservation)=>Promise<CrossBridgeReservation>){
  const journal=await readDurableJson<Journal>(crossBridgeJournalKey())
- let held=0n
- for(const row of Object.values(journal?.crossBridge??{})){
+ let held=0n,checked=0
+ for(let row of Object.values(journal?.crossBridge??{})){
   if(row.ownerId!==owner||row.source!==source||!same(source,row.walletAddress,address)||row.sourceHash||!activeBridgeReservation(row,Date.now()))continue
   const spend=row.spend as BridgeSpend|undefined
-  if(spend?.asset===asset)held+=BigInt(spend.units)
+  if(spend?.asset!==asset)continue
+  if(refresh && checked<3 && row.challengeId && !row.transactionId && !row.userOperationHash && row.expiresAt<=Date.now() && Number(row.updatedAt)<=Date.now()-15000 && ['submitting','pending'].includes(row.state)){
+   checked++
+   try{row=await refresh(row)}catch{/* An inconclusive provider check leaves the reservation intact. */}
+   if(!activeBridgeReservation(row,Date.now()))continue
+  }
+  held+=BigInt(spend.units)
  }
  return held
 }

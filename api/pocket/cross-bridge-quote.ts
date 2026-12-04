@@ -2,7 +2,7 @@ import {readBridgeAssetBalance} from './cross-bridge-read-balance.js'
 import {assertSwapMinimum} from './swap-minimum.js'
 import {celoCashGas} from './celo-cash-gas.js'
 import {buildCrossBridgeChargedPlan} from './cross-bridge-reimbursement.js'
-import {pendingApprovalUnits} from './cross-bridge-reservation.js'
+import {pendingApprovalUnits,type CrossBridgeReservation} from './cross-bridge-reservation.js'
 import {needsNativeBridgeConversion,quoteNativeBridgeConversion,validateNativeBridgeConversion} from './cross-bridge-evm-conversion.js'
 import {quoteXLayerConversion,validateXLayerConversion} from './cross-bridge-xlayer-conversion.js'
 import {quoteEurcConversion,validateEurcConversion} from './cross-bridge-eurc-conversion.js'
@@ -16,7 +16,7 @@ import {createCrossBridgePrivyCost} from './cross-bridge-privy-cost.js'
 import {createCrossBridgeSolanaCost} from './cross-bridge-solana-transaction.js'
 import {resolveCrossBridgeWallets,revalidateCrossBridgeWallets,type CrossBridgeWalletBinding} from './cross-bridge-wallets.js'
 import {fetchCrossBridgeRelayReview,validateCrossBridgeRelayQuote,type CrossBridgeInput} from './cross-bridge-provider.js'
-import {createCrossBridgeReview,type openCrossBridgeReview} from './cross-bridge-review.js'
+import {createCrossBridgeReview,openCrossBridgeReview} from './cross-bridge-review.js'
 import {quoteCrossBridgeCharges,crossBridgeFeeCovered,priceCrossBridgeReimbursement,crossBridgeReimbursementRecipient,type CrossBridgeChargedPlan,type CrossBridgeCost} from './cross-bridge-reimbursement.js'
 import {relayBridgeAppFee} from './relay-bridge-app-fee.js'
 import {crossBridgeAsset,assertCrossBridgeRollout} from '../../src/pocket/lib/pocketCrossBridgeAssets.js'
@@ -46,7 +46,13 @@ export async function quoteCrossBridgeOwned(input:Omit<CrossBridgeInput,'sender'
  if(wallets.source.provider==='privy')await assertCrossBridgeCoverageReady(wallets.source.address,{},manual?.originalId)
  if(manual){const balance=readers.balance;readers.balance=async()=>{const units=await balance();return units> manual.reservedUnits?units-manual.reservedUnits:0n}}
  if(wallets.source.provider==='circle'&&(input.purpose!=='cash'||input.source!=='solana')){
-  const held=await pendingApprovalUnits(input.ownerId,input.source,wallets.source.address,input.from)
+  const userToken=input.circleUserToken
+  const refresh=userToken && input.source!=='solana'?async(row:CrossBridgeReservation)=>{
+   const {crossBridgeRuntime}=await import('./cross-bridge-runtime.js')
+   const review=await openCrossBridgeReview(String(row.quoteToken),input.ownerId,{recovery:true})
+   return crossBridgeRuntime(review,userToken).status(row.id)
+  }:undefined
+  const held=await pendingApprovalUnits(input.ownerId,input.source,wallets.source.address,input.from,refresh)
   if(held>0n){
    const balance=readers.balance
    readers.balance=async()=>{
