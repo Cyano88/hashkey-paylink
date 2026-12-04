@@ -3,16 +3,17 @@ import {pocketApiUrl} from './pocketRoutes'
 
 export type CeloReview={orderId:string;rfqId:string;payer:string;merchantCngn:string;debitUsdt:string;expiresAt:string}
 type Wallet={address:string;getEthereumProvider:()=>Promise<{request:(args:{method:string;params:any[]})=>Promise<unknown>}>}
-export async function pocketCeloReview(order:{id:string;amount:string;expiresAt:string},token:string,wallet:Wallet,signal:AbortSignal):Promise<CeloReview>{
+export async function pocketCeloReview(order:{id:string;amount:string;expiresAt:string},token:string,wallet:Wallet,signal:AbortSignal,allowProof=true):Promise<CeloReview>{
  const endpoint=pocketApiUrl('/api/v2/checkouts')+'?id='+encodeURIComponent(order.id)+'&action=review-celo-payment'
  async function request(takerProof?:{nonce:string;issuedAt:number;signature:string}){
   const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({takerProof}),signal:AbortSignal.any([signal,AbortSignal.timeout(85000)])})
   const data=await response.json()
-  if(!response.ok&&data.code!=='wallet_proof_required')throw Error(data.error||'Payment price is unavailable.')
+  if(!response.ok&&data.code!=='wallet_proof_required')throw Object.assign(Error(data.error||'Payment price is unavailable.'),{code:data.code})
   return data
  }
  let data=await request()
  if(data.code==='wallet_proof_required'){
+  if(!allowProof)throw Object.assign(Error('Confirm your Celo wallet to see the payment amount.'),{code:'wallet_proof_required'})
   const taker=getAddress(wallet.address), nonce=bytesToHex(crypto.getRandomValues(new Uint8Array(32))),issuedAt=Date.now()
   const provider=await wallet.getEthereumProvider()
   signal.throwIfAborted()

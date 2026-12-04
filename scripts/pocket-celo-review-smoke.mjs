@@ -30,5 +30,9 @@ try{
   globalThis.fetch=async()=>Response.json({ok:true,review:{...review,...changed}})
   await assert.rejects(pocketCeloReview(order,'test',wallet,signal),/Refresh/)
  }
+ globalThis.fetch=async()=>Response.json({code:'wallet_proof_required'},{status:409})
+ await assert.rejects(pocketCeloReview(order,'test',{address:wallet.address,getEthereumProvider:()=>assert.fail('Automatic pricing must not open a signing prompt')},signal,false),{code:'wallet_proof_required'})
+ globalThis.fetch=async()=>Response.json({code:'merchant_is_payer',error:'Use a different Pocket account.'},{status:409})
+ await assert.rejects(pocketCeloReview(order,'test',wallet,signal,false),{code:'merchant_is_payer'})
 }finally{globalThis.fetch=original}
 console.log('PASS Pocket Celo review: wallet ownership proof, order amount, payer, positive debit and expiry.')

@@ -166,7 +166,8 @@ export function createCheckoutSelectionHandler(child:Child,overrides:Partial<typ
      const policy=await d.currentPolicy(r.projectId)
      if(!await d.lunchroomCeloPilot(r.projectId)||policy?.environment!=='live'||policy.checkoutMode!=='human'||!policy.capabilities.includes('hosted_checkout')||policy.celoCheckout?.recipient.toLowerCase()!==r.celoCredit!.recipient.toLowerCase())throw Error('This merchant is no longer accepting Celo payments.')
      }
-     if(payer.address.toLowerCase()===r.celoCredit!.recipient.toLowerCase()||(r.cashAccount&&r.cashAccount.owner!==payer.owner))throw Error('Choose the Pocket account paying for this order.')
+     if(payer.address.toLowerCase()===r.celoCredit!.recipient.toLowerCase())return res.status(409).json({ok:false,code:'merchant_is_payer',error:'This is the merchant?s receiving wallet. Use a different Pocket account to pay.'})
+     if(r.cashAccount&&r.cashAccount.owner!==payer.owner)throw Error('Continue with the Pocket account selected for this order.')
      try{
       if(req.query.action==='authorize-celo-payment'||req.query.action==='send-celo-payment'){
        const rfqId=String(req.body?.rfqId||''),order={id,amount:r.amount,recipient:r.celoCredit!.recipient,expiresAt:r.expiresAt}
