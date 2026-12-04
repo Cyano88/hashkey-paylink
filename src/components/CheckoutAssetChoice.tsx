@@ -7,7 +7,7 @@ import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
 import {checkoutPriceLabel} from '../lib/checkoutPricing'
 import {useState,useRef} from 'react'
 import {useNavigate} from 'react-router-dom'
-import CheckoutMerchant from './CheckoutMerchant'
+import CheckoutMerchant, { XPayCheckoutHeading } from './CheckoutMerchant'
 import {CheckoutBackButton,CheckoutFooter,HashPayLinkCheckoutBrand} from './CheckoutChrome'
 import {CheckoutCountdown,CheckoutExpired,checkoutMerchantReturn,useCheckoutExpiry} from './CheckoutExpiry'
 const names:Record<string,string>={base:'Base',arc:'Arc',xlayer:'X Layer',arbitrum:'Arbitrum',solana:'Solana',bsc:'BNB Chain',ethereum:'Ethereum',polygon:'Polygon'}
@@ -34,7 +34,7 @@ export default function CheckoutAssetChoice({checkout,returnUrl,mode='web',cash=
  if(verification)return <main className="mx-auto max-w-md py-6"><HashPayLinkCheckoutBrand/><CheckoutVerification cashCheckout={cash} email={emailFromPrivyUser(user)} level={verification} expired={seconds===0} onBack={()=>setVerification(null)} onContinue={async()=>{setVerification(null);setError('')}}/><CheckoutFooter/></main>
  return <div className="mx-auto w-full max-w-md py-6"><HashPayLinkCheckoutBrand/><section className="rounded-3xl border border-gray-200 bg-white p-6 dark:border-white/10 dark:bg-[#101114]">
   {!busy&&<CheckoutBackButton className="mb-4" onClick={()=>qr?qr.onBack():navigate('/pay/c/'+checkout.id)}/>}
-  <CheckoutMerchant name={checkout.merchantName} logo={checkout.brandImageUrl}/>
+  {qr ? <XPayCheckoutHeading merchant={checkout.merchantName}/> : <CheckoutMerchant name={checkout.merchantName} logo={checkout.brandImageUrl}/>}
   {!qr&&<h1 className="mt-5 text-center text-3xl font-semibold"><MoneyText>{checkoutPriceLabel(checkout.currency?{currency:checkout.currency,amount:checkout.amount}:undefined,checkout.amount+' '+(choice?.asset||''))}</MoneyText></h1>}
   {qr&&<label className="mt-5 block text-center text-sm text-gray-500">Amount ({cash?(qr.currency||checkout.currency):choice?.asset})<input aria-label="Payment amount" inputMode="decimal" placeholder="0.00" value={qrAmount} onChange={e=>{if(/^\d*(?:\.\d{0,6})?$/.test(e.target.value))setQrAmount(e.target.value)}} className="mt-3 w-full rounded-lg border-0 bg-transparent text-center text-4xl font-semibold text-gray-950 outline-none  "/></label>}
   {checkout.title&&<p className="mt-2 text-center text-sm text-gray-500">{checkout.title}</p>}
