@@ -41,7 +41,7 @@ export async function pendingApprovalUnits(owner:string,source:string,address:st
  const journal=await readDurableJson<Journal>(crossBridgeJournalKey())
  let held=0n
  for(const row of Object.values(journal?.crossBridge??{})){
-  if(row.ownerId!==owner||row.source!==source||!same(source,row.walletAddress,address)||row.state!=='pending'||!row.challengeId||row.sourceHash)continue
+  if(row.ownerId!==owner||row.source!==source||!same(source,row.walletAddress,address)||row.sourceHash||!activeBridgeReservation(row,Date.now()))continue
   const spend=row.spend as BridgeSpend|undefined
   if(spend?.asset===asset)held+=BigInt(spend.units)
  }
