@@ -620,6 +620,12 @@ app.use(express.static(join(__dirname, 'dist'), {
 }))
 
 // ── SPA fallback — send index.html for all non-API routes ────────────────────
+// Keep missing versioned assets out of the HTML fallback.
+app.use('/assets', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.status(404).end()
+})
+
 app.get('*', (_req, res) => {
   sendSpaIndex(res)
 })

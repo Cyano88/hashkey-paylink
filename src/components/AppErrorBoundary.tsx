@@ -9,6 +9,18 @@ export default class AppErrorBoundary extends React.Component<{ children: ReactN
   }
 
   componentDidCatch(error: Error) {
+    if (this.props.checkout && /failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module/i.test(error.message)) {
+      // Reload only the current checkout URL, once, when an old tab requests a retired bundle.
+      const key = 'hpl:checkout-module-reload'
+      try {
+        const previous = JSON.parse(sessionStorage.getItem(key) || 'null')
+        if (previous?.path !== location.pathname || Date.now() - previous.time > 60000) {
+          sessionStorage.setItem(key, JSON.stringify({path: location.pathname, time: Date.now()}))
+          location.reload()
+          return
+        }
+      } catch { /* The manual reload button remains available when storage is blocked. */ }
+    }
     console.error('[hashpaylink:error-boundary]', error)
   }
 
