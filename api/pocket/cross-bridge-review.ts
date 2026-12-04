@@ -39,8 +39,8 @@ export async function createCrossBridgeReview(input:{wallets:CrossBridgeWalletBi
  const q:CrossBridgeReview=JSON.parse(JSON.stringify({version:1,id:randomUUID(),ownerId:input.wallets.ownerId,wallets:input.wallets,input:input.input,providerQuote:input.providerQuote,appFee:input.appFee,reimbursementUnits:String(input.reimbursementUnits),reimbursementRecipient:input.reimbursementRecipient,planHash:input.planHash,totalUnits:String(input.totalUnits),issuedAt,expiresAt:Math.min(input.expiresAt,issuedAt+45000)}))
  if(input.walletGasUnits!==undefined){
   q.walletGasUnits=input.walletGasUnits
-  if(input.highNetworkFee)q.highNetworkFee=true
  }
+ if(input.highNetworkFee)q.highNetworkFee=true
  if(typeof input.receiveUsdValue==='number'&&Number.isFinite(input.receiveUsdValue)&&input.receiveUsdValue>0&&input.receiveUsdValue<=1e15)q.receiveUsdValue=input.receiveUsdValue
  const token=sealCrossBridgeReview(q,options.secret)
  await openCrossBridgeReview(token,q.ownerId,options)

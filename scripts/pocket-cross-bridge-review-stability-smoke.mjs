@@ -110,10 +110,10 @@ const polygonLimit=crossBridgeConfiguredPolicy('polygon','POL',livePrice,polygon
 assert(polygonLimit.maximumFeeUnits>oldLimit.maximumFeeUnits);
 assert.deepEqual(crossBridgeConfiguredPolicy('base','ETH',livePrice,limits),crossBridgeConfiguredPolicy('base','ETH',livePrice,polygonLimits));
 const {priceCrossBridgeReimbursement}=await import('../api/pocket/cross-bridge-reimbursement.ts');
-assert.throws(()=>priceCrossBridgeReimbursement('polygon','POL',922455509019726241n,livePrice,livePrice,oldLimit,now),e=>e.feeCheck?.reason==='fee_limit'&&e.message==='Network fees are high. Try this route again shortly.');
+assert.equal(priceCrossBridgeReimbursement('polygon','POL',922455509019726241n,livePrice,livePrice,oldLimit,now).highNetworkFee,true);
 const priced=priceCrossBridgeReimbursement('polygon','POL',922455509019726241n,livePrice,livePrice,polygonLimit,now);
 assert.equal(priced.feeUnits,1452867426706068831n);
-assert(priced.feeUnits<polygonLimit.maximumFeeUnits);
+assert(priced.feeUnits<polygonLimit.maximumFeeUnits);assert.equal(priced.highNetworkFee,false);
 assert.equal(crossBridgeConfiguredPolicy('polygon','POL',livePrice,limits).maximumFeeUnits,oldLimit.maximumFeeUnits,'No override preserves existing fee ceiling');
 console.log('PASS captured Polygon fee: explicit limit error, optional isolated ceiling, same gas reserve, unchanged other networks');
 
