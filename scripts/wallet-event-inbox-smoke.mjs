@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {generateKeyPairSync,sign} from 'node:crypto'
-import {createWalletEventWebhook,walletEventKey} from '../api/pocket/wallet-event-inbox.ts'
+import {createWalletEventWebhook,walletEventKey,mergeWalletEvent} from '../api/pocket/wallet-event-inbox.ts'
 import {verifyWalletEvent} from '../api/pocket/wallet-event-proof.ts'
 const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
 const id='11111111-1111-4111-8111-111111111111',walletId='22222222-2222-4222-8222-222222222222',keyId='33333333-3333-4333-8333-333333333333'
@@ -29,3 +29,13 @@ const {mergeWalletEventPushes}=await import('../api/pocket/wallet-event-push.ts'
 const saved=mergeWalletEventPushes(undefined,[{eventId:'a'},{eventId:'b'}]);assert.equal(Object.keys(mergeWalletEventPushes(saved,[{eventId:'a'}])).length,2)
 assert.throws(()=>mergeWalletEventPushes(Object.fromEntries(Array.from({length:1000},(_,i)=>[String(i),{eventId:String(i)}])),[{eventId:'new'}]),/full/)
 console.log('PASS bounded idempotent durable event push queue')
+
+const waiting={...event,state:'CONFIRMED',attempts:3,nextAt:120000}
+const complete={...event,state:'COMPLETE',receivedAt:15000}
+const awakened=mergeWalletEvent(waiting,complete)
+assert.equal(awakened.nextAt,15000)
+assert.equal(mergeWalletEvent(awakened,complete),awakened)
+assert.equal(mergeWalletEvent(awakened,waiting),awakened)
+const finished={...awakened,done:true}
+assert.equal(mergeWalletEvent(finished,complete),finished)
+console.log('PASS completion wakes a waiting event once, preserving duplicate suppression')

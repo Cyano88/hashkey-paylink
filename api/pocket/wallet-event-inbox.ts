@@ -7,9 +7,14 @@ import {verifyWalletEvent} from './wallet-event-proof.js'
 import {queueWalletEventPushes} from './wallet-event-push.js'
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
 const chains=new Set(['BASE','ARB','ARC','SOL','ETH','MATIC','POLYGON'])
-export type WalletEvent={walletId:string;transactionId:string;blockchain:string;receivedAt:number;nextAt:number;attempts:number;done?:boolean}
+export type WalletEvent={walletId:string;transactionId:string;blockchain:string;receivedAt:number;nextAt:number;attempts:number;state?:'CONFIRMED'|'COMPLETE';done?:boolean}
 const prefix='pocket:wallet-event:v1:'
 export function walletEventKey(e:Pick<WalletEvent,'walletId'|'transactionId'>){return prefix+createHash('sha256').update(e.walletId+':'+e.transactionId).digest('hex')}
+export function mergeWalletEvent(old:WalletEvent|null|undefined, event:WalletEvent):WalletEvent {
+ if(!old)return event
+ if(old.done||old.state==='COMPLETE'||event.state!=='COMPLETE')return old
+ return {...old,state:'COMPLETE',nextAt:event.receivedAt}
+}
 export function createWalletEventWebhook(d:{key(id:string):Promise<KeyObject>;save(event:WalletEvent):Promise<unknown>;now?:()=>number}){
  return async(req:any,res:any)=>{
   res.setHeader('Cache-Control','no-store')
@@ -25,7 +30,7 @@ export function createWalletEventWebhook(d:{key(id:string):Promise<KeyObject>;sa
    if(!n||!uuid.test(n.id||'')||!uuid.test(n.walletId||'')||!chains.has(n.blockchain))return res.status(400).json({ok:false})
    if(!['CONFIRMED','COMPLETE'].includes(n.state))return res.status(200).json({ok:true})
    const now=(d.now||Date.now)()
-   await d.save({walletId:n.walletId,transactionId:n.id,blockchain:n.blockchain,receivedAt:now,nextAt:now,attempts:0})
+   await d.save({walletId:n.walletId,transactionId:n.id,blockchain:n.blockchain,receivedAt:now,nextAt:now,attempts:0,state:n.state})
    return res.status(200).json({ok:true})
   }catch{return res.status(503).json({ok:false})}
  }
@@ -34,9 +39,14 @@ export default createWalletEventWebhook({key:circleNotificationKey,save:async ev
  // Ignore other products/unlinked wallets; never infer ownership from an address.
  const link=await findPaymentCircleLinkByWallet(event.walletId)
  if(!link||link.circleBlockchain!==event.blockchain)return
- const stored=await mutateDurableJson<WalletEvent>(walletEventKey(event),old=>old||event)
- // Only the transaction that inserted this event wakes the existing worker.
- if(stored===event)void drainWalletEvents().catch(()=>console.warn('[wallet-events] worker deferred'))
+ let wake=false
+ await mutateDurableJson<WalletEvent>(walletEventKey(event),old=>{
+  const next=mergeWalletEvent(old,event)
+  wake=next!==old
+  return next
+ })
+ // New evidence wakes the verifier once. Replayed callbacks keep their existing schedule.
+ if(wake)void drainWalletEvents().catch(()=>console.warn('[wallet-events] worker deferred'))
 }})
 let running=false
 export async function drainWalletEvents(){
@@ -54,7 +64,7 @@ export async function drainWalletEvents(){
     await mutateDurableJson<WalletEvent>(key,old=>({...old!,done:true}))
     console.info('[wallet-events]',JSON.stringify({network:link.chain,result:rows.length?'verified':'no-supported-transfer',rows:rows.length}))
    }catch{
-    await mutateDurableJson<WalletEvent>(key,old=>({...old!,attempts:(old?.attempts||0)+1,nextAt:Date.now()+Math.min(3600000,30000*2**Math.min(old?.attempts||0,7))}))
+    await mutateDurableJson<WalletEvent>(key,old=>old?.done||(old?.state==='COMPLETE'&&event.state!=='COMPLETE')?old:({...old!,attempts:(old?.attempts||0)+1,nextAt:Date.now()+Math.min(3600000,30000*2**Math.min(old?.attempts||0,7))}))
     console.warn('[wallet-events] verification pending')
    }
   }
