@@ -55,7 +55,7 @@ export default function PocketBitcoinPriceChart({asset,open,close,target}:{asset
   const strike=match?Number(match[1].replaceAll(',','')):null
   const values=points.map(p=>p.price)
   if(strike!==null)values.push(strike)
-  const low=Math.min(...values),high=Math.max(...values),pad=Math.max(1,(high-low)*0.1)
+  const low=Math.min(...values),high=Math.max(...values),pad=Math.max(0.005,(high-low)*0.1)
   const y=(p:number)=>8+125*(high+pad-p)/(high-low+2*pad)
   const x=(t:number)=>3+248*(t-open)/(close-open)
   const shortTime=(t:number)=>new Date(t*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
