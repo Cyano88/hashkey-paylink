@@ -1,4 +1,4 @@
-export const walletReservationActions = new Set(['reservation.direct-cctp','reservation.solana-cctp','wallet.native-send','wallet.native-swap','wallet.swap','wallet.bridge','wallet.usdt-bridge','wallet.xlayer-bridge','wallet.bsc-bridge','wallet.bsc-send','wallet.bsc-swap','wallet.cash-conversion'])
+export const walletReservationActions = new Set(['reservation.direct-cctp','reservation.solana-cctp','wallet.native-send','wallet.native-swap','wallet.swap','wallet.bridge','wallet.usdt-bridge','wallet.xlayer-bridge','wallet.bsc-bridge','wallet.bsc-send','wallet.bsc-swap','wallet.cash-conversion','wallet.world-order'])
 import {crossBridgeReservationReleased} from './cross-bridge-release.js'
 export type CrossBridgeReservation={id:string;ownerId:string;source:string;walletAddress:string;fingerprint:string;expiresAt:number;state:string;sourceHash?:string;challengeId?:string;transactionId?:string;userOperationHash?:string;[key:string]:unknown}
 export type CrossBridgeJournal={actions?:Record<string,any>;circleKit?:Record<string,any>;crossBridge?:Record<string,CrossBridgeReservation>;[key:string]:unknown}

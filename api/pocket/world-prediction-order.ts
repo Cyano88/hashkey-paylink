@@ -1,4 +1,5 @@
 import type {Request, Response} from 'express'
+import {randomUUID} from 'node:crypto'
 import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {getRpc} from '../relay-solana.js'
@@ -93,11 +94,12 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         let fundingLamports: number | null = null
         let needsSol = false
         let sufficientBalance = false
+        let economicEffectsVerified = false
 
         const existingBalance = await rpc.getBalance(wallet).catch(() => null)
         const missingPayer = existingBalance === 0
 
-        const inspected = await d.inspect(market, side, inputUnits, wallet, async envelope => {
+        const inspected = await d.inspect(market, side, inputUnits, wallet, async (envelope, minimumOutcomeUnits) => {
           try {
             reviewed = Buffer.from(envelope.serialize()).toString('base64')
             blockhash = envelope.message.recentBlockhash
@@ -108,7 +110,21 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               [wallet.toBuffer(), mintInfo.owner.toBuffer(), mint.toBuffer()],
               new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
             )
-            const before = await rpc.getMultipleAccountsInfoAndContext([wallet, outcomeAccount])
+            const usdcMint = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
+            const usdcMintInfo = await rpc.getAccountInfo(usdcMint)
+            if (!usdcMintInfo) return
+            const [sourceAccount] = PublicKey.findProgramAddressSync(
+              [wallet.toBuffer(), usdcMintInfo.owner.toBuffer(), usdcMint.toBuffer()],
+              new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
+            )
+            const before = await rpc.getMultipleAccountsInfoAndContext([wallet, sourceAccount, outcomeAccount])
+            const tokenAmount = (data: Buffer | undefined, expectedMint: PublicKey) => {
+              if (!data) return 0n
+              if (data.length < 72 || !data.subarray(0, 32).equals(expectedMint.toBuffer()) ||
+                  !data.subarray(32, 64).equals(wallet.toBuffer())) throw Error('Unexpected token account.')
+              return data.readBigUInt64LE(64)
+            }
+            if (!before.value[1]) return
 
             // Fee estimate uses World's exact message bytes against a fresh blockhash. The
             // signing envelope is unchanged for the real submission.
@@ -143,11 +159,19 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             const estimate = await rpc.simulateTransaction(simulation, {
               sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed',
               minContextSlot: before.context.slot,
-              accounts: {encoding: 'base64', addresses: [wallet.toBase58(), outcomeAccount.toBase58()]},
+              accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), outcomeAccount.toBase58()]},
             })
             const after = estimate.value.accounts
-            if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1]) return
-            const funding = after[1].lamports - (before.value[1]?.lamports ?? 0)
+            if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || !after[2]) return
+            const simulatedData = (index: number) => Buffer.from(after[index]!.data[0], 'base64')
+            const beforeUsdc = tokenAmount(before.value[1]?.data, usdcMint)
+            const afterUsdc = tokenAmount(simulatedData(1), usdcMint)
+            const beforeOutcome = tokenAmount(before.value[2]?.data, mint)
+            const afterOutcome = tokenAmount(simulatedData(2), mint)
+            if (beforeUsdc - afterUsdc !== BigInt(inputUnits) ||
+                afterOutcome - beforeOutcome < BigInt(minimumOutcomeUnits)) return
+            economicEffectsVerified = true
+            const funding = after[2].lamports - (before.value[2]?.lamports ?? 0)
             if (funding >= 0 && openingBalance - after[0].lamports === (walletPaysFee ? feeLamports : 0) + funding) {
               fundingLamports = funding
               const required = feeLamports + funding
@@ -158,10 +182,10 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         }, missingPayer ? 150 : 0)
 
         if (!reviewed || !blockhash) throw Object.assign(Error('World returned no signable transaction.'), {status: 503})
-        if (feeLamports === null || fundingLamports === null) throw Object.assign(Error('Order fee estimate unavailable. Try again shortly.'), {status: 503})
+        if (feeLamports === null || fundingLamports === null || !economicEffectsVerified) throw Object.assign(Error('Order cost could not be verified. Try again shortly.'), {status: 503})
 
         const quote: WorldOrderQuote = {
-          id: bs58.encode(Buffer.from(inspected.outcomeMint + ':' + inputUnits + ':' + d.now()).subarray(0, 32)),
+          id: randomUUID(),
           ownerId,
           walletId: link.circleWalletId,
           walletAddress: link.circleWalletAddress,
@@ -188,7 +212,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
       }
 
       const token = String(req.body.quoteToken || '')
-      const q = openWorldOrder(token, ownerId, d.now())
+      const q = openWorldOrder(token, ownerId, d.now(), true)
       if (q.walletId !== link.circleWalletId || q.walletAddress !== link.circleWalletAddress) {
         return res.status(409).json({ok: false, error: 'Your Solana wallet changed. Preview this order again.'})
       }
@@ -204,11 +228,15 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
           const saved = await d.record({...existing, status: 'cancelled', metadata: {...existing.metadata!, approvalOutcome: 'cancelled'}})
           return res.json({ok: true, status: saved.metadata?.txHash ? 'pending' : saved.status === 'cancelled' ? 'not_submitted' : saved.status, reason: 'cancelled'})
         }
+        if (existing?.metadata?.signedTransaction || existing?.metadata?.txHash) {
+          return res.json({ok: true, ...(await d.reconcile(existing))})
+        }
         return res.json({ok: true, status: 'not_submitted', reason: 'cancelled'})
       }
 
       if (action === 'execute') {
         if (existing) return res.json({ok: true, status: existing.status, challengeId: existing.metadata?.challengeId, txHash: existing.metadata?.txHash})
+        if (d.now() >= q.expiresAt) return res.status(409).json({ok: false, error: 'This review expired. Preview a fresh price.'})
         if (!await d.approval(String(req.headers['x-pocket-payment-approval'] || ''), ownerId)) {
           return res.status(403).json({ok: false, error: 'Confirm with your PIN or fingerprint.'})
         }
@@ -235,14 +263,23 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         })
         if (!claim.claimed) return res.status(409).json({ok: false, error: 'An order from this wallet is still being checked.'})
 
-        const challenge = await d.challenge({
-          walletId: q.walletId,
-          walletAddress: q.walletAddress,
-          userToken: String(req.body.circleUserToken || ''),
-          rawTransaction: q.reviewedTransaction,
-          purpose: 'prediction',
-        })
-        if (!challenge.challengeId) throw Error('Missing prediction approval.')
+        let challenge: Awaited<ReturnType<typeof d.challenge>>
+        try {
+          challenge = await d.challenge({
+            walletId: q.walletId,
+            walletAddress: q.walletAddress,
+            userToken: String(req.body.circleUserToken || ''),
+            rawTransaction: q.reviewedTransaction,
+            purpose: 'prediction',
+          })
+        } catch (reason) {
+          await d.record({ownerId, idempotencyKey: key, action: actionName, status: 'not_submitted', metadata})
+          throw reason
+        }
+        if (!challenge.challengeId) {
+          await d.record({ownerId, idempotencyKey: key, action: actionName, status: 'not_submitted', metadata})
+          throw Error('Missing prediction approval.')
+        }
         await d.record({
           ownerId, idempotencyKey: key, action: actionName, status: 'submitted', resourceId: q.id,
           metadata: {...metadata, challengeId: challenge.challengeId},

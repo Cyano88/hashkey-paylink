@@ -1,6 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import PocketSlideAction from './PocketSlideAction'
-import PocketActionFeedback from './PocketActionFeedback'
 import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
 import {executeCirclePredictionOrderChallenge, type SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 import {pocketApiUrl} from '../lib/pocketRoutes'
@@ -28,6 +27,7 @@ type Props = {
   onCompleted: (summary: {txHash?: string; outcomeUnits?: string}) => void
   onFailed: (reason: string) => void
   onBusyChange: (busy: boolean) => void
+  onReview: (review: Review & {closesAt: number; needsSol: boolean}) => void
 }
 
 function displayOutcomeCash(units: string) {
@@ -44,6 +44,8 @@ export default function PocketPredictionOrderAction(p: Props) {
   const mounted = useRef(true)
   const busyCallback = useRef(p.onBusyChange)
   busyCallback.current = p.onBusyChange
+  const reviewCallback = useRef(p.onReview)
+  reviewCallback.current = p.onReview
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => { busyCallback.current(status !== 'idle' && status !== 'reviewing') }, [status])
@@ -71,6 +73,7 @@ export default function PocketPredictionOrderAction(p: Props) {
     try {
       const data = await api({action: 'quote', ticker: p.ticker, side: p.side, inputUnits: p.inputUnits})
       if (!mounted.current) return
+      reviewCallback.current({...data.quote, closesAt: data.closesAt, needsSol: Boolean(data.needsSol)})
       if (!data.sufficientBalance) {
         setError('Add SOL to your Solana wallet to cover this order.')
         setStatus('idle')
@@ -151,7 +154,7 @@ export default function PocketPredictionOrderAction(p: Props) {
   const busy = status !== 'idle' && status !== 'reviewing'
   const label = status === 'quoting' ? 'Updating price' : status === 'signing' ? 'Confirming' : status === 'submitting' ? 'Submitting' : status === 'polling' ? 'Confirming on Solana' : 'Confirm order'
   return <div className="space-y-3">
-    <PocketActionFeedback centered message={error}/>
+    {error && <p role="alert" className="text-center text-sm text-red-600 dark:text-red-300">{error}</p>}
     {status === 'reviewing' && review ? (
       <PocketSlideAction
         onPrepare={async () => {}}

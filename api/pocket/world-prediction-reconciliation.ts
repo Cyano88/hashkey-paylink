@@ -44,8 +44,10 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
       return {status: 'pending', txHash: hash}
     }
     // Not yet seen on chain. If blockhash still valid, keep pending; otherwise closed as not_submitted.
-    const stillValid = await rpc.isBlockhashValid(q.blockhash, {commitment: 'finalized'}).catch(() => ({value: false}))
+    const stillValid = await rpc.isBlockhashValid(q.blockhash, {commitment: 'finalized'})
     if (stillValid.value) return {status: 'pending', txHash: hash}
+    // Give indexers time to expose a landed signature after the blockhash expires.
+    if (d.now() - Number(record.metadata.landerAttemptedAt || record.updatedAt) < 60_000) return {status: 'pending', txHash: hash}
     return finish('not_submitted')
   }
 
