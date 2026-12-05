@@ -34,6 +34,15 @@ function displayOutcomeCash(units: string) {
   return (n / 1e6).toLocaleString('en-US', {maximumFractionDigits: 6})
 }
 
+function displayUsdc(units: string) {
+  return (Number(BigInt(units)) / 1e6).toLocaleString('en-US', {maximumFractionDigits: 6})
+}
+
+function marketName(ticker: string) {
+  const asset = ticker.match(/^WX(BTC|ETH|SOL|HYPE|XRP)/)?.[1]
+  return ({BTC:'Bitcoin', ETH:'Ethereum', SOL:'Solana', HYPE:'Hyperliquid', XRP:'XRP'} as Record<string,string>)[asset || ''] || 'Market'
+}
+
 export default function PocketPredictionOrderAction(p: Props) {
   const [status, setStatus] = useState<'idle'|'quoting'|'reviewing'|'signing'|'submitting'|'polling'>('idle')
   const [quoteToken, setQuoteToken] = useState<string|null>(null)
@@ -121,14 +130,18 @@ export default function PocketPredictionOrderAction(p: Props) {
     locked.current = true
     setStatus('signing')
     setError('')
+    let challengeCreated = false
+    let signed = false
     try {
       const session = await p.getSolanaSession()
       const executed = await api({action: 'execute', quoteToken, circleUserToken: session.userToken}, approval.token)
       if (!executed.challengeId) throw Error('Approval could not start.')
+      challengeCreated = true
       const signedTransaction = await executeCirclePredictionOrderChallenge({
         session, challengeId: executed.challengeId,
-        prediction: {ticker: review.ticker, side: review.side, inputUsdc: review.inputUnits, outcomeCash: displayOutcomeCash(review.outcomeUnits)},
+        prediction: {ticker: marketName(review.ticker), side: review.side, inputUsdc: displayUsdc(review.inputUnits), outcomeCash: displayOutcomeCash(review.outcomeUnits)},
       })
+      signed = true
       if (!mounted.current) return
       setStatus('submitting')
       const submitted = await api({action: 'submit', quoteToken, signedTransaction})
@@ -141,6 +154,7 @@ export default function PocketPredictionOrderAction(p: Props) {
       setStatus('polling')
       await poll(quoteToken)
     } catch (reason) {
+      if (challengeCreated && !signed) await api({action: 'cancel', quoteToken}).catch(() => {})
       if (mounted.current) {
         setError((reason as Error).message || 'Order could not be submitted.')
         setStatus('reviewing')

@@ -157,11 +157,21 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               openingBalance += credit
               walletPaysFee = false
             }
-            const estimate = await rpc.simulateTransaction(simulation, {
-              sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed',
-              minContextSlot: before.context.slot,
-              accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), outcomeAccount.toBase58()]},
-            })
+            let estimate: Awaited<ReturnType<typeof rpc.simulateTransaction>> | undefined
+            for (let attempt = 0; attempt < 4; attempt++) {
+              try {
+                estimate = await rpc.simulateTransaction(simulation, {
+                  sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed',
+                  minContextSlot: before.context.slot,
+                  accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), outcomeAccount.toBase58()]},
+                })
+                break
+              } catch (error) {
+                if (attempt === 3 || !/minimum context slot has not been reached/i.test(String(error))) throw error
+                await new Promise(resolve => setTimeout(resolve, 350))
+              }
+            }
+            if (!estimate) return
             const after = estimate.value.accounts
             if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || !after[2]) {
               verificationIssue = estimate.value.err ? 'simulation_error:' + JSON.stringify(estimate.value.err).slice(0, 160) : 'simulation_accounts_missing'
