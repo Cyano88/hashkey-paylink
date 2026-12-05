@@ -42,7 +42,7 @@ function sidePrice(raw:string|null|undefined){
   if(cents>99&&cents<100)return ' >99\u00a2'
   return ' '+Math.round(cents)+'\u00a2'
 }
-export default function PocketBitcoinPrediction({read,available}:{available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
+export default function PocketBitcoinPrediction({read,available,asset,name}:{asset:string;name:string;available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
   const [market,setMarket]=useState<BitcoinMarket|null>(null)
   const [side,setSide]=useState<'up'|'down'|null>(null)
   const [showRules,setShowRules]=useState(false)
@@ -70,7 +70,7 @@ export default function PocketBitcoinPrediction({read,available}:{available?:num
         timer=setTimeout(load,15000)
       }catch{
         if(request.signal.aborted)return
-        setError('The Bitcoin market is temporarily unavailable.')
+        setError('This market is temporarily unavailable.')
         timer=setTimeout(load,Math.min(60000,5000*2**Math.min(failures++,4)))
       }finally{pending=false}
     }
@@ -101,28 +101,28 @@ export default function PocketBitcoinPrediction({read,available}:{available?:num
     }catch{if(!request.signal.aborted)setError('Could not get a current price. Try again.')}
     finally{if(!request.signal.aborted)setLoading(false)}
   }
-  if(!market)return error?<div role="status">{error}<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading Bitcoin market"/>
+  if(!market)return error?<div role="status">{error}<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading market"/>
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
   return <section className="flex min-h-0 flex-1 flex-col gap-5 text-gray-950 dark:text-white">
     <div className="flex items-center justify-between gap-3">
-      <div><h2 className="text-xl font-semibold tracking-tight">Bitcoin <span className="text-gray-500">&middot;</span> {Math.round((market.closesAt-market.opensAt)/60)} min</h2>
+      <div><h2 className="text-xl font-semibold tracking-tight">{name} <span className="text-gray-500">&middot;</span> {Math.round((market.closesAt-market.opensAt)/60)} min</h2>
       <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">{marketTime(market.opensAt)} &ndash; {marketTime(market.closesAt)}</p></div>
       <MarketCountdown key={market.ticker} close={market.closesAt}/>
     </div>
-    <PocketBitcoinPriceChart key={market.ticker} open={market.opensAt} close={market.closesAt} target={market.target}/>
+    <PocketBitcoinPriceChart key={market.ticker} asset={asset} open={market.opensAt} close={market.closesAt} target={market.target}/>
     <button aria-expanded={showRules} onClick={()=>setShowRules(!showRules)} className="flex min-h-12 items-center justify-between border-t border-gray-200 text-sm font-semibold dark:border-neutral-800">Market rules<ChevronRight className={'h-4 w-4 '+(showRules?'rotate-90':'')}/></button>
     {showRules&&<p className="text-sm leading-relaxed">{market.rules} The chart shows the Coinbase spot price. World settles using Chainlink.</p>}
     <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-12 rounded-2xl font-semibold '+(value==='up'?'bg-[#00df91] text-[#062319]':'bg-[#ff506d] text-[#24070e]')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}{sidePrice(value==='up'?market.yesAsk:market.noAsk)}</button>)}</div>
-    {side&&<PocketBottomSheet title={quote?'Prediction preview':'Bitcoin '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
+    {side&&<PocketBottomSheet title={quote?'Prediction preview':name+' '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">
         <PocketConfirmationDetails amount={displayUnits(quote.inputUnits)+' USDC'} rows={[
           ['Pay from','Pocket USDC on Solana'],
-          ['Prediction',quote.side==='up'?'Bitcoin Up':'Bitcoin Down'],
+          ['Prediction',name+' '+(quote.side==='up'?'Up':'Down')],
           ['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],
           ['Payout if you lose','0 CASH']
         ]}/>
         <p className="text-sm text-gray-600 dark:text-gray-400">The winning payout includes your stake. This is a preview.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
-      </div>:<div><h3 className="mb-4 text-base font-semibold tracking-[-0.025em]">Bitcoin {side==='up'?'Up':'Down'}</h3><p className="text-sm text-gray-600 dark:text-gray-400">Amount</p><p className="mb-3 text-3xl font-semibold tracking-tight tabular-nums">{amount||'0.00'} <span className="text-base">USDC</span></p>
+      </div>:<div><h3 className="mb-4 text-base font-semibold tracking-[-0.025em]">{name} {side==='up'?'Up':'Down'}</h3><p className="text-sm text-gray-600 dark:text-gray-400">Amount</p><p className="mb-3 text-3xl font-semibold tracking-tight tabular-nums">{amount||'0.00'} <span className="text-base">USDC</span></p>
         <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">Pocket USDC on Solana{available!==undefined?' - '+available.toLocaleString(undefined,{maximumFractionDigits:6})+' USDC available':''}</p>
         <PocketAmountKeypad value={amount} decimals={6} onChange={v=>{resetPreview();setAmount(v)}}/>
         {error&&<p role="status" className="text-center text-sm">{error}</p>}

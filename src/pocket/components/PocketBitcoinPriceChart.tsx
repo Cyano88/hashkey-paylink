@@ -2,10 +2,11 @@ import {useEffect,useState} from 'react'
 import PocketAmountShimmer from './PocketAmountShimmer'
 
 type Point={time:number;price:number}
-const product='https://api.exchange.coinbase.com/products/BTC-USD'
+
 const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const timeLabel=(time:number)=>new Date(time*1000).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'})
-export default function PocketBitcoinPriceChart({open,close,target}:{open:number;close:number;target:string}){
+export default function PocketBitcoinPriceChart({asset,open,close,target}:{asset:string;open:number;close:number;target:string}){
+  const product='https://api.exchange.coinbase.com/products/'+asset+'-USD'
   const [points,setPoints]=useState<Point[]>([])
   const [last,setLast]=useState<Point|null>(null)
   const [unavailable,setUnavailable]=useState(false)
@@ -49,7 +50,7 @@ export default function PocketBitcoinPriceChart({open,close,target}:{open:number
     function visibility(){clearTimeout(timer);if(document.hidden)task?.abort();else void update()}
     void update();document.addEventListener('visibilitychange',visibility)
     return ()=>{stopped=true;task?.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',visibility)}
-  },[open,close])
+  },[product,open,close])
   const match=target.match(/\$([\d,]+(?:\.\d+)?)/)
   const strike=match?Number(match[1].replaceAll(',','')):null
   const values=points.map(p=>p.price)
@@ -64,13 +65,13 @@ export default function PocketBitcoinPriceChart({open,close,target}:{open:number
       <div className="border-l border-gray-200 pl-4 dark:border-neutral-800"><p className="text-xs text-blue-600 dark:text-blue-400">Current price</p>
         <p className="flex flex-wrap items-baseline gap-x-2 font-semibold tabular-nums"><span className="text-blue-600 dark:text-blue-400">{last?dollars.format(last.price):unavailable?'Unavailable':<PocketAmountShimmer/>}</span>
           {delta!==null&&<small className={delta>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-700 dark:text-rose-400'}>{delta>=0?'+':'-'}{dollars.format(Math.abs(delta))}</small>}</p></div></div>
-    <svg viewBox="0 0 320 145" role="img" aria-label="Bitcoin price in US dollars, with its target shown as a dashed line" className="block w-full text-blue-600 dark:text-blue-400">
+    <svg viewBox="0 0 320 145" role="img" aria-label={asset+' price in US dollars, with its target shown as a dashed line'} className="block w-full text-blue-600 dark:text-blue-400">
       {points.length>0&&[high,(high+low)/2,low].filter((v,i,all)=>all.indexOf(v)===i).map(v=><g key={v}><line x1="3" x2="252" y1={y(v)} y2={y(v)} stroke="currentColor" opacity=".13"/><text x="318" y={y(v)+3} textAnchor="end" fill="currentColor" className="fill-gray-500 text-[8px] dark:fill-gray-400">{dollars.format(v)}</text></g>)}
       {strike!==null&&<line x1="3" x2="252" y1={y(strike)} y2={y(strike)} className="stroke-gray-500" strokeDasharray="4 4"/>}
       {points.length>0&&<polyline points={points.map(p=>x(p.time)+','+y(p.price)).join(' ')} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/>}
       {last&&<circle cx={x(last.time)} cy={y(last.price)} r="3.5" fill="currentColor"/>}
     </svg>
     <div className="flex w-4/5 justify-between text-xs tabular-nums text-gray-500"><span>{shortTime(open)}</span><span>{shortTime((open+close)/2)}</span><span>{shortTime(close)}</span></div>
-    <figcaption className="mt-3 flex justify-between gap-2 text-xs text-gray-600 dark:text-gray-400"><span>Coinbase BTC/USD</span><span>{last?'As of '+timeLabel(last.time):unavailable?'Price unavailable':''}</span></figcaption>
+    <figcaption className="mt-3 flex justify-between gap-2 text-xs text-gray-600 dark:text-gray-400"><span>Coinbase {asset}/USD</span><span>{last?'As of '+timeLabel(last.time):unavailable?'Price unavailable':''}</span></figcaption>
   </figure>
 }
