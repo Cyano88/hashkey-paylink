@@ -72,11 +72,11 @@ export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeo
 // Inspection only. Transaction bytes are never returned to the caller or submitted.
 export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof currentBitcoinMarket>>,
   side: 'up'|'down', usdcUnits: string, wallet?: PublicKey,
-  inspectTransaction?: (tx: ReturnType<typeof inspectWorldSigningEnvelope>) => Promise<void>) {
+  inspectTransaction?: (tx: ReturnType<typeof inspectWorldSigningEnvelope>) => Promise<void>, reserveBytes = 0) {
   if (!/^[1-9][0-9]{0,18}$/.test(usdcUnits)) throw Error('Invalid USDC amount.')
   const url = new URL('/order', orderApi)
   url.search = new URLSearchParams({inputMint: usdcMint, outputMint: market[side], amount: usdcUnits,
-    transactionVersion: 'v0', ...(wallet ? {userPublicKey: wallet.toBase58()} : {})}).toString()
+    transactionVersion: 'v0', ...(reserveBytes ? {reserveTransactionSize:String(reserveBytes)} : {}), ...(wallet ? {userPublicKey: wallet.toBase58()} : {})}).toString()
   const q = await readWorld(url)
   if (Date.now() >= market.closesAt*1000 || q.inputMint !== usdcMint || q.outputMint !== market[side] ||
       String(q.inAmount) !== usdcUnits || !/^[1-9][0-9]*$/.test(String(q.minOutAmount)) ||

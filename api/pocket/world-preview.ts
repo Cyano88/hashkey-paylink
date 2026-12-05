@@ -1,4 +1,4 @@
-import {Connection, PublicKey} from '@solana/web3.js'
+import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import type {Request, Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {cryptoMarketCards, worldRecentActivity, worldOpenPositionValue, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
@@ -21,8 +21,10 @@ export async function worldPreview(query: Request['query']) {
   }
   let feeLamports: number|null=null
   let fundingLamports: number|null=null
+  let needsSol=false
+  const rpc=new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com','confirmed')
+  const missingPayer=wallet ? (await rpc.getBalance(wallet).catch(()=>null))===0 : false
   const quote = await inspectBitcoinOrder(market, query.side, query.units, wallet, async tx=>{
-    const rpc=new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com','confirmed')
     try {
       const mint=new PublicKey(market[query.side as 'up'|'down'])
       const mintInfo=await rpc.getAccountInfo(mint)
@@ -31,15 +33,43 @@ export async function worldPreview(query: Request['query']) {
       const before=await rpc.getMultipleAccountsInfoAndContext([wallet!,account])
       tx.message.recentBlockhash=(await rpc.getLatestBlockhash('finalized')).blockhash
       feeLamports=(await rpc.getFeeForMessage(tx.message)).value
-      const estimate=await rpc.simulateTransaction(tx,{sigVerify:false,replaceRecentBlockhash:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:[wallet!.toBase58(),account.toBase58()]}})
+      const walletFunds=before.value[0]?.lamports??0
+      needsSol=feeLamports!==null && walletFunds<feeLamports
+      let simulation=tx
+      let openingBalance=walletFunds
+      let walletPaysFee=true
+      if(needsSol){
+        // Read-only counterfactual: give the wallet SOL in the simulation. The original
+        // wallet-specific order and its network fee remain the basis of the preview.
+        const [identity]=await rpc.getSlotLeaders(before.context.slot,1)
+        const payer=new PublicKey(identity)
+        const tables=await Promise.all(tx.message.addressTableLookups.map(async ({accountKey})=>{
+          const table=await rpc.getAddressLookupTable(accountKey)
+          if(!table.value)throw Error('Lookup table unavailable.')
+          return table.value
+        }))
+        const original=TransactionMessage.decompile(tx.message,{addressLookupTableAccounts:tables})
+        if(tx.message.getAccountKeys({addressLookupTableAccounts:tables}).keySegments().flat().some(key=>key.equals(payer)))return
+        const credit=10000000
+        simulation=new VersionedTransaction(new TransactionMessage({
+          payerKey:payer,recentBlockhash:tx.message.recentBlockhash,
+          instructions:[SystemProgram.transfer({fromPubkey:payer,toPubkey:wallet!,lamports:credit}),...original.instructions]
+        }).compileToV0Message(tables))
+        openingBalance+=credit
+        walletPaysFee=false
+      }
+      const estimate=await rpc.simulateTransaction(simulation,{sigVerify:false,replaceRecentBlockhash:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:[wallet!.toBase58(),account.toBase58()]}})
       const after=estimate.value.accounts
-      if(estimate.value.err||feeLamports===null||!before.value[0]||!after?.[0]||!after[1])return
+      if(estimate.value.err||feeLamports===null||!after?.[0]||!after[1])return
       const funding=after[1].lamports-(before.value[1]?.lamports??0)
-      if(funding>=0 && before.value[0].lamports-after[0].lamports===feeLamports+funding)fundingLamports=funding
+      if(funding>=0 && openingBalance-after[0].lamports===(walletPaysFee?feeLamports:0)+funding){
+        fundingLamports=funding
+        needsSol=walletFunds<feeLamports+funding
+      }
     } catch { /* A quote remains useful when its SOL estimate is unavailable. */ }
-  })
+  }, missingPayer ? 150 : 0)
   return {side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:quote.outcomeUnits,
-    minimumOutcomeUnits:quote.minimumOutcomeUnits,ticker:market.ticker,closesAt:market.closesAt,feeLamports,fundingLamports}
+    minimumOutcomeUnits:quote.minimumOutcomeUnits,ticker:market.ticker,closesAt:market.closesAt,feeLamports,fundingLamports,needsSol}
 }
 
 export default async function worldPreviewHandler(req: Request,res: Response) {
