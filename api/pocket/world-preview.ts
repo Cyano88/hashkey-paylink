@@ -3,7 +3,9 @@ import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {worldRecentActivity, worldOpenPositionValue, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 export async function worldPreview(query: Request['query']) {
-  const market = await currentBitcoinMarket()
+  const series=query.series??'WXBTC60M'
+  if(typeof series!=='string')throw Object.assign(Error('Invalid market.'),{status:400})
+  const market = await currentBitcoinMarket(series)
   if (query.side === undefined && query.units === undefined && query.ticker === undefined) {
     return {opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
   }

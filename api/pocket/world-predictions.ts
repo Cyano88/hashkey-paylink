@@ -5,7 +5,7 @@ const metadataApi = 'https://api.world.xyz'
 const orderApi = 'https://quote-api.world.xyz'
 const settlementMint = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
 const usdcMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
-const series = 'WXBTC60M'
+
 
 async function readWorld(url: URL) {
   const key = process.env.WORLD_API_KEY
@@ -37,7 +37,8 @@ export function bitcoinMarketRules(rules: WorldMarket['rulesPrimary']) {
   })
 }
 
-export async function currentBitcoinMarket() {
+export async function currentBitcoinMarket(series = 'WXBTC60M') {
+  if(!/^WX(?:BTC|ETH|SOL)(?:5|15|60)M$/.test(series))throw Object.assign(Error('Unsupported market.'),{status:400})
   const url = new URL('/api/v1/events', metadataApi)
   url.search = new URLSearchParams({seriesTicker: series, status: 'active', withNestedMarkets: 'true'}).toString()
   const {events} = await readWorld(url)
@@ -53,7 +54,7 @@ export async function currentBitcoinMarket() {
         up: new PublicKey(account.yesMint).toBase58(), down: new PublicKey(account.noMint).toBase58()}
     }
   }
-  throw Error('There is no open hourly Bitcoin market.')
+  throw Error('This market is currently closed.')
 }
 
 export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeof currentBitcoinMarket>>) {
