@@ -28,6 +28,6 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const open=(path:string)=>navigate(POCKET_BASE_PATH+path)
   return <PocketRouteShell active="services" refreshEnabled={false} onSelect={tab=>open(tab==='profile'?POCKET_ROUTES.profile:tab==='services'?POCKET_ROUTES.services:POCKET_ROUTES.home)}>
     <PocketFlowHeader title={funds?'Prediction funds':'Predictions'} centered wideActions rightAction={!funds&&<button aria-label={amount?'Prediction funds, '+amount:'Prediction funds'} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums" onClick={()=>open(POCKET_ROUTES.predictionFunds)}>{amount&&<span>{amount}</span>}<UserRound className="h-5 w-5 shrink-0"/></button>} onBack={()=>funds?navigate(-1):open(POCKET_ROUTES.services)}/>
-    {funds?<PocketPredictionFunds onPredict={()=>navigate(-1)} visible={visible} toggle={toggle} value={value} onSend={()=>open(POCKET_ROUTES.send+'?mode=address&network=solana&asset=USDC')}/>:<PocketBitcoinPrediction read={read} available={visible?value.usdc:undefined}/>}
+    {funds?<PocketPredictionFunds onPredict={()=>navigate(-1)} visible={visible} toggle={toggle} value={value}/>:<PocketBitcoinPrediction read={read} available={visible?value.usdc:undefined}/>}
   </PocketRouteShell>
 }
