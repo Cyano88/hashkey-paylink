@@ -1,4 +1,4 @@
-import {Connection, PublicKey} from '@solana/web3.js'
+import {Connection, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import {currentBitcoinMarket, inspectBitcoinOrder} from '../api/pocket/world-predictions.ts'
 
 const rpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed')
@@ -75,7 +75,23 @@ for (const [i,side] of ['up','down'].entries()) {
       }
       const before=await rpc.getMultipleAccountsInfoAndContext(keys)
       // Use an RPC-local blockhash for this unsigned balance-effects simulation only.
-      tx.message.recentBlockhash=(await rpc.getLatestBlockhash('confirmed')).blockhash
+      tx.message.recentBlockhash=(await rpc.getLatestBlockhash('finalized')).blockhash
+      let setupOnlyLamports
+      if(process.argv.includes('--compare-setup') && !before.value[2]){
+        const setup=new TransactionInstruction({
+          programId:associated, data:Buffer.from([1]),
+          keys:[wallet,keys[2],wallet,mintKeys[i+1],PublicKey.default,mintAccounts[i+1].owner]
+            .map((pubkey,n)=>({pubkey,isSigner:n===0,isWritable:n<=1}))
+        })
+        const original=TransactionMessage.decompile(tx.message,{addressLookupTableAccounts:tables})
+        const compile=instructions=>new VersionedTransaction(new TransactionMessage({
+          payerKey:wallet,recentBlockhash:original.recentBlockhash,instructions
+        }).compileToV0Message(tables))
+        const baseline=await rpc.simulateTransaction(compile([setup]),{sigVerify:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:[keys[2].toBase58()]}})
+        if(baseline.value.err || !baseline.value.accounts?.[0])throw Error('Outcome account setup simulation failed.')
+        setupOnlyLamports=baseline.value.accounts[0].lamports
+        tx=compile([setup,...original.instructions])
+      }
       const simulated=await rpc.simulateTransaction(tx,{sigVerify:false,replaceRecentBlockhash:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:keys.map(k=>k.toBase58())}})
       if(simulated.value.err) throw Error('Simulation failed: '+JSON.stringify(simulated.value.err))
       const after=simulated.value.accounts
@@ -90,6 +106,10 @@ for (const [i,side] of ['up','down'].entries()) {
       })
       const outcomeRent=await rpc.getMinimumBalanceForRentExemption(Buffer.from(after[2].data[0],'base64').length)
       effects={outcomeAlreadyExisted:Boolean(before.value[2]),outcomeRent,changes,usdcDebit:String(units(before.value[1])-balance(1)),outcomeCredit:String(balance(2)-units(before.value[2])),walletLamportDebit:before.value[0].lamports-after[0].lamports,networkFeeLamports:fee.value,beforeSlot:before.context.slot,simulationSlot:simulated.context.slot}
+      if(setupOnlyLamports!==undefined && fee.value!==null){
+        effects.controlledSetup={setupOnlyLamports,additionalOutcomeFunding:after[2].lamports-setupOnlyLamports,
+          unexplainedWalletDebit:effects.walletLamportDebit-fee.value-after[2].lamports}
+      }
     })
     console.log(JSON.stringify({side,...effects,minimum:order.minimumOutcomeUnits,exactDebit:effects.usdcDebit===order.inputUnits,minimumMet:BigInt(effects.outcomeCredit)>=BigInt(order.minimumOutcomeUnits)}))
   }
