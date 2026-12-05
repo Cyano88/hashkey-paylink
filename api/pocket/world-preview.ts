@@ -90,6 +90,8 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
     return res.json(await worldPreview(req.query))
   } catch(e) {
     const status = Number((e as {status?:number}).status)
+    const detail = e instanceof Error ? e.message : 'Unknown preview error'
+    console.warn('Pocket World preview failed', detail.replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g,'[address]'))
     return res.status([400,401,403,409].includes(status)?status:503).json({error:status===409?'Market closed.':status===400?'Invalid preview.':'Preview unavailable.'})
   }
 }
