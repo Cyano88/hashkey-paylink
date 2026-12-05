@@ -20,8 +20,21 @@ async function readWorld(url: URL) {
 
 type WorldMarket = {
   ticker: string; eventTicker: string; title: string; status: string; openTime: number; closeTime: number
-  yesSubTitle: string; rulesPrimary: string
+  yesSubTitle: string; rulesPrimary: string | {template: string; tokens: Record<string,{type:string;value:string|number}>}
   accounts: Record<string, {yesMint: string; noMint: string}>
+}
+
+export function bitcoinMarketRules(rules: WorldMarket['rulesPrimary']) {
+  if (typeof rules === 'string' && rules.trim()) return rules
+  if (!rules || typeof rules !== 'object' || typeof rules.template !== 'string') throw Error('Bitcoin market rules unavailable.')
+  return rules.template.replace(/\{(\w+)\}/g, (_, key: string) => {
+    const token = rules.tokens?.[key]
+    if (token?.type === 'string' && typeof token.value === 'string') return token.value
+    if (token?.type === 'timestamp' && typeof token.value === 'number' && Number.isFinite(token.value)) {
+      return new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'}).format(token.value*1000)+' UTC'
+    }
+    throw Error('Bitcoin market rules unavailable.')
+  })
 }
 
 export async function currentBitcoinMarket() {
@@ -35,12 +48,24 @@ export async function currentBitcoinMarket() {
           !(market.openTime <= now && now < market.closeTime)) continue
       const account = market.accounts?.[settlementMint]
       if (!account || account.yesMint === account.noMint) continue
-      return {ticker: market.ticker, title: market.title, closesAt: market.closeTime,
-        target: market.yesSubTitle, rules: market.rulesPrimary,
+      return {ticker: market.ticker, title: market.title, opensAt: market.openTime, closesAt: market.closeTime,
+        target: market.yesSubTitle, rules: bitcoinMarketRules(market.rulesPrimary),
         up: new PublicKey(account.yesMint).toBase58(), down: new PublicKey(account.noMint).toBase58()}
     }
   }
   throw Error('There is no open hourly Bitcoin market.')
+}
+
+export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeof currentBitcoinMarket>>) {
+  const end = Math.min(Math.floor(Date.now()/1000), market.closesAt)
+  const url = new URL('/api/v1/market/'+encodeURIComponent(market.ticker)+'/percentage-history', metadataApi)
+  url.search = new URLSearchParams({startTs:String(market.opensAt),endTs:String(end),resolution:'60'}).toString()
+  const series = await readWorld(url)
+  if (series.yesMint !== market.up || series.noMint !== market.down || !Array.isArray(series.points)) return []
+  return series.points.filter((p: {ts:number;percentage:number}) =>
+    Number.isInteger(p.ts) && p.ts >= market.opensAt && p.ts <= end &&
+    Number.isFinite(p.percentage) && p.percentage >= 0 && p.percentage <= 1
+  ).sort((a:{ts:number}, b:{ts:number})=>a.ts-b.ts)
 }
 
 // Inspection only. Transaction bytes are never returned to the caller or submitted.
