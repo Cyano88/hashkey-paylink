@@ -98,7 +98,7 @@ export async function worldOpenPositionValue(wallet: string) {
   const {positions} = await readWorld(url)
   if (!Array.isArray(positions)) throw Error('Missing positions.')
   const items=positions.map(position=>({
-    id:position.outcomeMint,title:position.marketTitle,side:position.outcome,
+    id:position.outcomeMint,ticker:position.marketTicker,size:position.size,title:position.marketTitle,side:position.outcome,
     usd:position.settlementMint===settlementMint?worldDollars(position.marketValueUsd):null
   }))
   return {items,valueUsd:items.every(p=>p.usd!==null)?items.reduce((sum,p)=>sum+p.usd!,0):null}
