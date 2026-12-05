@@ -70,7 +70,7 @@ export default function PocketPredictionOrderAction(p: Props) {
     setStatus('quoting')
     setError('')
     try {
-      const data = await api({action: 'quote', ticker: p.ticker, side: p.side, inputUnits: p.inputUnits})
+      const data = await api({action: 'quote', series: p.ticker.split('-')[0], ticker: p.ticker, side: p.side, inputUnits: p.inputUnits})
       if (!mounted.current) return
       reviewCallback.current({...data.quote, closesAt: data.closesAt, needsSol: Boolean(data.needsSol)})
       if (!data.sufficientBalance) {
