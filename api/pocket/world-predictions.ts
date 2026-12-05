@@ -86,8 +86,21 @@ export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof curr
   if (!wallet) return quote
   if (typeof q.transaction !== 'string' || q.transaction.length>1644) throw Error('No compatible Pocket transaction returned.')
   const tx = inspectWorldSigningEnvelope(q.transaction, wallet)
-  return {...quote, wireVersion: tx.message.version, bytes: tx.serialize().length,
-    signerCount: tx.signatures.length, walletSignerIndex: 0}
+  const message = tx.message
+  const instructions = message.compiledInstructions.map(instruction => ({
+    program: message.staticAccountKeys[instruction.programIdIndex].toBase58(),
+    accounts: Array.from(instruction.accountKeyIndexes),
+    dataHex: Buffer.from(instruction.data).toString('hex'),
+  }))
+  return {...quote, wireVersion: message.version, bytes: tx.serialize().length,
+    signerCount: tx.signatures.length, walletSignerIndex: 0,
+    inputMint: usdcMint, outcomeMint: market[side],
+    staticAccounts: message.staticAccountKeys.map(account => account.toBase58()),
+    lookupTables: message.addressTableLookups.map(table => ({
+      address: table.accountKey.toBase58(),
+      writable: Array.from(table.writableIndexes),
+      readonly: Array.from(table.readonlyIndexes),
+    })), instructions}
 
 }
 
