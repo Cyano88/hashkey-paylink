@@ -13,7 +13,7 @@ import {Copy,CheckCheck,Eye,EyeOff} from './PocketIcons'
 
 const usd=(n:number)=>n.toLocaleString('en-US',{style:'currency',currency:'USD'})
 const activityLabels:Record<string,string>={buy_yes:'Bought Yes',buy_no:'Bought No',sell_yes:'Sold Yes',sell_no:'Sold No',redeem_yes:'Payout received',redeem_no:'Payout received',burn_yes:'Settled at zero',burn_no:'Settled at zero'}
-export default function PocketPredictionFunds({onSend,value,visible,toggle}:{onSend:()=>void;value:PredictionValue;visible:boolean;toggle:()=>void}){
+export default function PocketPredictionFunds({onSend,onPredict,value,visible,toggle}:{onPredict:()=>void;onSend:()=>void;value:PredictionValue;visible:boolean;toggle:()=>void}){
   const {address,usdc,cash,positions,resolved}=value
   const identity=usePocketIdentity()
   const profile=usePocketProfile(identity).profile
@@ -53,7 +53,8 @@ export default function PocketPredictionFunds({onSend,value,visible,toggle}:{onS
     <div><p className="text-sm text-gray-600 dark:text-gray-400">Portfolio value</p><div className="flex items-center gap-2"><p className="text-3xl font-semibold tracking-tight tabular-nums">{value.total===null&&(!resolved||positions===undefined||cash===undefined)&&visible?<PocketAmountShimmer/>:amount(value.total)}</p>
       <button className="grid h-11 w-11 place-items-center" onClick={toggle} aria-label={visible?'Hide balances':'Show balances'}>{visible?<Eye className="h-4 w-4"/>:<EyeOff className="h-4 w-4"/>}</button></div></div>
     <PocketTransactionDetails rows={[[ 'Available to predict',amount(usdc,'USDC')],['Open predictions',amount(positions)],['Settled payouts',amount(cash,'CASH')]]}/>
-    <div className="grid grid-cols-2 gap-3"><button disabled={!address} className="pocket-cta-primary w-full" onClick={()=>setReceive(true)}>Receive</button><button disabled={!address} onClick={onSend} className="min-h-12 rounded-full bg-gray-100 text-sm font-semibold dark:bg-neutral-900">Send</button></div>
+    <div className="grid grid-cols-2 gap-3"><button disabled={!address} className="pocket-cta-primary w-full" onClick={onPredict}>Make a prediction</button><button disabled={!address} onClick={onSend} className="min-h-12 rounded-full bg-gray-100 text-sm font-semibold dark:bg-neutral-900">Send</button></div>
+    <button disabled={!address} className="min-h-11 text-sm font-semibold" onClick={()=>setReceive(true)}>Receive from another wallet</button>
     <div className="flex gap-2" aria-label="Portfolio views">{['Predictions','Activity'].map((label,i)=><button key={label} aria-pressed={activity===Boolean(i)} onClick={()=>setActivity(Boolean(i))} className={'min-h-11 rounded-full px-4 text-sm font-semibold '+(activity===Boolean(i)?'bg-gray-950 text-white dark:bg-white dark:text-gray-950':'bg-gray-100 dark:bg-neutral-900')}>{label}</button>)}</div>
     {list?.length?<ul className="divide-y divide-gray-100 dark:divide-neutral-800">{list.map(item=><li key={item.id} className="flex items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold">{item.title}</p><p className="text-xs text-gray-500">{activity?(activityLabels[item.side]||'Market activity'):(item.side==='yes'?'Yes':'No')}{activity&&item.time?' · '+new Date(item.time*1000).toLocaleDateString():''}</p></div><span className="text-sm font-semibold">{amount(item.usd)}</span></li>)}</ul>:<div className="py-6 text-center text-sm text-gray-500">{list?(activity?'No recent activity':'No open predictions'):missing?'Could not load '+(activity?'activity.':'predictions.'):<PocketAmountShimmer/>}</div>}
     {receive&&address&&<PocketBottomSheet title="Receive USDC" onClose={()=>{setReceive(false);setCopyState('')}}>

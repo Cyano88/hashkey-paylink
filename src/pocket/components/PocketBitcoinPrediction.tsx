@@ -20,7 +20,7 @@ function amountUnits(amount:string) {
   return units>0n?String(units):''
 }
 
-export default function PocketBitcoinPrediction({read}:{read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
+export default function PocketBitcoinPrediction({read,available}:{available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
   const [market,setMarket]=useState<BitcoinMarket|null>(null)
   const [side,setSide]=useState<'up'|'down'|null>(null)
   const [showRules,setShowRules]=useState(false)
@@ -96,12 +96,14 @@ export default function PocketBitcoinPrediction({read}:{read:(query:Query|null,s
     {side&&<PocketBottomSheet title={quote?'Prediction preview':'Bitcoin '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">
         <PocketConfirmationDetails amount={displayUnits(quote.inputUnits)+' USDC'} rows={[
+          ['Pay from','Pocket USDC on Solana'],
           ['Prediction',quote.side==='up'?'Bitcoin Up':'Bitcoin Down'],
           ['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],
           ['Payout if you lose','0 CASH']
         ]}/>
         <p className="text-sm text-gray-600 dark:text-gray-400">The winning payout includes your stake. This is a preview.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
       </div>:<div><h3 className="mb-4 text-base font-semibold tracking-[-0.025em]">Bitcoin {side==='up'?'Up':'Down'}</h3><p className="text-sm text-gray-600 dark:text-gray-400">Amount</p><p className="mb-3 text-3xl font-semibold tracking-tight tabular-nums">{amount||'0.00'} <span className="text-base">USDC</span></p>
+        <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">Pocket USDC on Solana{available!==undefined?' - '+available.toLocaleString(undefined,{maximumFractionDigits:6})+' USDC available':''}</p>
         <PocketAmountKeypad value={amount} decimals={6} onChange={v=>{resetPreview();setAmount(v)}}/>
         {error&&<p role="status" className="text-center text-sm">{error}</p>}
         <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading&&<Loader2 className="h-4 w-4 animate-spin"/>}{loading?'Updating price':'Preview prediction'}</button></div>}
