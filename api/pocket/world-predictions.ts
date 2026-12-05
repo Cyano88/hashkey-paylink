@@ -96,11 +96,26 @@ export async function worldOpenPositionValue(wallet: string) {
   url.searchParams.set('wallet', key.toBase58())
   const {positions} = await readWorld(url)
   if (!Array.isArray(positions)) throw Error('Missing positions.')
-  let valueUsd = 0
-  for (const position of positions) {
-    if (position.settlementMint !== settlementMint || typeof position.marketValueUsd !== 'string' ||
-        !/^\d+(?:\.\d+)?$/.test(position.marketValueUsd)) return {valueUsd:null}
-    valueUsd += Number(position.marketValueUsd)/1e6
-  }
-  return {valueUsd:Number.isFinite(valueUsd)?valueUsd:null}
+  const items=positions.map(position=>({
+    id:position.outcomeMint,title:position.marketTitle,side:position.outcome,
+    usd:position.settlementMint===settlementMint?worldDollars(position.marketValueUsd):null
+  }))
+  return {items,valueUsd:items.every(p=>p.usd!==null)?items.reduce((sum,p)=>sum+p.usd!,0):null}
+}
+
+function worldDollars(raw:unknown){
+  if(typeof raw!=='string'||!/^\d+(?:\.\d+)?$/.test(raw))return null
+  const value=Number(raw)/1e6
+  return Number.isFinite(value)?value:null
+}
+
+export async function worldRecentActivity(wallet:string){
+  const url=new URL('/api/v1/activity',metadataApi)
+  url.search=new URLSearchParams({wallet:new PublicKey(wallet).toBase58(),limit:'25'}).toString()
+  const {activity}=await readWorld(url)
+  if(!Array.isArray(activity))throw Error('Missing activity.')
+  return {items:activity.map(row=>({
+    id:row.signature+':'+row.eventIndex,title:row.marketTitle,side:row.side,time:row.blockTimestamp,
+    usd:row.settlementMint===settlementMint?worldDollars(row.totalUsd):null
+  }))}
 }

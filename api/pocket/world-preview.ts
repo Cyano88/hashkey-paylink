@@ -1,6 +1,6 @@
 import type {Request, Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
-import {worldOpenPositionValue, bitcoinProbabilityHistory, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {worldRecentActivity, worldOpenPositionValue, bitcoinProbabilityHistory, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 export async function worldPreview(query: Request['query']) {
   const market = await currentBitcoinMarket()
@@ -22,10 +22,10 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
   try {
     const owner = await verifiedPrivyUser(req)
     if (!owners.includes(owner.userId)) return res.sendStatus(404)
-    if(req.query.view==='positions'){
+    if(req.query.view==='positions'||req.query.view==='activity'){
       const wallet=req.query.wallet
       if(typeof wallet!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet))return res.sendStatus(400)
-      return res.json(await worldOpenPositionValue(wallet))
+      return res.json(await (req.query.view==='activity'?worldRecentActivity(wallet):worldOpenPositionValue(wallet)))
     }
     return res.json(await worldPreview(req.query))
   } catch(e) {
