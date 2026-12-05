@@ -60,7 +60,7 @@ export type PocketRouteState =
 export const POCKET_ROUTES = {
   services: '/services',
   predictions: '/services/predictions',
-  predictionFunds: '/services/predictions/funds',
+  predictionFunds: '/services/predictions/portfolio',
   esim: '/services/esim',
   root: '/',
   home: '/home',
@@ -101,7 +101,7 @@ function cleanPathname(pathname: string) {
 
 export function resolvePocketRoute(pathname: string): PocketRouteState | null {
   const path = cleanPathname(pathname)
-  if (path === POCKET_ROUTES.predictionFunds && import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true') return {section:'services',view:'predictionFunds'}
+  if ((path === POCKET_ROUTES.predictionFunds || path === '/services/predictions/funds') && import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true') return {section:'services',view:'predictionFunds'}
   if (path === POCKET_ROUTES.predictions && import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true') return {section:'services',view:'predictions'}
   if (path === POCKET_ROUTES.services) return { section: 'services', view: 'overview' }
   if (path === POCKET_ROUTES.esim) return { section: 'services', view: 'esim' }
