@@ -18,7 +18,6 @@ type Review = {
 type OrderStatus = 'completed'|'failed'|'cancelled'|'not_submitted'|'pending'|'awaiting_approval'
 
 type Props = {
-  owner: string
   ticker: string
   side: 'up'|'down'
   inputUnits: string
