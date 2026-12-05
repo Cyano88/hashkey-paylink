@@ -7,6 +7,7 @@ import PocketAmountShimmer from './PocketAmountShimmer'
 import {MoneyText} from '../../components/MoneyText'
 import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketBottomSheet from './PocketBottomSheet'
+import PocketFundingAction from './PocketFundingAction'
 
 import PocketConfirmationDetails from './PocketConfirmationDetails'
 import {ChevronRight,Loader2} from './PocketIcons'
@@ -40,7 +41,7 @@ function MarketCountdown({close}:{close:number}){
   },[close])
   return <span role="timer" aria-label="Time remaining" className="text-xl font-semibold tabular-nums text-[#008858] dark:text-[#00df91]">{String(Math.floor(seconds/60)).padStart(2,'0')}:{String(seconds%60).padStart(2,'0')}</span>
 }
-export default function PocketBitcoinPrediction({read,available,asset,name,positions,hidden,onExpire}:{positions?:PredictionRow[];hidden:boolean;onExpire:()=>void;asset:string;name:string;available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
+export default function PocketBitcoinPrediction({read,available,address,asset,name,positions,hidden,onExpire}:{positions?:PredictionRow[];hidden:boolean;onExpire:()=>void;address:string;asset:string;name:string;available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
   const [market,setMarket]=useState<BitcoinMarket|null>(null)
   const [side,setSide]=useState<'up'|'down'|null>(null)
   const [showRules,setShowRules]=useState(false)
@@ -131,7 +132,8 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
           ...(typeof quote.fundingLamports==='number'&&quote.fundingLamports>0?[['Outcome account funding',solCost(quote.fundingLamports)] as [string,string]]:[]),
           ...(typeof quote.feeLamports==='number'&&typeof quote.fundingLamports==='number'?[['Total to pay','USDC '+displayUnits(quote.inputUnits)+' + '+solCost(quote.feeLamports+quote.fundingLamports)] as [string,string]]:[])
         ]}/>
-        <p className="text-xs text-gray-500 dark:text-gray-400">Your potential payout includes your stake.{quote.needsSol?' Add SOL to your Solana wallet to cover this order.':typeof quote.fundingLamports!=='number'?' Total cost is unavailable for this preview.':''}</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
+        <p className="text-xs text-gray-500 dark:text-gray-400">Your potential payout includes your stake.{quote.needsSol?' Add SOL to your Solana wallet to cover this order.':typeof quote.fundingLamports!=='number'?' Total cost is unavailable for this preview.':''}</p>
+        {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:<button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>}
       </div>:<div>
         <h3 className="mb-4 text-center text-base font-medium">{name} {side==='up'?'Up':'Down'}</h3>
         <p aria-label="Prediction amount" className="mb-5 text-center text-2xl font-semibold"><MoneyText>{'USDC '+(amount||'0.00')}</MoneyText></p>

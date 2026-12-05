@@ -54,24 +54,20 @@ export default function PocketBitcoinPriceChart({asset,open,close,target}:{asset
   const match=target.match(/\$([\d,]+(?:\.\d+)?)/)
   const strike=match?Number(match[1].replaceAll(',','')):null
   const values=points.map(p=>p.price)
-  if(strike!==null)values.push(strike)
   const low=Math.min(...values),high=Math.max(...values),pad=Math.max(0.005,(high-low)*0.1)
   const y=(p:number)=>8+125*(high+pad-p)/(high-low+2*pad)
   const x=(t:number)=>3+248*(t-open)/(close-open)
   const shortTime=(t:number)=>new Date(t*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
-  const delta=last&&strike!==null?last.price-strike:null
   return <figure className="m-0">
-    <div className="mb-4 flex gap-4"><div><p className="text-xs text-gray-600 dark:text-gray-400">Price to beat</p><p className="font-semibold tabular-nums">{strike===null?target:dollars.format(strike)}</p></div>
-      <div className="border-l border-gray-200 pl-4 dark:border-neutral-800"><p className="text-xs text-blue-600 dark:text-blue-400">Current price</p>
-        <p className="flex flex-wrap items-baseline gap-x-2 font-semibold tabular-nums"><span className="text-blue-600 dark:text-blue-400">{last?dollars.format(last.price):unavailable?'Unavailable':<PocketAmountShimmer/>}</span>
-          {delta!==null&&<small className={delta>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-700 dark:text-rose-400'}>{delta>=0?'+':'-'}{dollars.format(Math.abs(delta))}</small>}</p></div></div>
-    <svg viewBox="0 0 320 145" role="img" aria-label={asset+' price in US dollars, with its target shown as a dashed line'} className="block w-full text-blue-600 dark:text-blue-400">
+    <div className="mb-4 flex gap-4"><div><p className="text-xs text-gray-600 dark:text-gray-400">Chainlink price to beat</p><p className="font-semibold tabular-nums">{strike===null?target:dollars.format(strike)}</p></div>
+      <div className="border-l border-gray-200 pl-4 dark:border-neutral-800"><p className="text-xs text-blue-600 dark:text-blue-400">Coinbase spot</p>
+        <p className="flex flex-wrap items-baseline gap-x-2 font-semibold tabular-nums"><span className="text-blue-600 dark:text-blue-400">{last?dollars.format(last.price):unavailable?'Unavailable':<PocketAmountShimmer/>}</span></p></div></div>
+    <svg viewBox="0 0 320 145" role="img" aria-label={asset+' Coinbase spot price in US dollars'} className="block w-full text-blue-600 dark:text-blue-400">
       {points.length>0&&[high,(high+low)/2,low].filter((v,i,all)=>all.indexOf(v)===i).map(v=><g key={v}><line x1="3" x2="252" y1={y(v)} y2={y(v)} stroke="currentColor" opacity=".13"/><text x="318" y={y(v)+3} textAnchor="end" fill="currentColor" className="fill-gray-500 text-[8px] dark:fill-gray-400">{dollars.format(v)}</text></g>)}
-      {strike!==null&&<line x1="3" x2="252" y1={y(strike)} y2={y(strike)} className="stroke-gray-500" strokeDasharray="4 4"/>}
       {points.length>0&&<polyline points={points.map(p=>x(p.time)+','+y(p.price)).join(' ')} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/>}
       {last&&<circle cx={x(last.time)} cy={y(last.price)} r="3.5" fill="currentColor"/>}
     </svg>
     <div className="flex w-4/5 justify-between text-xs tabular-nums text-gray-500"><span>{shortTime(open)}</span><span>{shortTime((open+close)/2)}</span><span>{shortTime(close)}</span></div>
-    <figcaption className="mt-3 flex justify-between gap-2 text-xs text-gray-600 dark:text-gray-400"><span>Coinbase {asset}/USD</span><span>{last?'As of '+timeLabel(last.time):unavailable?'Price unavailable':''}</span></figcaption>
+    <figcaption className="mt-3 flex justify-between gap-2 text-xs text-gray-600 dark:text-gray-400"><span>Coinbase {asset}/USD · indicative</span><span>{last?'As of '+timeLabel(last.time):unavailable?'Price unavailable':''}</span></figcaption>
   </figure>
 }
