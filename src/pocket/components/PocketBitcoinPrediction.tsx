@@ -34,22 +34,27 @@ export default function PocketBitcoinPrediction({read}:{read:(query:Query|null,s
     const request=new AbortController()
     let timer: ReturnType<typeof setTimeout>
     let failures=0
+    let pending=false
     async function load(){
-      if(request.signal.aborted)return
-      if(document.hidden){timer=setTimeout(load,15000);return}
+      clearTimeout(timer)
+      if(request.signal.aborted||pending||document.hidden)return
+      pending=true
       try{
         const m=await reader.current(null,request.signal) as BitcoinMarket
         if(!m?.ticker || !(m.closesAt*1000>Date.now()))throw Error()
         if(request.signal.aborted)return
-        setError('');setMarket(m)
+        setMarket(m);failures=0
+        timer=setTimeout(load,60000)
       }catch{
         if(request.signal.aborted)return
         setError('The Bitcoin market is temporarily unavailable.')
         timer=setTimeout(load,Math.min(60000,5000*2**Math.min(failures++,4)))
-      }
+      }finally{pending=false}
     }
+    const onVisibility=()=>{if(!document.hidden)void load();else clearTimeout(timer)}
+    document.addEventListener('visibilitychange',onVisibility)
     void load()
-    return ()=>{request.abort();clearTimeout(timer);controller.current?.abort()}
+    return ()=>{document.removeEventListener('visibilitychange',onVisibility);request.abort();clearTimeout(timer);controller.current?.abort()}
   },[revision])
   useEffect(()=>{
     if (!market) return
@@ -102,9 +107,9 @@ export default function PocketBitcoinPrediction({read}:{read:(query:Query|null,s
     {side&&<PocketBottomSheet title={quote?'Prediction preview':'Bitcoin '+(side==='up'?'Up':'Down')} onClose={closeEntry}>
       {quote ? <div className="space-y-4">
         <h3 className="text-xl font-semibold tracking-tight">Bitcoin {quote.side==='up'?'Up':'Down'}</h3>
-        {[['Amount',displayUnits(quote.inputUnits)+' USDC'],['Estimated shares',displayUnits(quote.outcomeUnits)],['Minimum shares',displayUnits(quote.minimumOutcomeUnits)]].map(([label,value])=><div key={label} className="flex justify-between text-sm"><span>{label}</span><strong className="font-semibold tabular-nums">{value}</strong></div>)}
-        <p className="text-sm text-gray-600 dark:text-gray-400">Indicative price. No order placed.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
-      </div>:<div><p className="text-sm text-gray-600 dark:text-gray-400">Amount</p><p className="mb-3 text-3xl font-semibold tracking-tight tabular-nums">{amount||'0.00'} <span className="text-base">USDC</span></p>
+        {[['Amount',displayUnits(quote.inputUnits)+' USDC'],['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],['Payout if you lose','0 CASH']].map(([label,value])=><div key={label} className="flex justify-between text-sm"><span>{label}</span><strong className="font-semibold tabular-nums">{value}</strong></div>)}
+        <p className="text-sm text-gray-600 dark:text-gray-400">The winning payout includes your stake. This is a preview.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
+      </div>:<div><h3 className="mb-4 text-base font-semibold tracking-[-0.025em]">Bitcoin {side==='up'?'Up':'Down'}</h3><p className="text-sm text-gray-600 dark:text-gray-400">Amount</p><p className="mb-3 text-3xl font-semibold tracking-tight tabular-nums">{amount||'0.00'} <span className="text-base">USDC</span></p>
         <PocketAmountKeypad value={amount} decimals={6} onChange={v=>{resetPreview();setAmount(v)}}/>
         {error&&<p role="status" className="text-center text-sm">{error}</p>}
         <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading?'Updating price':'Preview prediction'}</button></div>}
