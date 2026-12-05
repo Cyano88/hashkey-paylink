@@ -1,4 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
+import type {PredictionRow} from '../hooks/usePocketPredictionValue'
+import {outcomeCents} from './PocketMarketCards'
 import PocketBitcoinPriceChart from './PocketBitcoinPriceChart'
 import PocketAmountKeypad from './PocketAmountKeypad'
 import PocketAmountShimmer from './PocketAmountShimmer'
@@ -33,16 +35,7 @@ function MarketCountdown({close}:{close:number}){
   },[close])
   return <span role="timer" aria-label="Time remaining" className="text-xl font-semibold tabular-nums text-[#008858] dark:text-[#00df91]">{String(Math.floor(seconds/60)).padStart(2,'0')}:{String(seconds%60).padStart(2,'0')}</span>
 }
-function sidePrice(raw:string|null|undefined){
-  if(raw==null||raw.trim()==='')return ''
-  const price=Number(raw)
-  if(!(price>=0&&price<=1))return ''
-  const cents=price*100
-  if(cents>0&&cents<1)return ' <1\u00a2'
-  if(cents>99&&cents<100)return ' >99\u00a2'
-  return ' '+Math.round(cents)+'\u00a2'
-}
-export default function PocketBitcoinPrediction({read,available,asset,name}:{asset:string;name:string;available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
+export default function PocketBitcoinPrediction({read,available,asset,name,positions,hidden,onExpire}:{positions?:PredictionRow[];hidden:boolean;onExpire:()=>void;asset:string;name:string;available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
   const [market,setMarket]=useState<BitcoinMarket|null>(null)
   const [side,setSide]=useState<'up'|'down'|null>(null)
   const [showRules,setShowRules]=useState(false)
@@ -81,7 +74,7 @@ export default function PocketBitcoinPrediction({read,available,asset,name}:{ass
   },[revision])
   useEffect(()=>{
     if (!market) return
-    const expire=()=>{if(Date.now()>=market.closesAt*1000){controller.current?.abort();setMarket(null);setSide(null);setQuote(null);setError('');setAmount('');setLoading(false);reload(n=>n+1)}}
+    const expire=()=>{if(Date.now()>=market.closesAt*1000){controller.current?.abort();setMarket(null);setSide(null);setQuote(null);setError('');setAmount('');setLoading(false);onExpire()}}
     const timer=setTimeout(expire,Math.max(0,market.closesAt*1000-Date.now())+20)
     document.addEventListener('visibilitychange',expire)
     return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',expire)}
@@ -102,6 +95,7 @@ export default function PocketBitcoinPrediction({read,available,asset,name}:{ass
     finally{if(!request.signal.aborted)setLoading(false)}
   }
   if(!market)return error?<div role="status">{error}<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading market"/>
+  const held=positions?.filter(p=>p.ticker===market.ticker&&Number(p.size)>0)??[]
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
   return <section className="flex min-h-0 flex-1 flex-col gap-5 text-gray-950 dark:text-white">
     <div className="flex items-center justify-between gap-3">
@@ -112,7 +106,8 @@ export default function PocketBitcoinPrediction({read,available,asset,name}:{ass
     <PocketBitcoinPriceChart key={market.ticker} asset={asset} open={market.opensAt} close={market.closesAt} target={market.target}/>
     <button aria-expanded={showRules} onClick={()=>setShowRules(!showRules)} className="flex min-h-12 items-center justify-between border-t border-gray-200 text-sm font-semibold dark:border-neutral-800">Market rules<ChevronRight className={'h-4 w-4 '+(showRules?'rotate-90':'')}/></button>
     {showRules&&<p className="text-sm leading-relaxed">{market.rules} The chart shows the Coinbase spot price. World settles using Chainlink.</p>}
-    <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-12 rounded-2xl font-semibold '+(value==='up'?'bg-[#00df91] text-[#062319]':'bg-[#ff506d] text-[#24070e]')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}{sidePrice(value==='up'?market.yesAsk:market.noAsk)}</button>)}</div>
+    <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-12 rounded-2xl font-semibold '+(value==='up'?'bg-[#00df91] text-[#062319]':'bg-[#ff506d] text-[#24070e]')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}{' '+outcomeCents(value==='up'?market.yesAsk:market.noAsk)}</button>)}</div>
+    {held.length>0&&<section aria-label="Your position" className="space-y-2 border-t border-gray-200 pt-3 dark:border-neutral-800"><h3 className="text-sm font-semibold">Your position</h3>{held.map(p=><div key={p.id} className="flex justify-between text-sm"><span>{p.side==='yes'?'Up':'Down'}</span><strong className="tabular-nums">{hidden?'Hidden':p.usd===null?'Value unavailable':p.usd.toLocaleString('en-US',{style:'currency',currency:'USD'})}</strong></div>)}</section>}
     {side&&<PocketBottomSheet title={quote?'Prediction preview':name+' '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">
         <PocketConfirmationDetails amount={displayUnits(quote.inputUnits)+' USDC'} rows={[

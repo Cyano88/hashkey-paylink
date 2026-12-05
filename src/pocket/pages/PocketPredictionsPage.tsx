@@ -1,5 +1,5 @@
 import {useCallback,useState} from 'react'
-import {useNavigate} from 'react-router-dom'
+import {useNavigate,useSearchParams} from 'react-router-dom'
 import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'
 import PocketBitcoinPrediction from '../components/PocketBitcoinPrediction'
@@ -8,14 +8,15 @@ import {POCKET_BASE_PATH, POCKET_ROUTES, pocketApiUrl} from '../lib/pocketRoutes
 
 import usePocketPredictionValue from '../hooks/usePocketPredictionValue'
 import {UserRound} from '../components/PocketIcons'
-import PocketSelect from '../components/PocketSelect'
+import PocketMarketCards,{assetNames} from '../components/PocketMarketCards'
 import PocketPredictionFunds from '../components/PocketPredictionFunds'
-const predictionAssets=[{value:'BTC',label:'Bitcoin'},{value:'ETH',label:'Ethereum'},{value:'SOL',label:'Solana'}]
 export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
-  const [asset,setAsset]=useState('BTC')
-  const [minutes,setMinutes]=useState(5)
-  const series='WX'+asset+minutes+'M'
-  const name=predictionAssets.find(option=>option.value===asset)!.label
+  const [params,setParams]=useSearchParams()
+  const ticker=params.get('market')||''
+  const series=ticker.split('-')[0]
+  const asset=series.match(/^WX(BTC|ETH|SOL|HYPE|XRP)[1-9][0-9]*M$/)?.[1]||''
+  const name=assetNames[asset]
+  const filter=Number(params.get('duration'))||0
   const [visible,setVisible]=useState(()=>localStorage.getItem('pocket.balanceVisible')!=='false')
   function toggle(){localStorage.setItem('pocket.balanceVisible',String(!visible));setVisible(!visible)}
   const value=usePocketPredictionValue()
@@ -30,18 +31,12 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
     })
     if(!result.ok)throw Error('Market preview unavailable.')
     const data=await result.json()
-    if(typeof data.ticker!=='string'||!data.ticker.startsWith(series+'-'))throw Error('Market changed.')
+    if(typeof data.ticker!=='string'||data.ticker!==ticker)throw Error('Market changed.')
     return data
-  },[getAccessToken,series])
+  },[getAccessToken,series,ticker])
   const open=(path:string)=>navigate(POCKET_BASE_PATH+path)
   return <PocketRouteShell active="services" refreshEnabled={false} onSelect={tab=>open(tab==='profile'?POCKET_ROUTES.profile:tab==='services'?POCKET_ROUTES.services:POCKET_ROUTES.home)}>
-    <PocketFlowHeader title={funds?'Prediction funds':'Predictions'} centered wideActions rightAction={!funds&&<button aria-label={amount?'Prediction funds, '+amount:'Prediction funds'} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums" onClick={()=>open(POCKET_ROUTES.predictionFunds)}>{amount&&<span>{amount}</span>}<UserRound className="h-5 w-5 shrink-0"/></button>} onBack={()=>funds?navigate(-1):open(POCKET_ROUTES.services)}/>
-    {funds?<PocketPredictionFunds onPredict={()=>navigate(-1)} visible={visible} toggle={toggle} value={value}/>:<>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <PocketSelect ariaLabel="Prediction asset" value={asset} options={predictionAssets} onChange={setAsset} buttonClassName="flex min-h-11 items-center gap-2 text-sm font-semibold"/>
-        <div className="flex gap-1" aria-label="Market duration">{[5,15,60].map(n=><button key={n} onClick={()=>setMinutes(n)} aria-pressed={minutes===n} className={'min-h-11 rounded-full px-3 text-sm font-semibold '+(minutes===n?'bg-gray-100 dark:bg-neutral-800':'text-gray-500 dark:text-gray-400')}>{n===60?'1 hr':n+' min'}</button>)}</div>
-      </div>
-      <PocketBitcoinPrediction key={series} read={read} asset={asset} name={name} available={visible?value.usdc:undefined}/>
-    </>}
+    <PocketFlowHeader title={funds?'Prediction funds':'Predictions'} centered wideActions rightAction={!funds&&<button aria-label={amount?'Prediction funds, '+amount:'Prediction funds'} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums" onClick={()=>open(POCKET_ROUTES.predictionFunds)}>{amount&&<span>{amount}</span>}<UserRound className="h-5 w-5 shrink-0"/></button>} onBack={()=>funds||asset?navigate(-1):open(POCKET_ROUTES.services)}/>
+    {funds?<PocketPredictionFunds onPredict={()=>navigate(-1)} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker} positions={value.items} hidden={!visible} onExpire={()=>setParams(filter?{duration:String(filter)}:{},{replace:true})} read={read} asset={asset} name={name} available={visible?value.usdc:undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}/>}
   </PocketRouteShell>
 }
