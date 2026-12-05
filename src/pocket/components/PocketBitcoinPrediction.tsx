@@ -8,7 +8,7 @@ import PocketConfirmationDetails from './PocketConfirmationDetails'
 import {ChevronRight,Loader2} from './PocketIcons'
 
 type Observation = {ts:number;percentage:number}
-export type BitcoinMarket = {ticker:string;title:string;target:string;opensAt:number;points:Observation[];rules:string;closesAt:number}
+export type BitcoinMarket = {ticker:string;title:string;target:string;opensAt:number;yesAsk?:string|null;noAsk?:string|null;points:Observation[];rules:string;closesAt:number}
 type Quote = {ticker:string;side:'up'|'down';inputUnits:string;outcomeUnits:string;minimumOutcomeUnits:string;closesAt:number}
 type Query = {ticker:string;side:'up'|'down';units:string}
 
@@ -20,6 +20,28 @@ function amountUnits(amount:string) {
   return units>0n?String(units):''
 }
 
+const marketTime=(ts:number)=>new Date(ts*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
+function MarketCountdown({close}:{close:number}){
+  const remaining=()=>Math.max(0,Math.ceil(close-Date.now()/1000))
+  const [seconds,setSeconds]=useState(remaining)
+  useEffect(()=>{
+    let timer:ReturnType<typeof setInterval>
+    const tick=()=>setSeconds(remaining())
+    const sync=()=>{clearInterval(timer);tick();if(!document.hidden)timer=setInterval(tick,250)}
+    sync();document.addEventListener('visibilitychange',sync)
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',sync)}
+  },[close])
+  return <span role="timer" aria-label="Time remaining" className="text-xl font-semibold tabular-nums text-[#008858] dark:text-[#00df91]">{String(Math.floor(seconds/60)).padStart(2,'0')}:{String(seconds%60).padStart(2,'0')}</span>
+}
+function sidePrice(raw:string|null|undefined){
+  if(raw==null||raw.trim()==='')return ''
+  const price=Number(raw)
+  if(!(price>=0&&price<=1))return ''
+  const cents=price*100
+  if(cents>0&&cents<1)return ' <1\u00a2'
+  if(cents>99&&cents<100)return ' >99\u00a2'
+  return ' '+Math.round(cents)+'\u00a2'
+}
 export default function PocketBitcoinPrediction({read,available}:{available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
   const [market,setMarket]=useState<BitcoinMarket|null>(null)
   const [side,setSide]=useState<'up'|'down'|null>(null)
@@ -45,7 +67,7 @@ export default function PocketBitcoinPrediction({read,available}:{available?:num
         if(!m?.ticker || !(m.closesAt*1000>Date.now()))throw Error()
         if(request.signal.aborted)return
         setMarket(m);failures=0
-        timer=setTimeout(load,60000)
+        timer=setTimeout(load,15000)
       }catch{
         if(request.signal.aborted)return
         setError('The Bitcoin market is temporarily unavailable.')
@@ -80,19 +102,17 @@ export default function PocketBitcoinPrediction({read,available}:{available?:num
     finally{if(!request.signal.aborted)setLoading(false)}
   }
   if(!market)return error?<div role="status">{error}<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading Bitcoin market"/>
-  const points=market.points ?? []
-  const latest=points.at(-1)
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
   return <section className="flex min-h-0 flex-1 flex-col gap-5 text-gray-950 dark:text-white">
-    <div><p className="text-sm text-gray-600 dark:text-gray-400">Hourly market</p>
-      <h2 className="mt-1 text-2xl font-semibold tracking-[-0.04em]">Bitcoin Up or Down</h2>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">Closes {new Date(market.closesAt*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'})}</p>
+    <div className="flex items-center justify-between gap-3">
+      <div><h2 className="text-xl font-semibold tracking-tight">Bitcoin <span className="text-gray-500">&middot;</span> {Math.round((market.closesAt-market.opensAt)/60)} min</h2>
+      <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">{marketTime(market.opensAt)} &ndash; {marketTime(market.closesAt)}</p></div>
+      <MarketCountdown key={market.ticker} close={market.closesAt}/>
     </div>
     <PocketBitcoinPriceChart key={market.ticker} open={market.opensAt} close={market.closesAt} target={market.target}/>
-    {latest&&<p className="text-sm text-gray-600 dark:text-gray-400">Market chance of Up <strong className="tabular-nums">{(latest.percentage*100).toFixed(1)}%</strong></p>}
     <button aria-expanded={showRules} onClick={()=>setShowRules(!showRules)} className="flex min-h-12 items-center justify-between border-t border-gray-200 text-sm font-semibold dark:border-neutral-800">Market rules<ChevronRight className={'h-4 w-4 '+(showRules?'rotate-90':'')}/></button>
     {showRules&&<p className="text-sm leading-relaxed">{market.rules} The chart shows the Coinbase spot price. World settles using Chainlink.</p>}
-    <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-12 rounded-2xl font-semibold '+(value==='up'?'bg-[#00df91] text-[#062319]':'bg-[#ff506d] text-[#24070e]')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}</button>)}</div>
+    <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-12 rounded-2xl font-semibold '+(value==='up'?'bg-[#00df91] text-[#062319]':'bg-[#ff506d] text-[#24070e]')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}{sidePrice(value==='up'?market.yesAsk:market.noAsk)}</button>)}</div>
     {side&&<PocketBottomSheet title={quote?'Prediction preview':'Bitcoin '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">
         <PocketConfirmationDetails amount={displayUnits(quote.inputUnits)+' USDC'} rows={[
