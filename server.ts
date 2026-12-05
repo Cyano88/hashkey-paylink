@@ -29,6 +29,7 @@ import pocketBscAccountHandler from './api/pocket/bsc-account.js'
 import pocketBscSwapHandler from './api/pocket/bsc-service.js'
 import {createExchangeRateLimit} from './api/pocket/exchange-rate-limit.js'
 import worldPreviewHandler from './api/pocket/world-preview.js'
+import worldOrderHandler from './api/pocket/world-prediction-order.js'
 import pocketNativeSolanaSwapHandler from './api/pocket/native-solana-swap.js'
 import pocketNativeEvmSwapHandler from './api/pocket/native-evm-swap.js'
 import pocketCashConversionHandler from './api/pocket/cash-conversion.js'
@@ -401,6 +402,7 @@ app.all('/api/pocket/cash-conversion', exchangeLimiter, pocketCashConversionHand
 app.all('/api/pocket/bridge-sandbox', strictLimiter, bridgeSandboxHandler)
 app.all('/api/pocket/usd-account', strictLimiter, usdAccountHandler)
 app.get('/api/pocket/world/preview', exchangeLimiter, worldPreviewHandler)
+app.all('/api/pocket/world/order', exchangeLimiter, worldOrderHandler)
 app.all('/api/pocket/native-solana-swap', exchangeLimiter, pocketNativeSolanaSwapHandler)
 app.all('/api/pocket/wallet-update/status', readLimiter, pocketWalletUpdateStatusHandler)
 app.all('/api/pocket/wallet-update/flow', strictLimiter, pocketMigrationFlowHandler)

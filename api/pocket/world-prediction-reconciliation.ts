@@ -1,0 +1,72 @@
+import {Connection, PublicKey, VersionedTransaction} from '@solana/web3.js'
+import bs58 from 'bs58'
+import {getRpc} from '../relay-solana.js'
+import {recordCirclePocketAction, type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
+import {verifyWorldWalletSignature} from './world-prediction-signature.js'
+import {submitToWorldLander} from './world-prediction-lander.js'
+import {openWorldOrder, type WorldOrderQuote} from './world-prediction-quote.js'
+
+const defaults = {rpc: () => new Connection(getRpc(), 'confirmed'), record: recordCirclePocketAction, now: Date.now, submit: submitToWorldLander}
+
+export async function reconcileWorldOrder(record: CirclePocketActionRecord, overrides: Partial<typeof defaults> = {}) {
+  const d = {...defaults, ...overrides}
+  if (record.action !== 'wallet.world-order' || record.metadata?.network !== 'solana') throw Error('Invalid World order record.')
+  if (['completed','failed','cancelled','not_submitted'].includes(record.status)) {
+    return {status: record.status, txHash: record.metadata?.txHash, amountOut: record.metadata?.amountOut}
+  }
+  const q = openWorldOrder(record.metadata.quoteToken || '', record.ownerId, d.now(), true)
+  if (record.idempotencyKey !== 'pocket:world-order:' + q.id || record.metadata.walletAddress !== q.walletAddress) {
+    throw Error('World order reference mismatch.')
+  }
+  const rpc = d.rpc()
+  if (await rpc.getGenesisHash() !== '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d') throw Error('Wrong Solana network.')
+
+  const raw = record.metadata.signedTransaction, hash = record.metadata.txHash
+  const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string) => {
+    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {})}})
+    return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut}
+  }
+
+  if (hash && raw) {
+    // Validate stored artifacts still agree before trusting any status transition.
+    const wallet = new PublicKey(q.walletAddress)
+    verifyWorldWalletSignature(q.reviewedTransaction, raw, wallet)
+    const derived = bs58.encode(VersionedTransaction.deserialize(Buffer.from(raw, 'base64')).signatures[0])
+    if (derived !== hash) throw Error('Invalid World order signature.')
+
+    const statuses = (await rpc.getSignatureStatuses([hash], {searchTransactionHistory: true})).value
+    const state = statuses[0]
+    if (state) {
+      if (state.err) return finish('failed')
+      if (state.confirmationStatus === 'confirmed' || state.confirmationStatus === 'finalized') {
+        return finish('completed', q.outcomeUnits)
+      }
+      return {status: 'pending', txHash: hash}
+    }
+    // Not yet seen on chain. If blockhash still valid, keep pending; otherwise closed as not_submitted.
+    const stillValid = await rpc.isBlockhashValid(q.blockhash, {commitment: 'finalized'}).catch(() => ({value: false}))
+    if (stillValid.value) return {status: 'pending', txHash: hash}
+    return finish('not_submitted')
+  }
+
+  // No signed transaction: this is an unfinished approval. The caller decides whether to surface it.
+  return {status: 'awaiting_approval', challengeId: record.metadata.challengeId}
+}
+
+export async function broadcastWorldOrder(record: CirclePocketActionRecord, raw: string, hash: string, q: WorldOrderQuote, overrides: Partial<typeof defaults> = {}) {
+  const d = {...defaults, ...overrides}
+  const outcome = await d.submit(raw)
+  // Persist the Lander outcome for audit. The result is advisory only; chain status is authoritative.
+  const noteKey = 'landerOutcome'
+  const summary = outcome.kind === 'accepted'
+    ? 'accepted:' + outcome.signature
+    : outcome.kind === 'rpc_error' ? 'rpc_error:' + (outcome.code ?? 'null') + ':' + outcome.message.slice(0, 120)
+    : outcome.kind === 'http_error' ? 'http_error:' + outcome.status + ':' + outcome.body.slice(0, 120)
+    : 'network_error:' + outcome.message.slice(0, 120)
+  const note = Object.assign({}, record.metadata, {[noteKey]: summary.slice(0, 500), landerAttemptedAt: String(d.now())})
+  // The Lander's accepted signature is trusted for logging only; derive hash from signed bytes.
+  if (outcome.kind === 'accepted' && outcome.signature !== hash) {
+    note.landerSignatureMismatch = outcome.signature
+  }
+  await d.record({...record, metadata: note})
+}

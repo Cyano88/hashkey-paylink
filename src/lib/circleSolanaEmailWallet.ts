@@ -171,7 +171,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
   })
 }
 
-function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'USDC'|'USDT';amount:string;totalAmount?:string;destinationAddress:string}) {
+function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'USDC'|'USDT';amount:string;totalAmount?:string;destinationAddress:string}, prediction?: {ticker:string;side:'up'|'down';inputUsdc:string;outcomeCash:string}) {
   sdk.setThemeColor({
     backdrop: '#020617',
     backdropOpacity: 0.42,
@@ -198,6 +198,12 @@ function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'US
       totalLabel:'Total',total:[(bridge.totalAmount||bridge.amount)+' '+(bridge.asset||'USDC')],
       mainCurrency:{amount:bridge.amount,symbol:bridge.asset||'USDC'},
       rawTxDescription:'Bridge details',rawTx:'Approve bridge',
+    }}:prediction?{transactionRequest:{
+      title:'Confirm prediction',subtitle:prediction.ticker+' '+(prediction.side==='up'?'Up':'Down'),
+      toLabel:'Market',to:[prediction.ticker],
+      totalLabel:'Payout if won',total:[prediction.outcomeCash+' CASH'],
+      mainCurrency:{amount:prediction.inputUsdc,symbol:'USDC'},
+      rawTxDescription:'Order details',rawTx:'Approve prediction',
     }}:{}),
     socialEmailConfirm: {
       title: 'Hash PayLink',
@@ -590,6 +596,18 @@ export async function executeCircleSolanaEmailChallenge(params:{session:SolanaEm
   if(!params.challengeId||params.challengeId.length>256)throw new Error('Circle signing challenge is unavailable.')
   const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})
   applyHashPayLinkCircleSolanaUi(sdk,{...params.approval})
+  const result=await executeChallenge(sdk,params.challengeId)
+  if(result.type!=='SIGN_TRANSACTION'||!result.data?.signedTransaction)throw new Error(`Circle did not return a signed Solana transaction. Status: ${result.status||'unknown'}`)
+  return result.data.signedTransaction
+}
+
+/** Executes a Circle challenge for a World prediction order already created by the
+ * server-side order journal. Returns signed bytes only; broadcasting stays server-side. */
+export async function executeCirclePredictionOrderChallenge(params:{session:SolanaEmailSession;challengeId:string;prediction:{ticker:string;side:'up'|'down';inputUsdc:string;outcomeCash:string}}){
+  if(!APP_ID)throw new Error('Circle Solana email wallet is not configured.')
+  if(!params.challengeId||params.challengeId.length>256)throw new Error('Circle signing challenge is unavailable.')
+  const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})
+  applyHashPayLinkCircleSolanaUi(sdk,undefined,params.prediction)
   const result=await executeChallenge(sdk,params.challengeId)
   if(result.type!=='SIGN_TRANSACTION'||!result.data?.signedTransaction)throw new Error(`Circle did not return a signed Solana transaction. Status: ${result.status||'unknown'}`)
   return result.data.signedTransaction

@@ -4,6 +4,8 @@ import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'
 import PocketBitcoinPrediction, {MarketExpiredError} from '../components/PocketBitcoinPrediction'
 import usePocketIdentity from '../hooks/usePocketIdentity'
+import usePocketWalletController from '../controllers/usePocketWalletController'
+import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 import {POCKET_BASE_PATH, POCKET_ROUTES, pocketApiUrl} from '../lib/pocketRoutes'
 
 import usePocketPredictionValue from '../hooks/usePocketPredictionValue'
@@ -22,7 +24,9 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   function toggle(){localStorage.setItem('pocket.balanceVisible',String(!visible));setVisible(!visible)}
   const value=usePocketPredictionValue()
   const amount=!visible?String.fromCharCode(0x2022).repeat(4):value.total===null?'':value.total.toLocaleString('en-US',{style:'currency',currency:'USD',notation:value.total>=100000?'compact':'standard'})
-  const navigate=useNavigate(), {getAccessToken}=usePocketIdentity()
+  const navigate=useNavigate(), {authenticated,email,getAccessToken}=usePocketIdentity()
+  const walletController=usePocketWalletController({authenticated,email,getAccessToken})
+  const solanaSessionFor=useCallback((address:string)=>()=>walletController.getSolanaSession(address) as unknown as Promise<SolanaEmailSession>,[walletController])
   const read=useCallback(async(query:{ticker:string;side:'up'|'down';units:string}|null,signal:AbortSignal)=>{
     const token=await getAccessToken()
     if(!token)throw Error('Sign in to Pocket.')
@@ -41,6 +45,6 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   return <PocketRouteShell active="services" refreshEnabled={false} onSelect={tab=>open(tab==='profile'?POCKET_ROUTES.profile:tab==='services'?POCKET_ROUTES.services:POCKET_ROUTES.home)}>
     <PocketFlowHeader title={funds?'Portfolio':'Predictions'} centered wideActions rightAction={!funds&&<button aria-label={amount?'Portfolio, '+amount:'Portfolio'} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums" onClick={()=>open(POCKET_ROUTES.predictionFunds)}>{amount&&<span>{amount}</span>}<UserRound className="h-5 w-5 shrink-0"/></button>} onBack={()=>funds||asset?navigate(-1):open(POCKET_ROUTES.services)}/>
     {expired&&!asset&&!funds&&<p role="status" className="mb-3 text-sm">Market expired. Choose another market.</p>}
-    {funds?<PocketPredictionFunds onPredict={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} onExpire={()=>{setExpired(true);setParams(filter?{duration:String(filter)}:{},{replace:true})}} read={read} address={value.address} asset={asset} name={name} available={visible?value.usdc:undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>{setExpired(false);setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}}/>}
+    {funds?<PocketPredictionFunds onPredict={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} onExpire={()=>{setExpired(true);setParams(filter?{duration:String(filter)}:{},{replace:true})}} read={read} address={value.address} asset={asset} name={name} available={visible?value.usdc:undefined} owner={email} getAccessToken={getAccessToken} getSolanaSession={value.address?solanaSessionFor(value.address):undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>{setExpired(false);setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}}/>}
   </PocketRouteShell>
 }

@@ -8,6 +8,8 @@ import {MoneyText} from '../../components/MoneyText'
 import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketBottomSheet from './PocketBottomSheet'
 import PocketFundingAction from './PocketFundingAction'
+import PocketPredictionOrderAction from './PocketPredictionOrderAction'
+import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 
 import PocketConfirmationDetails from './PocketConfirmationDetails'
 import {ChevronRight,Loader2} from './PocketIcons'
@@ -41,7 +43,7 @@ function MarketCountdown({close}:{close:number}){
   },[close])
   return <span role="timer" aria-label="Time remaining" className="text-xl font-semibold tabular-nums text-[#008858] dark:text-[#00df91]">{String(Math.floor(seconds/60)).padStart(2,'0')}:{String(seconds%60).padStart(2,'0')}</span>
 }
-export default function PocketBitcoinPrediction({read,available,address,asset,name,positions,hidden,onExpire}:{positions?:PredictionRow[];hidden:boolean;onExpire:()=>void;address:string;asset:string;name:string;available?:number;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
+export default function PocketBitcoinPrediction({read,available,address,asset,name,positions,hidden,onExpire,owner,getAccessToken,getSolanaSession}:{positions?:PredictionRow[];hidden:boolean;onExpire:()=>void;address:string;asset:string;name:string;available?:number;owner?:string;getAccessToken?:()=>Promise<string|null>;getSolanaSession?:()=>Promise<SolanaEmailSession>;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
   const [market,setMarket]=useState<BitcoinMarket|null>(null)
   const [side,setSide]=useState<'up'|'down'|null>(null)
   const [showRules,setShowRules]=useState(false)
@@ -107,6 +109,9 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
     }
     finally{if(!request.signal.aborted)setLoading(false)}
   }
+  const [orderBusy,setOrderBusy]=useState(false)
+  const [orderResult,setOrderResult]=useState<string|null>(null)
+  const orderingReady=Boolean(owner&&getAccessToken&&getSolanaSession)
   if(!market)return marketError?<div role="status">This market is temporarily unavailable.<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading market"/>
   const held=positions?.filter(p=>p.ticker===market.ticker&&Number(p.size)>0)??[]
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
@@ -133,7 +138,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
           ...(typeof quote.feeLamports==='number'&&typeof quote.fundingLamports==='number'?[['Total to pay','USDC '+displayUnits(quote.inputUnits)+' + '+solCost(quote.feeLamports+quote.fundingLamports)] as [string,string]]:[])
         ]}/>
         <p className="text-xs text-gray-500 dark:text-gray-400">Your potential payout includes your stake.{quote.needsSol?' Add SOL to your Solana wallet to cover this order.':typeof quote.fundingLamports!=='number'?' Total cost is unavailable for this preview.':''}</p>
-        {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:<button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>}
+        {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:orderResult?<div className="space-y-3"><p role="status" className="text-center text-sm">{orderResult}</p><button className="pocket-cta-primary w-full" onClick={()=>{setOrderResult(null);closeEntry()}} disabled={orderBusy}>Done</button></div>:orderingReady?<PocketPredictionOrderAction owner={owner!} ticker={quote.ticker} side={quote.side} inputUnits={quote.inputUnits} getAccessToken={getAccessToken!} getSolanaSession={getSolanaSession!} onBusyChange={setOrderBusy} onCompleted={r=>setOrderResult('Order submitted'+(r.txHash?' · '+r.txHash.slice(0,8)+'…':''))} onFailed={msg=>setOrderResult(msg)}/>:<button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>}
       </div>:<div>
         <h3 className="mb-4 text-center text-base font-medium">{name} {side==='up'?'Up':'Down'}</h3>
         <p aria-label="Prediction amount" className="mb-5 text-center text-2xl font-semibold"><MoneyText>{'USDC '+(amount||'0.00')}</MoneyText></p>

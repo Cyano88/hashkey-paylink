@@ -75,6 +75,13 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
     return {...(record.status==='completed'&&m.amountOut&&m.toAsset?{receivedAmount:m.amountOut,destinationAsset:m.toAsset}:{}),eventId:'pocket-native-swap:'+record.id,txHash:m.txHash||'',chain:m.network,payer:m.walletAddress,memo:m.assetSymbol+' to '+m.toAsset,amount:m.amount,assetSymbol:m.assetSymbol,ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'wallet-swap',contextLabel:m.amount+' '+m.assetSymbol+' to '+(m.amountOut?m.amountOut+' ':'')+m.toAsset,settlementType:'wallet_swap',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'Token swap',...(unsuccessfulCashApproval?{paycrestStatus:'failed'}:{}),...(m.purpose==='cash'&&m.network==='base'&&m.toAsset==='USDC'?{cashFunding:true,activityLabel:'Cash funding',destination:'Cash balance'}:{}),direction:'out'}
   }
+  if(record.action==='wallet.world-order'&&record.metadata){
+    const m=record.metadata
+    // A Circle challenge without a signed transaction is a draft, not a trade.
+    if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
+    const sideLabel=m.side==='up'?'Up':'Down'
+    return {eventId:'pocket-world-order:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:m.ticker+' '+sideLabel,amount:m.amount,assetSymbol:'USDC',...(record.status==='completed'&&m.outcomeUnits?{receivedAmount:m.outcomeUnits,destinationAsset:'CASH'}:{}),ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'prediction-order',contextLabel:'Prediction '+sideLabel+' on '+m.ticker,settlementType:'prediction_order',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'Prediction order',direction:'out',destination:'World'}
+  }
   if(record.action.startsWith('gift.'))return giftActivityRow(record)
   if (record.action === 'wallet.swap' && record.metadata) return {
     ...(record.status==='completed'&&record.metadata.amountOut&&record.metadata.tokenOut?{receivedAmount:record.metadata.amountOut,destinationAsset:record.metadata.tokenOut}:{}),

@@ -1,0 +1,167 @@
+import {useCallback, useEffect, useRef, useState} from 'react'
+import PocketSlideAction from './PocketSlideAction'
+import PocketActionFeedback from './PocketActionFeedback'
+import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
+import {executeCirclePredictionOrderChallenge, type SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
+import {pocketApiUrl} from '../lib/pocketRoutes'
+
+type Review = {
+  ticker: string
+  side: 'up'|'down'
+  inputUnits: string
+  outcomeUnits: string
+  minimumOutcomeUnits: string
+  feeLamports: number
+  fundingLamports: number
+  expiresAt: number
+}
+
+type OrderStatus = 'completed'|'failed'|'cancelled'|'not_submitted'|'pending'|'awaiting_approval'
+
+type Props = {
+  owner: string
+  ticker: string
+  side: 'up'|'down'
+  inputUnits: string
+  getAccessToken: () => Promise<string|null>
+  getSolanaSession: () => Promise<SolanaEmailSession>
+  onCompleted: (summary: {txHash?: string; outcomeUnits?: string}) => void
+  onFailed: (reason: string) => void
+  onBusyChange: (busy: boolean) => void
+}
+
+function displayOutcomeCash(units: string) {
+  const n = Number(BigInt(units))
+  return (n / 1e6).toLocaleString('en-US', {maximumFractionDigits: 6})
+}
+
+export default function PocketPredictionOrderAction(p: Props) {
+  const [status, setStatus] = useState<'idle'|'quoting'|'reviewing'|'signing'|'submitting'|'polling'>('idle')
+  const [quoteToken, setQuoteToken] = useState<string|null>(null)
+  const [review, setReview] = useState<Review|null>(null)
+  const [error, setError] = useState('')
+  const locked = useRef(false)
+  const mounted = useRef(true)
+  const busyCallback = useRef(p.onBusyChange)
+  busyCallback.current = p.onBusyChange
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { busyCallback.current(status !== 'idle' && status !== 'reviewing') }, [status])
+
+  const api = useCallback(async (body: Record<string, unknown>, approval?: string) => {
+    const token = await p.getAccessToken()
+    if (!token) throw Error('Sign in to Pocket.')
+    const response = await fetch(pocketApiUrl('/api/pocket/world/order'), {
+      method: 'POST',
+      headers: {'content-type': 'application/json', authorization: 'Bearer ' + token, ...(approval ? {'x-pocket-payment-approval': approval} : {})},
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(30_000),
+    })
+    const data = await response.json().catch(() => ({ok: false}))
+    if (!response.ok || !data.ok) throw Object.assign(Error(data.error || 'Order unavailable.'), {status: response.status})
+    return data
+  }, [p.getAccessToken])
+
+  const refresh = useCallback(async () => {
+    if (locked.current) return
+    locked.current = true
+    setStatus('quoting')
+    setError('')
+    try {
+      const data = await api({action: 'quote', ticker: p.ticker, side: p.side, inputUnits: p.inputUnits})
+      if (!mounted.current) return
+      if (!data.sufficientBalance) {
+        setError('Add SOL to your Solana wallet to cover this order.')
+        setStatus('idle')
+        return
+      }
+      setQuoteToken(data.quoteToken)
+      setReview(data.quote)
+      setStatus('reviewing')
+    } catch (reason) {
+      if (mounted.current) {
+        setError((reason as Error).message || 'Order quote unavailable.')
+        setStatus('idle')
+      }
+    } finally {
+      locked.current = false
+    }
+  }, [api, p.ticker, p.side, p.inputUnits])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  const poll = useCallback(async (token: string) => {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      if (!mounted.current) return
+      try {
+        const data = await api({action: 'status', quoteToken: token})
+        const s = data.status as OrderStatus
+        if (s === 'completed') { p.onCompleted({txHash: data.txHash, outcomeUnits: data.amountOut}); return }
+        if (s === 'failed' || s === 'not_submitted' || s === 'cancelled') {
+          p.onFailed(s === 'failed' ? 'The order did not settle.' : 'This order did not reach Solana.')
+          return
+        }
+      } catch (reason) {
+        if (!mounted.current) return
+        if (attempt >= 59) { p.onFailed((reason as Error).message || 'Could not confirm the order.'); return }
+      }
+      await new Promise(r => setTimeout(r, 3_000))
+    }
+    if (mounted.current) p.onFailed('Order is still processing. Open Activity to check back.')
+  }, [api, p])
+
+  const confirm = useCallback(async () => {
+    if (!quoteToken || !review || locked.current) return
+    if (review.expiresAt <= Date.now()) { setError('Review expired. Refresh the price.'); await refresh(); return }
+    const approval = takePocketPaymentApproval()
+    if (!approval) { setError('Confirm with your PIN or fingerprint.'); return }
+    locked.current = true
+    setStatus('signing')
+    setError('')
+    try {
+      const session = await p.getSolanaSession()
+      const executed = await api({action: 'execute', quoteToken, circleUserToken: session.userToken}, approval.token)
+      if (!executed.challengeId) throw Error('Approval could not start.')
+      const signedTransaction = await executeCirclePredictionOrderChallenge({
+        session, challengeId: executed.challengeId,
+        prediction: {ticker: review.ticker, side: review.side, inputUsdc: review.inputUnits, outcomeCash: displayOutcomeCash(review.outcomeUnits)},
+      })
+      if (!mounted.current) return
+      setStatus('submitting')
+      const submitted = await api({action: 'submit', quoteToken, signedTransaction})
+      if (!mounted.current) return
+      if (submitted.status === 'completed') { p.onCompleted({txHash: submitted.txHash, outcomeUnits: submitted.amountOut}); return }
+      if (submitted.status === 'failed' || submitted.status === 'not_submitted') {
+        p.onFailed(submitted.reason === 'cancelled' ? 'Order was cancelled before it reached Solana.' : 'Order did not settle.')
+        return
+      }
+      setStatus('polling')
+      await poll(quoteToken)
+    } catch (reason) {
+      if (mounted.current) {
+        setError((reason as Error).message || 'Order could not be submitted.')
+        setStatus('reviewing')
+      }
+    } finally {
+      locked.current = false
+    }
+  }, [api, quoteToken, review, p, poll, refresh])
+
+  const busy = status !== 'idle' && status !== 'reviewing'
+  const label = status === 'quoting' ? 'Updating price' : status === 'signing' ? 'Confirming' : status === 'submitting' ? 'Submitting' : status === 'polling' ? 'Confirming on Solana' : 'Confirm order'
+  return <div className="space-y-3">
+    <PocketActionFeedback centered message={error}/>
+    {status === 'reviewing' && review ? (
+      <PocketSlideAction
+        onPrepare={async () => {}}
+        onConfirm={() => void confirm()}
+        status={busy ? 'pending' : 'idle'}
+        disabled={busy}
+        labels={{idle: label, pending: label, disabled: label}}
+      />
+    ) : (
+      <button type="button" className="pocket-cta-primary w-full" disabled>{label}</button>
+    )}
+  </div>
+}
