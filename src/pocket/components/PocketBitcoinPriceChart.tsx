@@ -59,7 +59,7 @@ export default function PocketBitcoinPriceChart({asset,open,close,target}:{asset
   const x=(t:number)=>3+248*(t-open)/(close-open)
   const shortTime=(t:number)=>new Date(t*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
   return <figure className="m-0">
-    <div className="mb-4 flex gap-4"><div><p className="text-xs text-gray-600 dark:text-gray-400">Chainlink price to beat</p><p className="font-semibold tabular-nums">{strike===null?target:dollars.format(strike)}</p></div>
+    <div className="mb-4 flex gap-4"><div><p className="text-xs text-gray-600 dark:text-gray-400">Price to beat</p><p className="font-semibold tabular-nums">{strike===null?target:dollars.format(strike)}</p></div>
       <div className="border-l border-gray-200 pl-4 dark:border-neutral-800"><p className="text-xs text-blue-600 dark:text-blue-400">Coinbase spot</p>
         <p className="flex flex-wrap items-baseline gap-x-2 font-semibold tabular-nums"><span className="text-blue-600 dark:text-blue-400">{last?dollars.format(last.price):unavailable?'Unavailable':<PocketAmountShimmer/>}</span></p></div></div>
     <svg viewBox="0 0 320 145" role="img" aria-label={asset+' Coinbase spot price in US dollars'} className="block w-full text-blue-600 dark:text-blue-400">
