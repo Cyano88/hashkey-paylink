@@ -1,3 +1,4 @@
+import {Connection, PublicKey} from '@solana/web3.js'
 import type {Request, Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {cryptoMarketCards, worldRecentActivity, worldOpenPositionValue, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
@@ -13,8 +14,32 @@ export async function worldPreview(query: Request['query']) {
   if ((query.side !== 'up' && query.side !== 'down') || typeof query.units !== 'string' || !/^[1-9][0-9]{0,14}$/.test(query.units)) {
     throw Object.assign(Error('Enter a valid USDC amount and choose a side.'), {status:400})
   }
-  const quote = await inspectBitcoinOrder(market, query.side, query.units)
-  return {...quote, ticker: market.ticker, closesAt:market.closesAt}
+  let wallet: PublicKey | undefined
+  if(query.wallet!==undefined){
+    try { wallet=new PublicKey(String(query.wallet)) }
+    catch { throw Object.assign(Error('Invalid wallet.'),{status:400}) }
+  }
+  let feeLamports: number|null=null
+  let fundingLamports: number|null=null
+  const quote = await inspectBitcoinOrder(market, query.side, query.units, wallet, async tx=>{
+    const rpc=new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com','confirmed')
+    try {
+      const mint=new PublicKey(market[query.side as 'up'|'down'])
+      const mintInfo=await rpc.getAccountInfo(mint)
+      if(!mintInfo)return
+      const [account]=PublicKey.findProgramAddressSync([wallet!.toBuffer(),mintInfo.owner.toBuffer(),mint.toBuffer()],new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))
+      const before=await rpc.getMultipleAccountsInfoAndContext([wallet!,account])
+      tx.message.recentBlockhash=(await rpc.getLatestBlockhash('finalized')).blockhash
+      feeLamports=(await rpc.getFeeForMessage(tx.message)).value
+      const estimate=await rpc.simulateTransaction(tx,{sigVerify:false,replaceRecentBlockhash:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:[wallet!.toBase58(),account.toBase58()]}})
+      const after=estimate.value.accounts
+      if(estimate.value.err||feeLamports===null||!before.value[0]||!after?.[0]||!after[1])return
+      const funding=after[1].lamports-(before.value[1]?.lamports??0)
+      if(funding>=0 && before.value[0].lamports-after[0].lamports===feeLamports+funding)fundingLamports=funding
+    } catch { /* A quote remains useful when its SOL estimate is unavailable. */ }
+  })
+  return {side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:quote.outcomeUnits,
+    minimumOutcomeUnits:quote.minimumOutcomeUnits,ticker:market.ticker,closesAt:market.closesAt,feeLamports,fundingLamports}
 }
 
 export default async function worldPreviewHandler(req: Request,res: Response) {

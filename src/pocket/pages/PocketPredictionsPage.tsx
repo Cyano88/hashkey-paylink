@@ -25,7 +25,7 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const read=useCallback(async(query:{ticker:string;side:'up'|'down';units:string}|null,signal:AbortSignal)=>{
     const token=await getAccessToken()
     if(!token)throw Error('Sign in to Pocket.')
-    const search='?'+new URLSearchParams({series,...(query??{})})
+    const search='?'+new URLSearchParams({series,...(query??{}),...(query&&value.address?{wallet:value.address}:{})})
     const result=await fetch(pocketApiUrl('/api/pocket/world/preview'+search),{
       signal,cache:'no-store',headers:{authorization:'Bearer '+token},
     })
@@ -33,10 +33,10 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
     const data=await result.json()
     if(typeof data.ticker!=='string'||data.ticker!==ticker)throw Error('Market changed.')
     return data
-  },[getAccessToken,series,ticker])
+  },[getAccessToken,series,ticker,value.address])
   const open=(path:string)=>navigate(POCKET_BASE_PATH+path)
   return <PocketRouteShell active="services" refreshEnabled={false} onSelect={tab=>open(tab==='profile'?POCKET_ROUTES.profile:tab==='services'?POCKET_ROUTES.services:POCKET_ROUTES.home)}>
     <PocketFlowHeader title={funds?'Portfolio':'Predictions'} centered wideActions rightAction={!funds&&<button aria-label={amount?'Portfolio, '+amount:'Portfolio'} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums" onClick={()=>open(POCKET_ROUTES.predictionFunds)}>{amount&&<span>{amount}</span>}<UserRound className="h-5 w-5 shrink-0"/></button>} onBack={()=>funds||asset?navigate(-1):open(POCKET_ROUTES.services)}/>
-    {funds?<PocketPredictionFunds onPredict={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker} positions={value.items} hidden={!visible} onExpire={()=>setParams(filter?{duration:String(filter)}:{},{replace:true})} read={read} asset={asset} name={name} available={visible?value.usdc:undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}/>}
+    {funds?<PocketPredictionFunds onPredict={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} onExpire={()=>setParams(filter?{duration:String(filter)}:{},{replace:true})} read={read} asset={asset} name={name} available={visible?value.usdc:undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}/>}
   </PocketRouteShell>
 }

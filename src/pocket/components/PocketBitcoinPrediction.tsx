@@ -13,9 +13,10 @@ import {ChevronRight,Loader2} from './PocketIcons'
 
 type Observation = {ts:number;percentage:number}
 export type BitcoinMarket = {ticker:string;title:string;target:string;opensAt:number;yesAsk?:string|null;noAsk?:string|null;points:Observation[];rules:string;closesAt:number}
-type Quote = {ticker:string;side:'up'|'down';inputUnits:string;outcomeUnits:string;minimumOutcomeUnits:string;closesAt:number}
+type Quote = {feeLamports?:number|null;fundingLamports?:number|null;ticker:string;side:'up'|'down';inputUnits:string;outcomeUnits:string;minimumOutcomeUnits:string;closesAt:number}
 type Query = {ticker:string;side:'up'|'down';units:string}
 
+const solCost=(lamports:number)=>'SOL '+(lamports/1e9).toLocaleString('en-US',{maximumFractionDigits:9})
 const displayUnits=(units:string)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:6}).format(Number(BigInt(units))/1e6)
 function amountUnits(amount:string) {
   if (!/^\d{1,9}(?:\.\d{0,6})?$/.test(amount)) return ''
@@ -117,9 +118,12 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
           ['Pay from','Pocket USDC on Solana'],
           ['Prediction',name+' '+(quote.side==='up'?'Up':'Down')],
           ['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],
-          ['Payout if you lose','0 CASH']
+          ['Payout if you lose','0 CASH'],
+          ...(typeof quote.feeLamports==='number'?[['Network fee',solCost(quote.feeLamports)] as [string,string]]:[]),
+          ...(typeof quote.fundingLamports==='number'&&quote.fundingLamports>0?[['Outcome account funding',solCost(quote.fundingLamports)] as [string,string]]:[]),
+          ...(typeof quote.feeLamports==='number'&&typeof quote.fundingLamports==='number'?[['Total to pay','USDC '+displayUnits(quote.inputUnits)+' + '+solCost(quote.feeLamports+quote.fundingLamports)] as [string,string]]:[])
         ]}/>
-        <p className="text-xs text-gray-500 dark:text-gray-400">Your potential payout includes your stake.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
+        <p className="text-xs text-gray-500 dark:text-gray-400">Your potential payout includes your stake.{typeof quote.fundingLamports!=='number'?' Total cost is unavailable for this preview.':''}</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
       </div>:<div>
         <h3 className="mb-4 text-center text-base font-medium">{name} {side==='up'?'Up':'Down'}</h3>
         <p aria-label="Prediction amount" className="mb-5 text-center text-2xl font-semibold"><MoneyText>{'USDC '+(amount||'0.00')}</MoneyText></p>
