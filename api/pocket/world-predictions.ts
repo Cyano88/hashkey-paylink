@@ -71,7 +71,8 @@ export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeo
 
 // Inspection only. Transaction bytes are never returned to the caller or submitted.
 export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof currentBitcoinMarket>>,
-  side: 'up'|'down', usdcUnits: string, wallet?: PublicKey) {
+  side: 'up'|'down', usdcUnits: string, wallet?: PublicKey,
+  inspectTransaction?: (tx: ReturnType<typeof inspectWorldSigningEnvelope>) => Promise<void>) {
   if (!/^[1-9][0-9]{0,18}$/.test(usdcUnits)) throw Error('Invalid USDC amount.')
   const url = new URL('/order', orderApi)
   url.search = new URLSearchParams({inputMint: usdcMint, outputMint: market[side], amount: usdcUnits,
@@ -86,6 +87,7 @@ export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof curr
   if (!wallet) return quote
   if (typeof q.transaction !== 'string' || q.transaction.length>1644) throw Error('No compatible Pocket transaction returned.')
   const tx = inspectWorldSigningEnvelope(q.transaction, wallet)
+  await inspectTransaction?.(tx)
   const message = tx.message
   const instructions = message.compiledInstructions.map(instruction => ({
     program: message.staticAccountKeys[instruction.programIdIndex].toBase58(),
