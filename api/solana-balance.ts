@@ -14,6 +14,7 @@ import type { Request, Response } from 'express'
 import { Connection, PublicKey } from '@solana/web3.js'
 import { solanaReadFetch } from './solana-read.js'
 import {
+  SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID,
   getAssociatedTokenAddress,
   readTokenAccountAmount,
 } from './solana-token.js'
@@ -31,6 +32,21 @@ export async function readSolanaUsdcBalance(accountAddress: string, fetcher: typ
   return amount === null ? { balance: 0n, ata: null } : { balance: amount, ata: ata.toBase58() }
 }
 
+// World pays redeemed outcomes to the owner's settlement associated token account.
+async function readWorldSettlementBalance(address: string) {
+  const owner = new PublicKey(address)
+  const mint = new PublicKey('CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH')
+  const connection = new Connection(PUBLIC_SOLANA_RPC_URL, {commitment:'confirmed', fetch:solanaReadFetch, disableRetryOnRateLimit:true})
+  const mintInfo = await connection.getAccountInfo(mint)
+  const program = mintInfo?.owner
+  if (!program || !(program.equals(SOLANA_TOKEN_PROGRAM_ID) || program.toBase58()==='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')) throw Error('Unknown settlement mint.')
+  const [ata] = PublicKey.findProgramAddressSync([owner.toBuffer(),program.toBuffer(),mint.toBuffer()],SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID)
+  const account = await connection.getAccountInfo(ata)
+  if(!account)return {balance:0n,ata:null}
+  if(!account.owner.equals(program)||account.data.length<72||!account.data.subarray(0,32).equals(mint.toBuffer())||!account.data.subarray(32,64).equals(owner.toBuffer())) throw Error('Invalid settlement account.')
+  return {balance:account.data.readBigUInt64LE(64),ata:ata.toBase58()}
+}
+
 export default async function handler(req: Request, res: Response) {
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed' })
@@ -41,9 +57,9 @@ export default async function handler(req: Request, res: Response) {
     return res.status(400).json({ ok: false, error: 'accountAddress required' })
   }
 
-  if(req.body.asset !== undefined && !['USDC','USDT'].includes(req.body.asset)) return res.status(400).json({ok:false,error:'Unsupported Solana balance asset.'})
+  if(req.body.asset !== undefined && !['USDC','USDT','CASH'].includes(req.body.asset)) return res.status(400).json({ok:false,error:'Unsupported Solana balance asset.'})
   try {
-    const result = await readSolanaUsdcBalance(accountAddress, solanaReadFetch, req.body.asset || 'USDC')
+    const result = req.body.asset === 'CASH' ? await readWorldSettlementBalance(accountAddress) : await readSolanaUsdcBalance(accountAddress, solanaReadFetch, req.body.asset || 'USDC')
     return res.json({ ok: true, balance: result.balance.toString(), ata: result.ata })
   } catch (error) {
     const invalidAddress = (() => {
