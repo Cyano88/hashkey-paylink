@@ -37,19 +37,49 @@ if (!wallet) {
 }
 if (!wallet) throw Error('No eligible funded wallet found in public sample.')
 for (const [i,side] of ['up','down'].entries()) {
-  const keys=[wallet,ata(wallet,usdc,mintAccounts[0].owner),ata(wallet,mintKeys[i+1],mintAccounts[i+1].owner)]
-  let effects
-  const order=await inspectBitcoinOrder(market,side,'1000000',wallet,async tx=>{
-    const before=await rpc.getMultipleAccountsInfoAndContext(keys)
-    // Use an RPC-local blockhash for this unsigned balance-effects simulation only.
-    tx.message.recentBlockhash=(await rpc.getLatestBlockhash('confirmed')).blockhash
-    const simulated=await rpc.simulateTransaction(tx,{sigVerify:false,replaceRecentBlockhash:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:keys.map(k=>k.toBase58())}})
-    if(simulated.value.err) throw Error('Simulation failed: '+JSON.stringify(simulated.value.err))
-    const after=simulated.value.accounts
-    if(!after?.every(Boolean)||after.length!==3) throw Error('Missing simulated accounts')
-    const balance=n=>Buffer.from(after[n].data[0],'base64').readBigUInt64LE(64)
-    const fee=await rpc.getFeeForMessage(tx.message)
-    effects={usdcDebit:String(units(before.value[1])-balance(1)),outcomeCredit:String(balance(2)-units(before.value[2])),walletLamportDebit:before.value[0].lamports-after[0].lamports,networkFeeLamports:fee.value,beforeSlot:before.context.slot,simulationSlot:simulated.context.slot}
-  })
-  console.log(JSON.stringify({side,...effects,minimum:order.minimumOutcomeUnits,exactDebit:effects.usdcDebit===order.inputUnits,minimumMet:BigInt(effects.outcomeCredit)>=BigInt(order.minimumOutcomeUnits)}))
+  let existingHolder
+  try {
+    const largest=await rpc.getTokenLargestAccounts(mintKeys[i+1])
+    const accounts=await rpc.getMultipleAccountsInfo(largest.value.filter(row=>BigInt(row.amount)>0n).map(row=>row.address))
+    const owners=accounts.flatMap(account=>account?[new PublicKey(account.data.subarray(32,64))]:[])
+    existingHolder=await fundedWallet(owners)
+  } catch(error) {
+    console.log('Existing holder lookup unavailable:',error.code??error.name)
+  }
+  const wallets=[wallet]
+  if(existingHolder && !existingHolder.equals(wallet)) wallets.push(existingHolder)
+  for(const wallet of wallets){
+    const keys=[wallet,ata(wallet,usdc,mintAccounts[0].owner),ata(wallet,mintKeys[i+1],mintAccounts[i+1].owner)]
+    let effects
+    const order=await inspectBitcoinOrder(market,side,'1000000',wallet,async tx=>{
+      const tables=await Promise.all(tx.message.addressTableLookups.map(async lookup=>{
+        const result=await rpc.getAddressLookupTable(lookup.accountKey)
+        if(!result.value) throw Error('Missing World lookup table.')
+        return result.value
+      }))
+      const resolved=tx.message.getAccountKeys({addressLookupTableAccounts:tables})
+      for(let index=0;index<resolved.length;index++){
+        const key=resolved.get(index)
+        if(tx.message.isAccountWritable(index)&&!keys.some(existing=>existing.equals(key))) keys.push(key)
+      }
+      const before=await rpc.getMultipleAccountsInfoAndContext(keys)
+      // Use an RPC-local blockhash for this unsigned balance-effects simulation only.
+      tx.message.recentBlockhash=(await rpc.getLatestBlockhash('confirmed')).blockhash
+      const simulated=await rpc.simulateTransaction(tx,{sigVerify:false,replaceRecentBlockhash:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:keys.map(k=>k.toBase58())}})
+      if(simulated.value.err) throw Error('Simulation failed: '+JSON.stringify(simulated.value.err))
+      const after=simulated.value.accounts
+      if(!after||after.length!==keys.length||!after.slice(0,3).every(Boolean)) throw Error('Missing simulated accounts')
+      const balance=n=>Buffer.from(after[n].data[0],'base64').readBigUInt64LE(64)
+      const fee=await rpc.getFeeForMessage(tx.message)
+      const changes=keys.slice(1).flatMap((key,index)=>{
+        const n=index+1
+        const delta=(after[n]?.lamports??0)-(before.value[n]?.lamports??0)
+        if(!delta)return []
+        return [{account:n===2?'wallet outcome account':n===1?'wallet USDC account':key.toBase58(),delta,created:!before.value[n],bytes:after[n]?Buffer.from(after[n].data[0],'base64').length:0}]
+      })
+      const outcomeRent=await rpc.getMinimumBalanceForRentExemption(Buffer.from(after[2].data[0],'base64').length)
+      effects={outcomeAlreadyExisted:Boolean(before.value[2]),outcomeRent,changes,usdcDebit:String(units(before.value[1])-balance(1)),outcomeCredit:String(balance(2)-units(before.value[2])),walletLamportDebit:before.value[0].lamports-after[0].lamports,networkFeeLamports:fee.value,beforeSlot:before.context.slot,simulationSlot:simulated.context.slot}
+    })
+    console.log(JSON.stringify({side,...effects,minimum:order.minimumOutcomeUnits,exactDebit:effects.usdcDebit===order.inputUnits,minimumMet:BigInt(effects.outcomeCredit)>=BigInt(order.minimumOutcomeUnits)}))
+  }
 }
