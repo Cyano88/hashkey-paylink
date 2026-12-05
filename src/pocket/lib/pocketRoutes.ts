@@ -46,7 +46,7 @@ export function pocketApiUrl(path: string) {
 export const POCKET_BASE_PATH = pocketBasePathForHostname(typeof window === 'undefined' ? '' : window.location.hostname)
 
 export type PocketRouteState =
-  | { section: 'services'; view: 'overview' | 'esim' }
+  | { section: 'services'; view: 'overview' | 'predictions' | 'esim' }
   | { section: 'xstocks'; view: 'home' | 'market' | 'activity' | 'portfolio' | 'account' | 'send' | 'receive' | 'trade' | 'swap' | 'request' | 'xpay' | 'notifications' | 'verify-name' }
   | { section: 'home'; view: 'xpay' | 'overview' | 'deposit' | 'send' | 'swap' | 'scan' | 'transfer' | 'receive' | 'pos-manage' }
   | { section: 'profile'; view: 'details' | 'verify-name' }
@@ -59,6 +59,7 @@ export type PocketRouteState =
 
 export const POCKET_ROUTES = {
   services: '/services',
+  predictions: '/services/predictions',
   esim: '/services/esim',
   root: '/',
   home: '/home',
@@ -99,6 +100,7 @@ function cleanPathname(pathname: string) {
 
 export function resolvePocketRoute(pathname: string): PocketRouteState | null {
   const path = cleanPathname(pathname)
+  if (path === POCKET_ROUTES.predictions && import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true') return {section:'services',view:'predictions'}
   if (path === POCKET_ROUTES.services) return { section: 'services', view: 'overview' }
   if (path === POCKET_ROUTES.esim) return { section: 'services', view: 'esim' }
   if (path === '/xpay' || /^\/xpay\/checkout\/xp_[0-9a-f-]{36}$/.test(path)) return {section:'home',view:'xpay'}
