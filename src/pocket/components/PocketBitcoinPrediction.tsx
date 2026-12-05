@@ -11,6 +11,8 @@ import PocketBottomSheet from './PocketBottomSheet'
 import PocketConfirmationDetails from './PocketConfirmationDetails'
 import {ChevronRight,Loader2} from './PocketIcons'
 
+export class MarketExpiredError extends Error {}
+
 type Observation = {ts:number;percentage:number}
 export type BitcoinMarket = {ticker:string;title:string;target:string;opensAt:number;yesAsk?:string|null;noAsk?:string|null;points:Observation[];rules:string;closesAt:number}
 type Quote = {needsSol?:boolean;feeLamports?:number|null;fundingLamports?:number|null;ticker:string;side:'up'|'down';inputUnits:string;outcomeUnits:string;minimumOutcomeUnits:string;closesAt:number}
@@ -61,12 +63,14 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
       pending=true
       try{
         const m=await reader.current(null,request.signal) as BitcoinMarket
-        if(!m?.ticker || !(m.closesAt*1000>Date.now()))throw Error()
+        if(!m?.ticker || !Number.isFinite(m.closesAt))throw Error()
+        if(m.closesAt*1000<=Date.now())throw new MarketExpiredError()
         if(request.signal.aborted)return
         setMarket(m);setMarketError(false);failures=0
         timer=setTimeout(load,15000)
-      }catch{
+      }catch(cause){
         if(request.signal.aborted)return
+        if(cause instanceof MarketExpiredError){onExpire();return}
         setMarketError(true)
         timer=setTimeout(load,Math.min(60000,5000*2**Math.min(failures++,4)))
       }finally{pending=false}
@@ -88,14 +92,18 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
   }
   async function preview(){
     if(!market||!side||!units||loading)return
-    if(market.closesAt*1000<=Date.now()){reload(n=>n+1);return}
+    if(market.closesAt*1000<=Date.now()){onExpire();return}
     resetPreview()
     const request=new AbortController();controller.current=request;setLoading(true)
     try{
       const q=await read({ticker:market.ticker,side,units},request.signal) as Quote
       if(q.ticker!==market.ticker||q.side!==side||q.inputUnits!==units||q.closesAt*1000<=Date.now()||!/^\d+$/.test(q.outcomeUnits)||!/^\d+$/.test(q.minimumOutcomeUnits))throw Error()
       if(!request.signal.aborted)setQuote(q)
-    }catch{if(!request.signal.aborted)setError('Could not get a current price. Try again.')}
+    }catch(cause){
+      if(request.signal.aborted)return
+      if(cause instanceof MarketExpiredError||Date.now()>=market.closesAt*1000){onExpire();return}
+      setError('Could not get a current price. Try again.')
+    }
     finally{if(!request.signal.aborted)setLoading(false)}
   }
   if(!market)return marketError?<div role="status">This market is temporarily unavailable.<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading market"/>

@@ -2,7 +2,7 @@ import {useCallback,useState} from 'react'
 import {useNavigate,useSearchParams} from 'react-router-dom'
 import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'
-import PocketBitcoinPrediction from '../components/PocketBitcoinPrediction'
+import PocketBitcoinPrediction, {MarketExpiredError} from '../components/PocketBitcoinPrediction'
 import usePocketIdentity from '../hooks/usePocketIdentity'
 import {POCKET_BASE_PATH, POCKET_ROUTES, pocketApiUrl} from '../lib/pocketRoutes'
 
@@ -12,6 +12,7 @@ import PocketMarketCards,{assetNames} from '../components/PocketMarketCards'
 import PocketPredictionFunds from '../components/PocketPredictionFunds'
 export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const [params,setParams]=useSearchParams()
+  const [expired,setExpired]=useState(false)
   const ticker=params.get('market')||''
   const series=ticker.split('-')[0]
   const asset=series.match(/^WX(BTC|ETH|SOL|HYPE|XRP)[1-9][0-9]*M$/)?.[1]||''
@@ -29,14 +30,17 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
     const result=await fetch(pocketApiUrl('/api/pocket/world/preview'+search),{
       signal,cache:'no-store',headers:{authorization:'Bearer '+token},
     })
+    if(result.status===409)throw new MarketExpiredError()
     if(!result.ok)throw Error('Market preview unavailable.')
     const data=await result.json()
-    if(typeof data.ticker!=='string'||data.ticker!==ticker)throw Error('Market changed.')
+    if(typeof data.ticker!=='string')throw Error('Market preview unavailable.')
+    if(data.ticker!==ticker)throw new MarketExpiredError()
     return data
   },[getAccessToken,series,ticker,value.address])
   const open=(path:string)=>navigate(POCKET_BASE_PATH+path)
   return <PocketRouteShell active="services" refreshEnabled={false} onSelect={tab=>open(tab==='profile'?POCKET_ROUTES.profile:tab==='services'?POCKET_ROUTES.services:POCKET_ROUTES.home)}>
     <PocketFlowHeader title={funds?'Portfolio':'Predictions'} centered wideActions rightAction={!funds&&<button aria-label={amount?'Portfolio, '+amount:'Portfolio'} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums" onClick={()=>open(POCKET_ROUTES.predictionFunds)}>{amount&&<span>{amount}</span>}<UserRound className="h-5 w-5 shrink-0"/></button>} onBack={()=>funds||asset?navigate(-1):open(POCKET_ROUTES.services)}/>
-    {funds?<PocketPredictionFunds onPredict={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} onExpire={()=>setParams(filter?{duration:String(filter)}:{},{replace:true})} read={read} asset={asset} name={name} available={visible?value.usdc:undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}/>}
+    {expired&&!asset&&!funds&&<p role="status" className="mb-3 text-sm">Market expired. Choose another market.</p>}
+    {funds?<PocketPredictionFunds onPredict={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} onExpire={()=>{setExpired(true);setParams(filter?{duration:String(filter)}:{},{replace:true})}} read={read} asset={asset} name={name} available={visible?value.usdc:undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>{setExpired(false);setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}}/>}
   </PocketRouteShell>
 }

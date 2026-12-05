@@ -18,7 +18,7 @@ export default function usePocketPredictionValue(){
     const owner=address
     const controller=new AbortController()
     let timer:ReturnType<typeof setTimeout>,busy=false,lastCash=0
-    async function refresh(){
+    async function refresh(checkCash=false){
       clearTimeout(timer)
       if(busy||document.hidden||controller.signal.aborted)return
       busy=true
@@ -35,17 +35,18 @@ export default function usePocketPredictionValue(){
         if(!r.ok)throw Error()
         const data=await r.json()
         if(!data.ok||typeof data.balance!=='string'||!/^\d+$/.test(data.balance))throw Error()
-        lastCash=Date.now()
         return Number(data.balance)/1e6
       }
-      const [positionValue,cashValue]=await Promise.all([positions().catch(()=>null),Date.now()-lastCash>120000?cash().catch(()=>null):undefined])
+      const readCash=checkCash&&Date.now()-lastCash>120000
+      if(readCash)lastCash=Date.now()
+      const [positionValue,cashValue]=await Promise.all([positions().catch(()=>null),readCash?cash().catch(()=>null):undefined])
       if(controller.signal.aborted)return
-      setValues(prev=>({address:owner,items:positionValue?.items,positions:positionValue?.usd??null,cash:cashValue===undefined?prev?.cash:cashValue}))
+      setValues(prev=>({address:owner,items:positionValue?.items,positions:positionValue?.usd??null,cash:cashValue??(prev?.address===owner?prev.cash:undefined)}))
       busy=false
       if(!document.hidden)timer=setTimeout(refresh,30000)
     }
-    const visibility=()=>{if(document.hidden)clearTimeout(timer);else void refresh()}
-    void refresh()
+    const visibility=()=>{if(document.hidden)clearTimeout(timer);else void refresh(true)}
+    void refresh(true)
     document.addEventListener('visibilitychange',visibility)
     return ()=>{controller.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',visibility)}
   },[address])
