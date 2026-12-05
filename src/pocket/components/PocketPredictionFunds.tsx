@@ -59,10 +59,10 @@ export default function PocketPredictionFunds({onPredict,value,visible,toggle}:{
     <div className="flex gap-2" aria-label="Portfolio views">{['Predictions','Activity'].map((label,i)=><button key={label} aria-pressed={activity===Boolean(i)} onClick={()=>setActivity(Boolean(i))} className={'min-h-11 rounded-full px-4 text-sm font-semibold '+(activity===Boolean(i)?'bg-gray-950 text-white dark:bg-white dark:text-gray-950':'bg-gray-100 dark:bg-neutral-900')}>{label}</button>)}</div>
     {list?.length?<ul className="divide-y divide-gray-100 dark:divide-neutral-800">{list.map(item=><li key={item.id} className="flex items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold">{item.title}</p><p className="text-xs text-gray-500">{activity?(activityLabels[item.side]||'Market activity'):(item.side==='yes'?'Yes':'No')}{activity&&item.time?' · '+new Date(item.time*1000).toLocaleDateString():''}</p></div><span className="text-sm font-semibold">{amount(item.usd)}</span></li>)}</ul>:<div className="py-6 text-center text-sm text-gray-500">{list?(activity?'No recent activity':'No open predictions'):missing?'Could not load '+(activity?'activity.':'predictions.'):<PocketAmountShimmer/>}</div>}
     {receive&&address&&<PocketBottomSheet title="Receive USDC" onClose={()=>{setReceive(false);setCopyState('')}}>
-      <div className="text-center"><h2 className="mb-5 text-base font-semibold tracking-[-0.025em]">Receive USDC</h2>
+      <div className="text-center"><h2 className="mb-5 text-base font-medium">Receive USDC</h2>
       <div className="mx-auto w-fit rounded-[24px] bg-white p-4"><QRCodeSVG value={address} size={200}/></div>
-      <p className="mt-5 select-all break-all text-xs font-semibold leading-5 text-gray-600 dark:text-gray-300">{address}</p>
-      <p className="mt-3 text-xs text-gray-500">Send USDC on Solana only.</p>
+      <p className="mt-5 select-all break-all text-sm font-normal leading-5">{address}</p>
+      <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">Send USDC on Solana only.</p>
       {copyState&&copyState!=='Copied'&&<p role="status">{copyState}</p>}
       <button className="pocket-cta-primary mt-5 w-full" onClick={()=>void copy()}>{copyState==='Copied'?<CheckCheck className="h-4 w-4"/>:<Copy className="h-4 w-4"/>}{copyState==='Copied'?'Copied':'Copy address'}</button></div>
     </PocketBottomSheet>}

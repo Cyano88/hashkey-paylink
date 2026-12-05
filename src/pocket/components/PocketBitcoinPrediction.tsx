@@ -4,6 +4,8 @@ import {outcomeCents} from './PocketMarketCards'
 import PocketBitcoinPriceChart from './PocketBitcoinPriceChart'
 import PocketAmountKeypad from './PocketAmountKeypad'
 import PocketAmountShimmer from './PocketAmountShimmer'
+import {MoneyText} from '../../components/MoneyText'
+import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketBottomSheet from './PocketBottomSheet'
 
 import PocketConfirmationDetails from './PocketConfirmationDetails'
@@ -42,6 +44,7 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
   const [amount,setAmount]=useState('')
   const [quote,setQuote]=useState<Quote|null>(null)
   const [error,setError]=useState(''), [loading,setLoading]=useState(false), [revision,reload]=useState(0)
+  const [marketError,setMarketError]=useState(false)
   const controller=useRef<AbortController|null>(null)
   const reader=useRef(read)
   useEffect(()=>{reader.current=read},[read])
@@ -59,11 +62,11 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
         const m=await reader.current(null,request.signal) as BitcoinMarket
         if(!m?.ticker || !(m.closesAt*1000>Date.now()))throw Error()
         if(request.signal.aborted)return
-        setMarket(m);failures=0
+        setMarket(m);setMarketError(false);failures=0
         timer=setTimeout(load,15000)
       }catch{
         if(request.signal.aborted)return
-        setError('This market is temporarily unavailable.')
+        setMarketError(true)
         timer=setTimeout(load,Math.min(60000,5000*2**Math.min(failures++,4)))
       }finally{pending=false}
     }
@@ -94,7 +97,7 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
     }catch{if(!request.signal.aborted)setError('Could not get a current price. Try again.')}
     finally{if(!request.signal.aborted)setLoading(false)}
   }
-  if(!market)return error?<div role="status">{error}<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading market"/>
+  if(!market)return marketError?<div role="status">This market is temporarily unavailable.<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading market"/>
   const held=positions?.filter(p=>p.ticker===market.ticker&&Number(p.size)>0)??[]
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
   return <section className="flex min-h-0 flex-1 flex-col gap-5 text-gray-950 dark:text-white">
@@ -110,15 +113,20 @@ export default function PocketBitcoinPrediction({read,available,asset,name,posit
     {held.length>0&&<section aria-label="Your position" className="space-y-2 border-t border-gray-200 pt-3 dark:border-neutral-800"><h3 className="text-sm font-semibold">Your position</h3>{held.map(p=><div key={p.id} className="flex justify-between text-sm"><span>{p.side==='yes'?'Up':'Down'}</span><strong className="tabular-nums">{hidden?'Hidden':p.usd===null?'Value unavailable':p.usd.toLocaleString('en-US',{style:'currency',currency:'USD'})}</strong></div>)}</section>}
     {side&&<PocketBottomSheet title={quote?'Prediction preview':name+' '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">
-        <PocketConfirmationDetails amount={displayUnits(quote.inputUnits)+' USDC'} rows={[
+        <PocketConfirmationDetails amount={'USDC '+displayUnits(quote.inputUnits)} rows={[
           ['Pay from','Pocket USDC on Solana'],
           ['Prediction',name+' '+(quote.side==='up'?'Up':'Down')],
           ['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],
           ['Payout if you lose','0 CASH']
         ]}/>
-        <p className="text-sm text-gray-600 dark:text-gray-400">The winning payout includes your stake. This is a preview.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
-      </div>:<div><h3 className="mb-4 text-base font-semibold tracking-[-0.025em]">{name} {side==='up'?'Up':'Down'}</h3><p className="text-sm text-gray-600 dark:text-gray-400">Amount</p><p className="mb-3 text-3xl font-semibold tracking-tight tabular-nums">{amount||'0.00'} <span className="text-base">USDC</span></p>
-        <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">Pocket USDC on Solana{available!==undefined?' - '+available.toLocaleString(undefined,{maximumFractionDigits:6})+' USDC available':''}</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">Your potential payout includes your stake.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
+      </div>:<div>
+        <h3 className="mb-4 text-center text-base font-medium">{name} {side==='up'?'Up':'Down'}</h3>
+        <p aria-label="Prediction amount" className="mb-5 text-center text-2xl font-semibold"><MoneyText>{'USDC '+(amount||'0.00')}</MoneyText></p>
+        <PocketTransactionDetails rows={[
+          ['Pay from','Pocket USDC on Solana'],
+          ['Available',available===undefined?<PocketAmountShimmer label="Loading available balance"/>:'USDC '+available.toLocaleString(undefined,{maximumFractionDigits:6})]
+        ]}/>
         <PocketAmountKeypad value={amount} decimals={6} onChange={v=>{resetPreview();setAmount(v)}}/>
         {error&&<p role="status" className="text-center text-sm">{error}</p>}
         <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading&&<Loader2 className="h-4 w-4 animate-spin"/>}{loading?'Updating price':'Preview prediction'}</button></div>}
