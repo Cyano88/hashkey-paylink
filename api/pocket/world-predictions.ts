@@ -92,6 +92,20 @@ export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof curr
     accounts: Array.from(instruction.accountKeyIndexes),
     dataHex: Buffer.from(instruction.data).toString('hex'),
   }))
+  // The original DFlow swap has a variable action vector followed by three fixed fields.
+  // Read these for inspection only. They do not establish the wallet debit or destination.
+  const swapTerms = instructions.flatMap(({program, dataHex}) => {
+    if (program !== 'DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH' ||
+        !dataHex.startsWith('f8c69e91e17587c8') || dataHex.length < 48) return []
+    const data = Buffer.from(dataHex, 'hex')
+    const quotedUnits = data.readBigUInt64LE(data.length - 12).toString()
+    return [{
+      quotedUnits,
+      matchesOrderOutput: quotedUnits === quote.outcomeUnits,
+      slippageBps: data.readUInt16LE(data.length - 4),
+      platformFeeBps: data.readUInt16LE(data.length - 2),
+    }]
+  })
   return {...quote, wireVersion: message.version, bytes: tx.serialize().length,
     signerCount: tx.signatures.length, walletSignerIndex: 0,
     inputMint: usdcMint, outcomeMint: market[side],
@@ -100,7 +114,7 @@ export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof curr
       address: table.accountKey.toBase58(),
       writable: Array.from(table.writableIndexes),
       readonly: Array.from(table.readonlyIndexes),
-    })), instructions}
+    })), instructions, swapTerms}
 
 }
 
