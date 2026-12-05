@@ -1,11 +1,11 @@
 import type {Request, Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
-import {worldRecentActivity, worldOpenPositionValue, bitcoinProbabilityHistory, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {worldRecentActivity, worldOpenPositionValue, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 export async function worldPreview(query: Request['query']) {
   const market = await currentBitcoinMarket()
   if (query.side === undefined && query.units === undefined && query.ticker === undefined) {
-    return {opensAt:market.opensAt, points:await bitcoinProbabilityHistory(market).catch(()=>[]), ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
+    return {opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
   }
   if (query.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status:409})
   if ((query.side !== 'up' && query.side !== 'down') || typeof query.units !== 'string' || !/^[1-9][0-9]{0,14}$/.test(query.units)) {

@@ -20,7 +20,7 @@ async function readWorld(url: URL) {
 
 type WorldMarket = {
   ticker: string; eventTicker: string; title: string; status: string; openTime: number; closeTime: number
-  yesSubTitle: string; rulesPrimary: string | {template: string; tokens: Record<string,{type:string;value:string|number}>}
+  yesAsk?:string|null;noAsk?:string|null;yesSubTitle: string; rulesPrimary: string | {template: string; tokens: Record<string,{type:string;value:string|number}>}
   accounts: Record<string, {yesMint: string; noMint: string}>
 }
 
@@ -49,7 +49,7 @@ export async function currentBitcoinMarket() {
       const account = market.accounts?.[settlementMint]
       if (!account || account.yesMint === account.noMint) continue
       return {ticker: market.ticker, title: market.title, opensAt: market.openTime, closesAt: market.closeTime,
-        target: market.yesSubTitle, rules: bitcoinMarketRules(market.rulesPrimary),
+        yesAsk:market.yesAsk,noAsk:market.noAsk,target: market.yesSubTitle, rules: bitcoinMarketRules(market.rulesPrimary),
         up: new PublicKey(account.yesMint).toBase58(), down: new PublicKey(account.noMint).toBase58()}
     }
   }
