@@ -24,8 +24,10 @@ export async function worldPreview(query: Request['query']) {
   let needsSol=false
   const rpc=new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com','confirmed')
   const missingPayer=wallet ? (await rpc.getBalance(wallet).catch(()=>null))===0 : false
-  const quote = await inspectBitcoinOrder(market, query.side, query.units, wallet, async tx=>{
+  const quote = await inspectBitcoinOrder(market, query.side, query.units, wallet, async order=>{
     try {
+      // The local simulation may need a fresh blockhash. Preserve World's exact signing bytes.
+      const tx=VersionedTransaction.deserialize(order.serialize())
       const mint=new PublicKey(market[query.side as 'up'|'down'])
       const mintInfo=await rpc.getAccountInfo(mint)
       if(!mintInfo)return
