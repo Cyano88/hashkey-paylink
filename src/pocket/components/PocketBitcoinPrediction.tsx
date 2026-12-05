@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
+import PocketBitcoinPriceChart from './PocketBitcoinPriceChart'
 import PocketAmountKeypad from './PocketAmountKeypad'
 import PocketAmountShimmer from './PocketAmountShimmer'
 import PocketBottomSheet from './PocketBottomSheet'
@@ -6,7 +7,6 @@ import PocketBottomSheet from './PocketBottomSheet'
 import {ChevronRight} from './PocketIcons'
 
 type Observation = {ts:number;percentage:number}
-const clock=(ts:number)=>new Date(ts*1000).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})
 export type BitcoinMarket = {ticker:string;title:string;target:string;opensAt:number;points:Observation[];rules:string;closesAt:number}
 type Quote = {ticker:string;side:'up'|'down';inputUnits:string;outcomeUnits:string;minimumOutcomeUnits:string;closesAt:number}
 type Query = {ticker:string;side:'up'|'down';units:string}
@@ -81,28 +81,16 @@ export default function PocketBitcoinPrediction({read}:{read:(query:Query|null,s
   if(!market)return error?<div role="status">{error}<button className="pocket-cta-primary mt-4 w-full" onClick={()=>reload(n=>n+1)}>Refresh market</button></div>:<PocketAmountShimmer label="Loading Bitcoin market"/>
   const points=market.points ?? []
   const latest=points.at(-1)
-  const x=(t:number)=>4+312*(t-market.opensAt)/(market.closesAt-market.opensAt)
-  const y=(v:number)=>8+134*(1-v)
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
   return <section className="flex min-h-0 flex-1 flex-col gap-5 text-gray-950 dark:text-white">
     <div><p className="text-sm text-gray-600 dark:text-gray-400">Hourly market</p>
       <h2 className="mt-1 text-2xl font-semibold tracking-[-0.04em]">Bitcoin Up or Down</h2>
       <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">Closes {new Date(market.closesAt*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'})}</p>
     </div>
-    <div className="grid grid-cols-2 gap-3">
-      <div><p className="text-sm text-gray-600 dark:text-gray-400">Price to beat</p><p className="text-xl font-semibold tracking-tight tabular-nums">{market.target.replace(/^price to beat:\s*/i,'')}</p></div>
-      <div><p className="text-sm text-gray-600 dark:text-gray-400">Up probability</p><p className="text-xl font-semibold tracking-tight tabular-nums">{latest ? (latest.percentage*100).toFixed(1)+'%' : 'No data yet'}</p></div>
-    </div>
-    <figure aria-label="Up probability during this market" className="m-0">
-      {latest ? <svg viewBox="0 0 320 150" role="img" aria-label={'Up probability as of '+clock(latest.ts)+': '+(latest.percentage*100).toFixed(1)+' percent'} className="block w-full text-[#008858] dark:text-[#00df91]">
-        {[0,.5,1].map(v=><line key={v} x1="4" x2="316" y1={y(v)} y2={y(v)} stroke="currentColor" opacity=".18" strokeDasharray="3 5"/>)}
-        <polyline points={points.map(p=>x(p.ts)+','+y(p.percentage)).join(' ')} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round"/>
-        <circle cx={x(latest.ts)} cy={y(latest.percentage)} r="3.5" fill="currentColor"/>
-      </svg> : <div className="grid h-36 place-items-center text-sm text-gray-500">Market history unavailable</div>}
-      <figcaption className="flex justify-between text-xs text-gray-600 dark:text-gray-400"><span>{clock(market.opensAt)}</span>{latest&&<span>Updated {clock(latest.ts)}</span>}<span>{clock(market.closesAt)}</span></figcaption>
-    </figure>
+    <PocketBitcoinPriceChart key={market.ticker} open={market.opensAt} close={market.closesAt} target={market.target}/>
+    {latest&&<p className="text-sm text-gray-600 dark:text-gray-400">Market chance of Up <strong className="tabular-nums">{(latest.percentage*100).toFixed(1)}%</strong></p>}
     <button aria-expanded={showRules} onClick={()=>setShowRules(!showRules)} className="flex min-h-12 items-center justify-between border-t border-gray-200 text-sm font-semibold dark:border-neutral-800">Market rules<ChevronRight className={'h-4 w-4 '+(showRules?'rotate-90':'')}/></button>
-    {showRules&&<p className="text-sm leading-relaxed">{market.rules}</p>}
+    {showRules&&<p className="text-sm leading-relaxed">{market.rules} The chart shows the Coinbase spot price. World settles using Chainlink.</p>}
     <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-12 rounded-2xl font-semibold '+(value==='up'?'bg-[#00df91] text-[#062319]':'bg-[#ff506d] text-[#24070e]')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}</button>)}</div>
     {side&&<PocketBottomSheet title={quote?'Prediction preview':'Bitcoin '+(side==='up'?'Up':'Down')} onClose={closeEntry}>
       {quote ? <div className="space-y-4">
