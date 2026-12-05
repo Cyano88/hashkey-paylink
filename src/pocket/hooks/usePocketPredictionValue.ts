@@ -3,7 +3,8 @@ import usePocketIdentity from './usePocketIdentity'
 import usePocketWallets from './usePocketWallets'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 
-type Values={address:string;positions?:number|null;cash?:number|null}
+export type PredictionRow={id:string;title:string;side:string;usd:number|null;time?:number}
+type Values={items?:PredictionRow[];address:string;positions?:number|null;cash?:number|null}
 export default function usePocketPredictionValue(){
   const identity=usePocketIdentity()
   const wallets=usePocketWallets(identity)
@@ -27,7 +28,7 @@ export default function usePocketPredictionValue(){
         const r=await fetch(pocketApiUrl('/api/pocket/world/preview?view=positions&wallet='+encodeURIComponent(owner)),{signal:controller.signal,cache:'no-store',headers:{authorization:'Bearer '+token}})
         if(!r.ok)throw Error()
         const data=await r.json()
-        return typeof data.valueUsd==='number'&&Number.isFinite(data.valueUsd)&&data.valueUsd>=0?data.valueUsd:null
+        return {items:Array.isArray(data.items)?data.items:undefined,usd:typeof data.valueUsd==='number'&&Number.isFinite(data.valueUsd)&&data.valueUsd>=0?data.valueUsd:null}
       }
       async function cash(){
         const r=await fetch(pocketApiUrl('/api/solana-balance'),{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({asset:'CASH',accountAddress:owner})})
@@ -39,7 +40,7 @@ export default function usePocketPredictionValue(){
       }
       const [positionValue,cashValue]=await Promise.all([positions().catch(()=>null),Date.now()-lastCash>120000?cash().catch(()=>null):undefined])
       if(controller.signal.aborted)return
-      setValues(prev=>({address:owner,positions:positionValue,cash:cashValue===undefined?prev?.cash:cashValue}))
+      setValues(prev=>({address:owner,items:positionValue?.items,positions:positionValue?.usd??null,cash:cashValue===undefined?prev?.cash:cashValue}))
       busy=false
       if(!document.hidden)timer=setTimeout(refresh,30000)
     }
@@ -51,6 +52,6 @@ export default function usePocketPredictionValue(){
   const current=values?.address===address?values:undefined
   const usdc=row?.known?row.balance:undefined
   const total=typeof usdc==='number'&&typeof current?.cash==='number'&&typeof current.positions==='number'?usdc+current.cash+current.positions:null
-  return {address,usdc,resolved:wallets.resolved,cash:current?.cash,positions:current?.positions,total}
+  return {address,usdc,items:current?.items,resolved:wallets.resolved,cash:current?.cash,positions:current?.positions,total}
 }
 export type PredictionValue=ReturnType<typeof usePocketPredictionValue>

@@ -4,7 +4,8 @@ import PocketAmountKeypad from './PocketAmountKeypad'
 import PocketAmountShimmer from './PocketAmountShimmer'
 import PocketBottomSheet from './PocketBottomSheet'
 
-import {ChevronRight} from './PocketIcons'
+import PocketConfirmationDetails from './PocketConfirmationDetails'
+import {ChevronRight,Loader2} from './PocketIcons'
 
 type Observation = {ts:number;percentage:number}
 export type BitcoinMarket = {ticker:string;title:string;target:string;opensAt:number;points:Observation[];rules:string;closesAt:number}
@@ -92,15 +93,18 @@ export default function PocketBitcoinPrediction({read}:{read:(query:Query|null,s
     <button aria-expanded={showRules} onClick={()=>setShowRules(!showRules)} className="flex min-h-12 items-center justify-between border-t border-gray-200 text-sm font-semibold dark:border-neutral-800">Market rules<ChevronRight className={'h-4 w-4 '+(showRules?'rotate-90':'')}/></button>
     {showRules&&<p className="text-sm leading-relaxed">{market.rules} The chart shows the Coinbase spot price. World settles using Chainlink.</p>}
     <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-12 rounded-2xl font-semibold '+(value==='up'?'bg-[#00df91] text-[#062319]':'bg-[#ff506d] text-[#24070e]')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}</button>)}</div>
-    {side&&<PocketBottomSheet title={quote?'Prediction preview':'Bitcoin '+(side==='up'?'Up':'Down')} onClose={closeEntry}>
+    {side&&<PocketBottomSheet title={quote?'Prediction preview':'Bitcoin '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">
-        <h3 className="text-xl font-semibold tracking-tight">Bitcoin {quote.side==='up'?'Up':'Down'}</h3>
-        {[['Amount',displayUnits(quote.inputUnits)+' USDC'],['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],['Payout if you lose','0 CASH']].map(([label,value])=><div key={label} className="flex justify-between text-sm"><span>{label}</span><strong className="font-semibold tabular-nums">{value}</strong></div>)}
+        <PocketConfirmationDetails amount={displayUnits(quote.inputUnits)+' USDC'} rows={[
+          ['Prediction',quote.side==='up'?'Bitcoin Up':'Bitcoin Down'],
+          ['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],
+          ['Payout if you lose','0 CASH']
+        ]}/>
         <p className="text-sm text-gray-600 dark:text-gray-400">The winning payout includes your stake. This is a preview.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button>
       </div>:<div><h3 className="mb-4 text-base font-semibold tracking-[-0.025em]">Bitcoin {side==='up'?'Up':'Down'}</h3><p className="text-sm text-gray-600 dark:text-gray-400">Amount</p><p className="mb-3 text-3xl font-semibold tracking-tight tabular-nums">{amount||'0.00'} <span className="text-base">USDC</span></p>
         <PocketAmountKeypad value={amount} decimals={6} onChange={v=>{resetPreview();setAmount(v)}}/>
         {error&&<p role="status" className="text-center text-sm">{error}</p>}
-        <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading?'Updating price':'Preview prediction'}</button></div>}
+        <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading&&<Loader2 className="h-4 w-4 animate-spin"/>}{loading?'Updating price':'Preview prediction'}</button></div>}
     </PocketBottomSheet>}
   </section>
 }
