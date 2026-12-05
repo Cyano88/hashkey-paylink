@@ -89,3 +89,18 @@ export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof curr
     signerCount: tx.signatures.length, walletSignerIndex: 0}
 
 }
+
+export async function worldOpenPositionValue(wallet: string) {
+  const key = new PublicKey(wallet)
+  const url = new URL('/api/v1/positions', metadataApi)
+  url.searchParams.set('wallet', key.toBase58())
+  const {positions} = await readWorld(url)
+  if (!Array.isArray(positions)) throw Error('Missing positions.')
+  let valueUsd = 0
+  for (const position of positions) {
+    if (position.settlementMint !== settlementMint || typeof position.marketValueUsd !== 'string' ||
+        !/^\d+(?:\.\d+)?$/.test(position.marketValueUsd)) return {valueUsd:null}
+    valueUsd += Number(position.marketValueUsd)/1e6
+  }
+  return {valueUsd:Number.isFinite(valueUsd)?valueUsd:null}
+}
