@@ -13,7 +13,7 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const [visible,setVisible]=useState(()=>localStorage.getItem('pocket.balanceVisible')!=='false')
   function toggle(){localStorage.setItem('pocket.balanceVisible',String(!visible));setVisible(!visible)}
   const value=usePocketPredictionValue()
-  const amount=!visible?'????':value.total===null?'':value.total.toLocaleString('en-US',{style:'currency',currency:'USD',notation:value.total>=100000?'compact':'standard'})
+  const amount=!visible?String.fromCharCode(0x2022).repeat(4):value.total===null?'':value.total.toLocaleString('en-US',{style:'currency',currency:'USD',notation:value.total>=100000?'compact':'standard'})
   const navigate=useNavigate(), {getAccessToken}=usePocketIdentity()
   const read=useCallback(async(query:{ticker:string;side:'up'|'down';units:string}|null,signal:AbortSignal)=>{
     const token=await getAccessToken()

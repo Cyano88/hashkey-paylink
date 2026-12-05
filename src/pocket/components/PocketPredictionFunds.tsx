@@ -43,7 +43,7 @@ export default function PocketPredictionFunds({onSend,value,visible,toggle}:{onS
   const list=activity?(result?.owner===address?result?.items:undefined):value.items
   const missing=(!address&&resolved)||(activity?list===null:positions===null&&!list)
   function amount(n:number|null|undefined,symbol?:string){
-    if(!visible)return '••••'
+    if(!visible)return String.fromCharCode(0x2022).repeat(4)
     if(typeof n==='number')return symbol?formatPocketAssetAmount(n,symbol)+' '+symbol:usd(n)
     return n===null||(!address&&resolved)?'Unavailable':<PocketAmountShimmer/>
   }
@@ -55,7 +55,7 @@ export default function PocketPredictionFunds({onSend,value,visible,toggle}:{onS
     <PocketTransactionDetails rows={[[ 'Available to predict',amount(usdc,'USDC')],['Open predictions',amount(positions)],['Settled payouts',amount(cash,'CASH')]]}/>
     <div className="grid grid-cols-2 gap-3"><button disabled={!address} className="pocket-cta-primary w-full" onClick={()=>setReceive(true)}>Receive</button><button disabled={!address} onClick={onSend} className="min-h-12 rounded-full bg-gray-100 text-sm font-semibold dark:bg-neutral-900">Send</button></div>
     <div className="flex gap-2" aria-label="Portfolio views">{['Predictions','Activity'].map((label,i)=><button key={label} aria-pressed={activity===Boolean(i)} onClick={()=>setActivity(Boolean(i))} className={'min-h-11 rounded-full px-4 text-sm font-semibold '+(activity===Boolean(i)?'bg-gray-950 text-white dark:bg-white dark:text-gray-950':'bg-gray-100 dark:bg-neutral-900')}>{label}</button>)}</div>
-    {list?.length?<ul className="divide-y divide-gray-100 dark:divide-neutral-800">{list.map(item=><li key={item.id} className="flex items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold">{item.title}</p><p className="text-xs text-gray-500">{activity?(activityLabels[item.side]||'Market activity'):(item.side==='yes'?'Yes':'No')}{activity&&item.time?' · '+new Date(item.time*1000).toLocaleDateString():''}</p></div><span className="text-sm font-semibold">{amount(item.usd)}</span></li>)}</ul>:<div className="py-6 text-center text-sm text-gray-500">{list?(activity?'No recent activity':'No open predictions'):missing?'Could not load '+(activity?'activity.':'predictions.'):<PocketAmountShimmer/>}</div>}
+    {list?.length?<ul className="divide-y divide-gray-100 dark:divide-neutral-800">{list.map(item=><li key={item.id} className="flex items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold">{item.title}</p><p className="text-xs text-gray-500">{activity?(activityLabels[item.side]||'Market activity'):(item.side==='yes'?'Yes':'No')}{activity&&item.time?' Â· '+new Date(item.time*1000).toLocaleDateString():''}</p></div><span className="text-sm font-semibold">{amount(item.usd)}</span></li>)}</ul>:<div className="py-6 text-center text-sm text-gray-500">{list?(activity?'No recent activity':'No open predictions'):missing?'Could not load '+(activity?'activity.':'predictions.'):<PocketAmountShimmer/>}</div>}
     {receive&&address&&<PocketBottomSheet title="Receive USDC" onClose={()=>{setReceive(false);setCopyState('')}}>
       <div className="text-center"><h2 className="mb-5 text-base font-semibold tracking-[-0.025em]">Receive USDC</h2>
       <div className="mx-auto w-fit rounded-[24px] bg-white p-4"><QRCodeSVG value={address} size={200}/></div>
