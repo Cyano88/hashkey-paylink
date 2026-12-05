@@ -38,7 +38,7 @@ export function bitcoinMarketRules(rules: WorldMarket['rulesPrimary']) {
 }
 
 export async function currentBitcoinMarket(series = 'WXBTC60M') {
-  if(!/^WX(?:BTC|ETH|SOL)(?:5|15|60)M$/.test(series))throw Object.assign(Error('Unsupported market.'),{status:400})
+  if(!/^WX(?:BTC|ETH|SOL|HYPE|XRP)[1-9][0-9]{0,4}M$/.test(series))throw Object.assign(Error('Unsupported market.'),{status:400})
   const url = new URL('/api/v1/events', metadataApi)
   url.search = new URLSearchParams({seriesTicker: series, status: 'active', withNestedMarkets: 'true'}).toString()
   const {events} = await readWorld(url)
@@ -119,4 +119,42 @@ export async function worldRecentActivity(wallet:string){
     id:row.signature+':'+row.eventIndex,title:row.marketTitle,side:row.side,time:row.blockTimestamp,
     usd:row.settlementMint===settlementMint?worldDollars(row.totalUsd):null
   }))}
+}
+
+type MarketCard={series:string;ticker:string;asset:string;minutes:number;opensAt:number;closesAt:number;yesAsk:string|null;noAsk:string|null}
+let board: {until:number;cards:MarketCard[]}|undefined
+let pendingBoard: Promise<MarketCard[]>|undefined
+async function readCryptoBoard(){
+  const cards=new Map<string,MarketCard>()
+  const seen=new Set<string>()
+  let cursor=''
+  do{
+    const url=new URL('/api/v1/events',metadataApi)
+    url.search=new URLSearchParams({category:'Crypto',status:'active',withNestedMarkets:'true',limit:'200',...(cursor?{cursor}:{})}).toString()
+    const page=await readWorld(url)
+    if(!Array.isArray(page.events))throw Error('Market list unavailable.')
+    const now=Date.now()/1000
+    for(const event of page.events){
+      const match=/^WX(BTC|ETH|SOL|HYPE|XRP)([1-9][0-9]{0,4})M$/.exec(event.seriesTicker)
+      if(!match)continue
+      for(const m of event.markets??[]){
+        const minutes=Number(match[2])
+        if(m.status!=='active'||m.openTime>now||m.closeTime<=now||m.closeTime-m.openTime!==60*minutes||
+           !m.ticker?.startsWith(event.seriesTicker+'-')||!m.accounts?.[settlementMint]?.yesMint||!m.accounts?.[settlementMint]?.noMint)continue
+        cards.set(m.ticker,{series:event.seriesTicker,ticker:m.ticker,asset:match[1],minutes,opensAt:m.openTime,closesAt:m.closeTime,yesAsk:m.yesAsk??null,noAsk:m.noAsk??null})
+      }
+    }
+    cursor=page.cursor||''
+    if(cursor&&seen.has(cursor))throw Error('Incomplete market list.')
+    seen.add(cursor)
+  }while(cursor)
+  return Array.from(cards.values()).sort((a,b)=>a.minutes-b.minutes||a.asset.localeCompare(b.asset))
+}
+export async function cryptoMarketCards(){
+  if(board&&Date.now()<board.until)return board.cards.filter(card=>card.closesAt*1000>Date.now())
+  if(!pendingBoard)pendingBoard=readCryptoBoard().then(cards=>{
+    board={until:Math.min(Date.now()+10000,...cards.map(card=>card.closesAt*1000)),cards}
+    return cards
+  }).finally(()=>{pendingBoard=undefined})
+  return pendingBoard
 }
