@@ -95,6 +95,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         let needsSol = false
         let sufficientBalance = false
         let economicEffectsVerified = false
+        let verificationIssue = 'not_checked'
 
         const existingBalance = await rpc.getBalance(wallet).catch(() => null)
         const missingPayer = existingBalance === 0
@@ -105,14 +106,14 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             blockhash = envelope.message.recentBlockhash
             const mint = new PublicKey(market[side])
             const mintInfo = await rpc.getAccountInfo(mint)
-            if (!mintInfo) return
+            if (!mintInfo) { verificationIssue = 'outcome_mint_missing'; return }
             const [outcomeAccount] = PublicKey.findProgramAddressSync(
               [wallet.toBuffer(), mintInfo.owner.toBuffer(), mint.toBuffer()],
               new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
             )
             const usdcMint = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
             const usdcMintInfo = await rpc.getAccountInfo(usdcMint)
-            if (!usdcMintInfo) return
+            if (!usdcMintInfo) { verificationIssue = 'usdc_mint_missing'; return }
             const [sourceAccount] = PublicKey.findProgramAddressSync(
               [wallet.toBuffer(), usdcMintInfo.owner.toBuffer(), usdcMint.toBuffer()],
               new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
@@ -124,7 +125,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
                   !data.subarray(32, 64).equals(wallet.toBuffer())) throw Error('Unexpected token account.')
               return data.readBigUInt64LE(64)
             }
-            if (!before.value[1]) return
+            if (!before.value[1]) { verificationIssue = 'source_account_missing'; return }
 
             // Fee estimate uses World's exact message bytes against a fresh blockhash. The
             // signing envelope is unchanged for the real submission.
@@ -162,14 +163,17 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), outcomeAccount.toBase58()]},
             })
             const after = estimate.value.accounts
-            if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || !after[2]) return
+            if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || !after[2]) {
+              verificationIssue = estimate.value.err ? 'simulation_error:' + JSON.stringify(estimate.value.err).slice(0, 160) : 'simulation_accounts_missing'
+              return
+            }
             const simulatedData = (index: number) => Buffer.from(after[index]!.data[0], 'base64')
             const beforeUsdc = tokenAmount(before.value[1]?.data, usdcMint)
             const afterUsdc = tokenAmount(simulatedData(1), usdcMint)
             const beforeOutcome = tokenAmount(before.value[2]?.data, mint)
             const afterOutcome = tokenAmount(simulatedData(2), mint)
             if (beforeUsdc - afterUsdc !== BigInt(inputUnits) ||
-                afterOutcome - beforeOutcome < BigInt(minimumOutcomeUnits)) return
+                afterOutcome - beforeOutcome < BigInt(minimumOutcomeUnits)) { verificationIssue = 'token_delta_mismatch'; return }
             economicEffectsVerified = true
             const funding = after[2].lamports - (before.value[2]?.lamports ?? 0)
             if (funding >= 0 && openingBalance - after[0].lamports === (walletPaysFee ? feeLamports : 0) + funding) {
@@ -177,12 +181,15 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               const required = feeLamports + funding
               needsSol = walletFunds < required
               sufficientBalance = !needsSol
-            }
-          } catch { /* A quote remains useful when its SOL estimate is unavailable. */ }
+            } else verificationIssue = 'sol_delta_mismatch'
+          } catch (error) { verificationIssue = 'verification_exception:' + (error instanceof Error ? error.message : String(error)).slice(0, 160) }
         }, missingPayer ? 150 : 0)
 
         if (!reviewed || !blockhash) throw Object.assign(Error('World returned no signable transaction.'), {status: 503})
-        if (feeLamports === null || fundingLamports === null || !economicEffectsVerified) throw Object.assign(Error('Order cost could not be verified. Try again shortly.'), {status: 503})
+        if (feeLamports === null || fundingLamports === null || !economicEffectsVerified) {
+          console.warn('world-order-cost-check', {series, verificationIssue, feeSet:feeLamports !== null, fundingSet:fundingLamports !== null, economicEffectsVerified})
+          throw Object.assign(Error('Order cost could not be verified. Try again shortly.'), {status: 503})
+        }
 
         const quote: WorldOrderQuote = {
           id: randomUUID(),
