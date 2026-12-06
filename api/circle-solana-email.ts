@@ -1434,9 +1434,9 @@ export async function estimateCircleNativeSend(input: {chain: Exclude<CircleGasS
   return fee
 }
 
-export async function createCircleNativeSolanaChallenge(input:{userToken:string;walletId:string;walletAddress:string;rawTransaction:string;purpose?:'swap'|'prediction'}) {
+export async function createCircleNativeSolanaChallenge(input:{userToken:string;walletId:string;walletAddress:string;rawTransaction:string;purpose?:'swap'|'prediction'|'prediction-sale'}) {
   await verifyCircleSolanaSigningWallet(input)
-  const memo = input.purpose === 'prediction' ? 'Pocket prediction' : input.purpose === 'swap' ? 'Pocket Solana swap' : 'Pocket SOL transfer'
+  const memo = input.purpose === 'prediction-sale' ? 'Pocket prediction sale' : input.purpose === 'prediction' ? 'Pocket prediction' : input.purpose === 'swap' ? 'Pocket Solana swap' : 'Pocket SOL transfer'
   return circleJson<{challengeId?:string}>('/v1/w3s/user/sign/transaction',{method:'POST',userToken:input.userToken,apiKey:circleApiKey(),body:JSON.stringify({walletId:input.walletId,rawTransaction:input.rawTransaction,memo})})
 }
 

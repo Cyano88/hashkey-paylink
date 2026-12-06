@@ -13,6 +13,10 @@ import {openWorldOrder, sealWorldOrder, worldOrderReview, WORLD_QUOTE_TTL_MS, ty
 import {reconcileWorldOrder, broadcastWorldOrder} from './world-prediction-reconciliation.js'
 
 const actionName = 'wallet.world-order'
+const associatedTokenProgram = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
+const tokenPrograms = new Set(['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'])
+const usdcMintAddress = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+const cashMintAddress = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
 
 const defaults = {
   identity: verifiedPrivyUser,
@@ -78,16 +82,35 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
 
       if (action === 'quote') {
         const side = req.body.side
-        const inputUnits = String(req.body.inputUnits || '')
+        const direction = req.body.direction === 'sell' ? 'sell' : 'buy'
+        if (direction === 'sell') throw Object.assign(Error('Selling prediction positions is not available yet.'), {status: 404})
+        let inputUnits = String(req.body.inputUnits || '')
         const series = typeof req.body.series === 'string' && req.body.series.length > 0 ? String(req.body.series) : 'WXBTC60M'
         if (side !== 'up' && side !== 'down') throw Object.assign(Error('Choose a side.'), {status: 400})
-        if (!/^[1-9][0-9]{0,14}$/.test(inputUnits)) throw Object.assign(Error('Enter a valid USDC amount.'), {status: 400})
+        if (direction === 'buy' && !/^[1-9][0-9]{0,14}$/.test(inputUnits)) throw Object.assign(Error('Enter a valid USDC amount.'), {status: 400})
         if (typeof req.body.ticker !== 'string') throw Object.assign(Error('Missing market.'), {status: 400})
         const market = await d.market(series)
         if (req.body.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status: 409})
         if (d.now() >= market.closesAt * 1000) throw Object.assign(Error('This market closed. Open the next market.'), {status: 409})
 
         const wallet = new PublicKey(link.circleWalletAddress)
+        const outcomeMint = new PublicKey(market[side])
+        if (direction === 'sell') {
+          const outcomeInfo = await rpc.getAccountInfo(outcomeMint)
+          if (!outcomeInfo || !tokenPrograms.has(outcomeInfo.owner.toBase58()) || outcomeInfo.owner.toBase58() !== 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb') {
+            throw Object.assign(Error('This position cannot be sold from Pocket.'), {status: 409})
+          }
+          const [positionAccount] = PublicKey.findProgramAddressSync(
+            [wallet.toBuffer(), outcomeInfo.owner.toBuffer(), outcomeMint.toBuffer()], associatedTokenProgram,
+          )
+          const account = await rpc.getAccountInfo(positionAccount)
+          if (!account || account.data.length < 72 || !account.data.subarray(0,32).equals(outcomeMint.toBuffer()) || !account.data.subarray(32,64).equals(wallet.toBuffer())) {
+            throw Object.assign(Error('No open position is available to sell.'), {status: 409})
+          }
+          const held = account.data.readBigUInt64LE(64)
+          if (held === 0n) throw Object.assign(Error('No open position is available to sell.'), {status: 409})
+          inputUnits = held.toString()
+        }
         let reviewed: string | null = null
         let blockhash: string | null = null
         let feeLamports: number | null = null
@@ -100,25 +123,19 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         const existingBalance = await rpc.getBalance(wallet).catch(() => null)
         const missingPayer = existingBalance === 0
 
-        const inspected = await d.inspect(market, side, inputUnits, wallet, async (envelope, minimumOutcomeUnits) => {
+        const inspected = await d.inspect(market, side, inputUnits, wallet, async (envelope, minimumOutputUnits, order) => {
           try {
             reviewed = Buffer.from(envelope.serialize()).toString('base64')
             blockhash = envelope.message.recentBlockhash
-            const mint = new PublicKey(market[side])
-            const mintInfo = await rpc.getAccountInfo(mint)
-            if (!mintInfo) { verificationIssue = 'outcome_mint_missing'; return }
-            const [outcomeAccount] = PublicKey.findProgramAddressSync(
-              [wallet.toBuffer(), mintInfo.owner.toBuffer(), mint.toBuffer()],
-              new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
-            )
-            const usdcMint = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
-            const usdcMintInfo = await rpc.getAccountInfo(usdcMint)
-            if (!usdcMintInfo) { verificationIssue = 'usdc_mint_missing'; return }
-            const [sourceAccount] = PublicKey.findProgramAddressSync(
-              [wallet.toBuffer(), usdcMintInfo.owner.toBuffer(), usdcMint.toBuffer()],
-              new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
-            )
-            const before = await rpc.getMultipleAccountsInfoAndContext([wallet, sourceAccount, outcomeAccount])
+            const inputMint = new PublicKey(order.inputMint)
+            const outputMint = new PublicKey(order.outputMint)
+            const [inputInfo,outputInfo] = await Promise.all([rpc.getAccountInfo(inputMint),rpc.getAccountInfo(outputMint)])
+            if (!inputInfo || !outputInfo || !tokenPrograms.has(inputInfo.owner.toBase58()) || !tokenPrograms.has(outputInfo.owner.toBase58())) { verificationIssue = 'token_mint_missing_or_unsupported'; return }
+            if (direction === 'sell' && (inputMint.toBase58() !== market[side] || outputMint.toBase58() !== cashMintAddress || inputInfo.owner.toBase58() !== 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')) { verificationIssue = 'sell_mint_mismatch'; return }
+            if (direction === 'buy' && (inputMint.toBase58() !== usdcMintAddress || outputMint.toBase58() !== market[side])) { verificationIssue = 'buy_mint_mismatch'; return }
+            const [sourceAccount] = PublicKey.findProgramAddressSync([wallet.toBuffer(),inputInfo.owner.toBuffer(),inputMint.toBuffer()],associatedTokenProgram)
+            const [destinationAccount] = PublicKey.findProgramAddressSync([wallet.toBuffer(),outputInfo.owner.toBuffer(),outputMint.toBuffer()],associatedTokenProgram)
+            const before = await rpc.getMultipleAccountsInfoAndContext([wallet, sourceAccount, destinationAccount])
             const tokenAmount = (data: Buffer | undefined, expectedMint: PublicKey) => {
               if (!data) return 0n
               if (data.length < 72 || !data.subarray(0, 32).equals(expectedMint.toBuffer()) ||
@@ -163,7 +180,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
                 estimate = await rpc.simulateTransaction(simulation, {
                   sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed',
                   minContextSlot: before.context.slot,
-                  accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), outcomeAccount.toBase58()]},
+                  accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), destinationAccount.toBase58()]},
                 })
                 break
               } catch (error) {
@@ -173,19 +190,19 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             }
             if (!estimate) return
             const after = estimate.value.accounts
-            if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || !after[2]) {
+            if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || (order.executionMode==='sync'&&!after[2])) {
               verificationIssue = estimate.value.err ? 'simulation_error:' + JSON.stringify(estimate.value.err).slice(0, 160) : 'simulation_accounts_missing'
               return
             }
             const simulatedData = (index: number) => Buffer.from(after[index]!.data[0], 'base64')
-            const beforeUsdc = tokenAmount(before.value[1]?.data, usdcMint)
-            const afterUsdc = tokenAmount(simulatedData(1), usdcMint)
-            const beforeOutcome = tokenAmount(before.value[2]?.data, mint)
-            const afterOutcome = tokenAmount(simulatedData(2), mint)
-            if (beforeUsdc - afterUsdc !== BigInt(inputUnits) ||
-                afterOutcome - beforeOutcome < BigInt(minimumOutcomeUnits)) { verificationIssue = 'token_delta_mismatch'; return }
+            const beforeInput = tokenAmount(before.value[1]?.data, inputMint)
+            const afterInput = tokenAmount(simulatedData(1), inputMint)
+            const beforeOutput = tokenAmount(before.value[2]?.data, outputMint)
+            const afterOutput = after[2] ? tokenAmount(simulatedData(2), outputMint) : beforeOutput
+            if (beforeInput - afterInput !== BigInt(order.inputUnits)) { verificationIssue = 'input_delta_mismatch'; return }
+            if (afterOutput===null || (order.executionMode === 'sync' && afterOutput - beforeOutput < BigInt(minimumOutputUnits))) { verificationIssue = 'output_delta_mismatch'; return }
             economicEffectsVerified = true
-            const funding = after[2].lamports - (before.value[2]?.lamports ?? 0)
+            const funding = (after[2]?.lamports ?? 0) - (before.value[2]?.lamports ?? 0)
             if (funding >= 0 && openingBalance - after[0].lamports === (walletPaysFee ? feeLamports : 0) + funding) {
               fundingLamports = funding
               const required = feeLamports + funding
@@ -193,9 +210,14 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               sufficientBalance = !needsSol
             } else verificationIssue = 'sol_delta_mismatch'
           } catch (error) { verificationIssue = 'verification_exception:' + (error instanceof Error ? error.message : String(error)).slice(0, 160) }
-        }, missingPayer ? 150 : 0)
+        }, missingPayer ? 150 : 0, direction)
 
         if (!reviewed || !blockhash) throw Object.assign(Error('World returned no signable transaction.'), {status: 503})
+        const swapTerms = 'swapTerms' in inspected ? inspected.swapTerms : undefined
+        if (inspected.executionMode === 'async' &&
+            !swapTerms?.some((term:{matchesOrderOutput?:boolean;matchesMinimumOutput?:boolean})=>term.matchesOrderOutput&&term.matchesMinimumOutput)) {
+          throw Object.assign(Error('The quoted price could not be bound to the signed order. Try again.'), {status: 503})
+        }
         if (feeLamports === null || fundingLamports === null || !economicEffectsVerified) {
           console.warn('world-order-cost-check', {series, verificationIssue, feeSet:feeLamports !== null, fundingSet:fundingLamports !== null, economicEffectsVerified})
           throw Object.assign(Error('Order cost could not be verified. Try again shortly.'), {status: 503})
@@ -208,9 +230,15 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
           walletAddress: link.circleWalletAddress,
           ticker: market.ticker,
           side,
+          direction,
           inputUnits: inspected.inputUnits,
           outcomeUnits: inspected.outcomeUnits,
           minimumOutcomeUnits: inspected.minimumOutcomeUnits,
+          inputMint: inspected.inputMint,
+          outputMint: inspected.outputMint,
+          outputUnits: inspected.outputUnits,
+          minimumOutputUnits: inspected.minimumOutputUnits,
+          executionMode: inspected.executionMode,
           reviewedTransaction: reviewed,
           blockhash,
           feeLamports,
@@ -261,18 +289,25 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         if (!blockhashValid.value) {
           return res.status(409).json({ok: false, error: 'This order expired before submission. Preview a fresh price.'})
         }
+        const direction = q.direction || 'buy'
         const metadata: Record<string, string> = {
           network: 'solana',
           quoteToken: token,
           walletAddress: q.walletAddress,
           ticker: q.ticker,
           side: q.side,
+          direction,
           amount: q.inputUnits,
-          assetSymbol: 'USDC',
-          toAsset: q.side === 'up' ? 'YES' : 'NO',
+          assetSymbol: direction === 'buy' ? 'USDC' : q.side === 'up' ? 'Up' : 'Down',
+          inputMint: q.inputMint || usdcMintAddress,
+          outputMint: q.outputMint || (q.side === 'up' ? 'YES' : 'NO'),
+          outputUnits: q.outputUnits || q.outcomeUnits,
+          minimumOutputUnits: q.minimumOutputUnits || q.minimumOutcomeUnits,
+          executionMode: q.executionMode || 'sync',
+          toAsset: direction === 'buy' ? (q.side === 'up' ? 'YES' : 'NO') : 'CASH',
           outcomeUnits: q.outcomeUnits,
           minimumOutcomeUnits: q.minimumOutcomeUnits,
-          intentFingerprint: 'world:' + q.walletId + ':' + q.ticker + ':' + q.side + ':' + q.inputUnits,
+          intentFingerprint: 'world:' + direction + ':' + q.walletId + ':' + q.ticker + ':' + q.side + ':' + q.inputUnits,
         }
         const claim = await d.claim({
           ownerId, idempotencyKey: key, action: actionName, metadata,
@@ -287,7 +322,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             walletAddress: q.walletAddress,
             userToken: String(req.body.circleUserToken || ''),
             rawTransaction: q.reviewedTransaction,
-            purpose: 'prediction',
+            purpose: (q.direction||'buy')==='sell'?'prediction-sale':'prediction',
           })
         } catch (reason) {
           await d.record({ownerId, idempotencyKey: key, action: actionName, status: 'not_submitted', metadata})
@@ -306,7 +341,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
 
       if (!existing) return res.json({ok: true, status: 'not_submitted'})
       if (['completed', 'failed'].includes(existing.status)) {
-        return res.json({ok: true, status: existing.status, txHash: existing.metadata?.txHash, amountOut: existing.metadata?.amountOut})
+        return res.json({ok: true, status: existing.status, txHash: existing.metadata?.txHash, amountOut: existing.metadata?.amountOut, filledInputUnits:existing.metadata?.filledInputUnits, partialFill:existing.metadata?.partialFill==='true'})
       }
 
       if (action === 'submit') {
@@ -329,7 +364,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
           return res.json({ok: true, status: 'not_submitted', reason: 'cancelled'})
         }
         if (['completed', 'failed'].includes(saved.status)) {
-          return res.json({ok: true, status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut})
+          return res.json({ok: true, status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true'})
         }
 
         await d.broadcast(saved, raw, hash, q)

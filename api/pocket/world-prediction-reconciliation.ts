@@ -4,15 +4,16 @@ import {getRpc} from '../relay-solana.js'
 import {recordCirclePocketAction, type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
 import {verifyWorldWalletSignature} from './world-prediction-signature.js'
 import {submitToWorldLander} from './world-prediction-lander.js'
+import {worldOrderStatus} from './world-predictions.js'
 import {openWorldOrder, type WorldOrderQuote} from './world-prediction-quote.js'
 
-const defaults = {rpc: () => new Connection(getRpc(), 'confirmed'), record: recordCirclePocketAction, now: Date.now, submit: submitToWorldLander}
+const defaults = {rpc: () => new Connection(getRpc(), 'confirmed'), record: recordCirclePocketAction, now: Date.now, submit: submitToWorldLander, orderStatus: worldOrderStatus}
 
 export async function reconcileWorldOrder(record: CirclePocketActionRecord, overrides: Partial<typeof defaults> = {}) {
   const d = {...defaults, ...overrides}
   if (record.action !== 'wallet.world-order' || record.metadata?.network !== 'solana') throw Error('Invalid World order record.')
   if (['completed','failed','cancelled','not_submitted'].includes(record.status)) {
-    return {status: record.status, txHash: record.metadata?.txHash, amountOut: record.metadata?.amountOut}
+    return {status: record.status, txHash: record.metadata?.txHash, amountOut: record.metadata?.amountOut, filledInputUnits:record.metadata?.filledInputUnits, partialFill:record.metadata?.partialFill==='true'}
   }
   const q = openWorldOrder(record.metadata.quoteToken || '', record.ownerId, d.now(), true)
   if (record.idempotencyKey !== 'pocket:world-order:' + q.id || record.metadata.walletAddress !== q.walletAddress) {
@@ -22,9 +23,27 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
   if (await rpc.getGenesisHash() !== '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d') throw Error('Wrong Solana network.')
 
   const raw = record.metadata.signedTransaction, hash = record.metadata.txHash
-  const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string) => {
-    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {})}})
-    return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut}
+  const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string, filledInputUnits?:string) => {
+    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{})}})
+    return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true'}
+  }
+  const reconcileAsyncSale = async () => {
+    let order: Awaited<ReturnType<typeof worldOrderStatus>>
+    try { order = await d.orderStatus(hash!) }
+    catch { return {status:'pending',txHash:hash} }
+    if (order.status === 'failed' || order.status === 'expired') return finish('failed')
+    if (order.status !== 'closed') return {status:'pending',txHash:hash}
+    if (!order.fills.length || !q.inputUnits || !(q.minimumOutputUnits || q.minimumOutcomeUnits)) return {status:'pending',txHash:hash}
+    const filledInput = order.fills.reduce((sum,fill)=>sum+BigInt(fill.inputUnits),0n)
+    const filledOutput = order.fills.reduce((sum,fill)=>sum+BigInt(fill.outputUnits),0n)
+    const requestedInput = BigInt(q.inputUnits)
+    const minimumOutput = BigInt(q.minimumOutputUnits || q.minimumOutcomeUnits)
+    if (filledInput <= 0n || filledInput > requestedInput || filledOutput <= 0n ||
+        filledOutput * requestedInput < minimumOutput * filledInput) {
+      return {status:'pending',txHash:hash}
+    }
+    const saved = await d.record({...record,status:'completed',metadata:{...record.metadata,filledInputUnits:filledInput.toString(),amountOut:filledOutput.toString(),...(filledInput<requestedInput?{partialFill:'true'}:{})}})
+    return {status:saved.status,txHash:saved.metadata?.txHash,amountOut:saved.metadata?.amountOut,filledInputUnits:saved.metadata?.filledInputUnits,partialFill:saved.metadata?.partialFill==='true'}
   }
 
   if (hash && raw) {
@@ -39,7 +58,28 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
     if (state) {
       if (state.err) return finish('failed')
       if (state.confirmationStatus === 'confirmed' || state.confirmationStatus === 'finalized') {
-        return finish('completed', q.outcomeUnits)
+        if ((q.direction || 'buy') === 'sell' && q.executionMode === 'async') {
+          return reconcileAsyncSale()
+        }
+        if ((q.direction||'buy') === 'sell' && q.executionMode === 'sync') {
+          const tx=await rpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null)
+          if(!tx?.meta||!q.inputMint||!q.outputMint||!q.inputUnits||!(q.minimumOutputUnits||q.minimumOutcomeUnits))return {status:'pending',txHash:hash}
+          const ownedAmount=(entries:typeof tx.meta.preTokenBalances,mint:string):bigint|null=>{
+            if(!entries)return null
+            const matching=entries.filter(entry=>entry.mint===mint&&entry.owner===wallet.toBase58())
+            if(!matching.length)return 0n
+            try{let total=0n;for(const entry of matching)total+=BigInt(entry.uiTokenAmount.amount);return total}catch{return null}
+          }
+          const inputBefore=ownedAmount(tx.meta.preTokenBalances,q.inputMint)
+          const inputAfter=ownedAmount(tx.meta.postTokenBalances,q.inputMint)
+          const outputBefore=ownedAmount(tx.meta.preTokenBalances,q.outputMint)
+          const outputAfter=ownedAmount(tx.meta.postTokenBalances,q.outputMint)
+          if(inputBefore===null||inputAfter===null||outputBefore===null||outputAfter===null)return {status:'pending',txHash:hash}
+          const sold=inputBefore-inputAfter,received=outputAfter-outputBefore
+          if(sold!==BigInt(q.inputUnits)||received<BigInt(q.minimumOutputUnits||q.minimumOutcomeUnits))return {status:'pending',txHash:hash}
+          return finish('completed',received.toString(),sold.toString())
+        }
+        return finish('completed', q.outputUnits || q.outcomeUnits)
       }
       return {status: 'pending', txHash: hash}
     }
@@ -48,6 +88,7 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
     if (stillValid.value) return {status: 'pending', txHash: hash}
     // Give indexers time to expose a landed signature after the blockhash expires.
     if (d.now() - Number(record.metadata.landerAttemptedAt || record.updatedAt) < 60_000) return {status: 'pending', txHash: hash}
+    if ((q.direction||'buy')==='sell'&&q.executionMode==='async') return reconcileAsyncSale()
     return finish('not_submitted')
   }
 

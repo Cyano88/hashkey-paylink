@@ -3,8 +3,14 @@ import {PublicKey} from '@solana/web3.js'
 
 const metadataApi = 'https://api.world.xyz'
 const orderApi = 'https://quote-api.world.xyz'
+const dflowOrderApi = 'https://quote-api.dflow.net'
 const settlementMint = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
 const usdcMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+const spotPairs:Record<string,string>={BTC:'XBTUSD',ETH:'ETHUSD',SOL:'SOLUSD',XRP:'XRPUSD',HYPE:'HYPEUSD'}
+type SpotPoint={time:number;price:number}
+type SpotSeries={status:'live'|'delayed'|'unavailable'|'sources-disagree';last:SpotPoint|null;points:SpotPoint[]}
+const spotCache=new Map<string,{until:number;value:SpotSeries}>()
+const spotPending=new Map<string,Promise<SpotSeries>>()
 
 
 async function readWorld(url: URL) {
@@ -18,6 +24,24 @@ async function readWorld(url: URL) {
   return response.json()
 }
 
+export async function worldOrderStatus(signature:string) {
+  if(!/^[1-9A-HJ-NP-Za-km-z]{70,90}$/.test(signature))throw Error('Invalid World order signature.')
+  const key=process.env.DFLOW_API_KEY
+  if(!key)throw Error('DFlow order status is not configured.')
+  const url=new URL('/order-status',dflowOrderApi)
+  url.searchParams.set('signature',signature)
+  const response=await fetch(url,{headers:{'x-api-key':key,'user-agent':'HashPayLink/1.0',accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000),cache:'no-store'})
+  if(!response.ok)throw Error('DFlow order status returned HTTP '+response.status+'.')
+  const body=await response.json()
+  const states=['pending','open','pendingClose','closed','expired','failed']
+  if(!states.includes(body.status))throw Error('World order status unavailable.')
+  const fills=Array.isArray(body.fills)?body.fills.flatMap((fill:Record<string,unknown>)=>{
+    const input=String(fill.inAmount??''),output=String(fill.outAmount??'')
+    return /^[1-9][0-9]*$/.test(input)&&/^[1-9][0-9]*$/.test(output)?[{inputUnits:input,outputUnits:output}]:[]
+  }):[]
+  return {status:body.status as 'pending'|'open'|'pendingClose'|'closed'|'expired'|'failed',fills}
+}
+
 type WorldMarket = {
   ticker: string; eventTicker: string; title: string; status: string; openTime: number; closeTime: number
   yesAsk?:string|null;noAsk?:string|null;yesSubTitle: string; rulesPrimary: string | {template: string; tokens: Record<string,{type:string;value:string|number}>}
@@ -25,16 +49,25 @@ type WorldMarket = {
 }
 
 export function bitcoinMarketRules(rules: WorldMarket['rulesPrimary']) {
-  if (typeof rules === 'string' && rules.trim()) return rules
-  if (!rules || typeof rules !== 'object' || typeof rules.template !== 'string') throw Error('Bitcoin market rules unavailable.')
-  return rules.template.replace(/\{(\w+)\}/g, (_, key: string) => {
-    const token = rules.tokens?.[key]
-    if (token?.type === 'string' && typeof token.value === 'string') return token.value
-    if (token?.type === 'timestamp' && typeof token.value === 'number' && Number.isFinite(token.value)) {
-      return new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'}).format(token.value*1000)+' UTC'
-    }
-    throw Error('Bitcoin market rules unavailable.')
-  })
+  let text: string
+  if (typeof rules === 'string' && rules.trim()) text = rules.trim()
+  else {
+    if (!rules || typeof rules !== 'object' || typeof rules.template !== 'string') throw Error('Bitcoin market rules unavailable.')
+    text = rules.template.replace(/\{(\w+)\}/g, (_, key: string) => {
+      const token = rules.tokens?.[key]
+      if (token?.type === 'string' && typeof token.value === 'string') return token.value
+      if (token?.type === 'timestamp' && typeof token.value === 'number' && Number.isFinite(token.value)) {
+        return new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'}).format(token.value*1000)+' UTC'
+      }
+      throw Error('Bitcoin market rules unavailable.')
+    })
+  }
+  // Expose the market's actual comparison and times in customer language. Do not
+  // silently invent a rule for a market whose published rule has another shape.
+  const match = text.match(/^If the (?:[A-Za-z ]+ )?([A-Z]{2,10})\/USD (\d+)-second time-weighted average price at (.+?) is at least the (?:[A-Za-z ]+ )?\1\/USD \d+-second time-weighted average price at (.+?), then the market resolves to Yes\.?$/i)
+  if (!match) throw Error('Bitcoin market rules are not available in a supported format.')
+  const [,asset,seconds,closeTime,openTime] = match
+  return `Resolves Up if the ${seconds}-second average ${asset}/USD price at ${closeTime} is at least the ${seconds}-second average at ${openTime}. Otherwise, it resolves Down. The live spot price is indicative; the market result follows this comparison.`
 }
 
 export async function currentBitcoinMarket(series = 'WXBTC60M') {
@@ -54,7 +87,7 @@ export async function currentBitcoinMarket(series = 'WXBTC60M') {
         up: new PublicKey(account.yesMint).toBase58(), down: new PublicKey(account.noMint).toBase58()}
     }
   }
-  throw Error('This market is currently closed.')
+  throw Object.assign(Error('This market is currently closed.'),{status:409})
 }
 
 export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeof currentBitcoinMarket>>) {
@@ -69,25 +102,104 @@ export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeo
   ).sort((a:{ts:number}, b:{ts:number})=>a.ts-b.ts)
 }
 
+async function krakenSpotSeries(asset:string,open:number,close:number):Promise<SpotSeries|null>{
+  const pair=spotPairs[asset]
+  if(!pair)return null
+  const base='https://api.kraken.com/0/public/'
+  const [tradesResponse,candlesResponse]=await Promise.all([
+    fetch(base+'Trades?'+new URLSearchParams({pair}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
+    fetch(base+'OHLC?'+new URLSearchParams({pair,interval:'1',since:String(Math.floor(open/60)*60)}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
+  ])
+  if(!tradesResponse.ok||!candlesResponse.ok)throw Error('Spot price source unavailable.')
+  const [tradesBody,candlesBody]=await Promise.all([tradesResponse.json(),candlesResponse.json()])
+  if(tradesBody.error?.length||candlesBody.error?.length)throw Error('Spot price source unavailable.')
+  const tradeRow=Object.entries(tradesBody.result||{}).find(([key])=>key!=='last')?.[1]
+  const latest=Array.isArray(tradeRow)?tradeRow.reduce((best:any,row:any)=>Array.isArray(row)&&Number(row[2])>Number(best?.[2])?row:best,null):null
+  const tick=Array.isArray(latest)?{time:Number(latest[2]),price:Number(latest[0])}:null
+  const candleRow=Object.entries(candlesBody.result||{}).find(([key])=>key!=='last')?.[1]
+  const now=Date.now()/1000
+  const points=Array.isArray(candleRow)?candleRow.flatMap((row:any)=>{
+    if(!Array.isArray(row)||row.length<5)return []
+    const time=Number(row[0])+59,price=Number(row[4])
+    return Number.isFinite(time)&&time>=open&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
+  }):[]
+  return {status:tick&&tick.time<=now+5&&now-tick.time<=20?'live':tick&&now-tick.time<=90?'delayed':'unavailable',last:tick&&Number.isFinite(tick.time)&&Number.isFinite(tick.price)&&tick.price>0?tick:null,points:points.sort((a,b)=>a.time-b.time)}
+}
+
+async function coinbaseSpotSeries(asset:string,open:number,close:number):Promise<SpotSeries|null>{
+  const product='https://api.exchange.coinbase.com/products/'+encodeURIComponent(asset+'-USD')
+  const [tickerResponse,candlesResponse]=await Promise.all([
+    fetch(product+'/ticker',{signal:AbortSignal.timeout(4500),cache:'no-store'}),
+    fetch(product+'/candles?'+new URLSearchParams({granularity:'60',start:new Date(open*1000).toISOString(),end:new Date(Math.min(Date.now()/1000,close)*1000).toISOString()}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
+  ])
+  if(!tickerResponse.ok)throw Error('Spot price source unavailable.')
+  const [ticker,candles]=await Promise.all([tickerResponse.json(),candlesResponse.ok?candlesResponse.json():Promise.resolve([])])
+  const tick={time:Date.parse(ticker.time)/1000,price:Number(ticker.price)}
+  const now=Date.now()/1000
+  const points=Array.isArray(candles)?candles.flatMap((row:any)=>{
+    if(!Array.isArray(row)||row.length<5)return []
+    const time=Number(row[0])+59,price=Number(row[4])
+    return Number.isFinite(time)&&time>=open&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
+  }):[]
+  return {status:Number.isFinite(tick.time)&&tick.time<=now+5&&now-tick.time<=20?'live':Number.isFinite(tick.time)&&now-tick.time<=90?'delayed':'unavailable',last:Number.isFinite(tick.time)&&Number.isFinite(tick.price)&&tick.price>0?tick:null,points:points.sort((a,b)=>a.time-b.time)}
+}
+
+/** Spot display is indicative only. Use two independent feeds when both are fresh;
+ * never present an old quote as current or silently fall back to an unrelated price. */
+export async function worldSpotSeries(asset:string,open:number,close:number):Promise<SpotSeries>{
+  if(!spotPairs[asset]||!Number.isSafeInteger(open)||!Number.isSafeInteger(close)||close<=open||close-open>60*60)throw Object.assign(Error('Invalid spot-price request.'),{status:400})
+  const cacheKey=asset+':'+open+':'+close,cached=spotCache.get(cacheKey)
+  if(cached&&Date.now()<cached.until)return cached.value
+  const pending=spotPending.get(cacheKey)
+  if(pending)return pending
+  const task=(async()=>{
+    const results=await Promise.allSettled([krakenSpotSeries(asset,open,close),coinbaseSpotSeries(asset,open,close)])
+    const feeds=results.flatMap(result=>result.status==='fulfilled'&&result.value?[result.value]:[])
+    const fresh=feeds.filter(feed=>feed.status==='live'&&feed.last)
+    let value:SpotSeries
+    if(fresh.length>1){
+      const low=Math.min(...fresh.map(feed=>feed.last!.price)),high=Math.max(...fresh.map(feed=>feed.last!.price))
+      if((high-low)/low>0.01)value={status:'sources-disagree',last:null,points:[]}
+      else value=fresh.sort((a,b)=>b.last!.time-a.last!.time)[0]
+    }else if(fresh.length===1)value=fresh[0]
+    else{
+      const delayed=feeds.filter(feed=>feed.last).sort((a,b)=>b.last!.time-a.last!.time)[0]
+      value=delayed?{...delayed,status:'delayed'}:{status:'unavailable',last:null,points:[]}
+    }
+    value={...value,points:value.points.filter(point=>point.time>=open&&point.time<close&&point.time<=Date.now()/1000).slice(-120)}
+    spotCache.set(cacheKey,{until:Date.now()+5000,value})
+    return value
+  })().finally(()=>spotPending.delete(cacheKey))
+  spotPending.set(cacheKey,task)
+  return task
+}
+
 // Inspect the quote and pass its signing envelope to the caller for server-side verification.
 export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof currentBitcoinMarket>>,
   side: 'up'|'down', usdcUnits: string, wallet?: PublicKey,
-  inspectTransaction?: (tx: ReturnType<typeof inspectWorldSigningEnvelope>, minimumOutcomeUnits: string) => Promise<void>, reserveBytes = 0) {
-  if (!/^[1-9][0-9]{0,18}$/.test(usdcUnits)) throw Error('Invalid USDC amount.')
+  inspectTransaction?: (tx: ReturnType<typeof inspectWorldSigningEnvelope>, minimumOutputUnits: string, order: {direction:'buy'|'sell';inputMint:string;outputMint:string;inputUnits:string;outputUnits:string;executionMode:'sync'|'async'}) => Promise<void>, reserveBytes = 0, direction: 'buy'|'sell' = 'buy') {
+  if (!/^[1-9][0-9]{0,18}$/.test(usdcUnits)) throw Error('Invalid order amount.')
+  const inputMint = direction === 'buy' ? usdcMint : market[side]
+  const outputMint = direction === 'buy' ? market[side] : settlementMint
   const url = new URL('/order', orderApi)
-  url.search = new URLSearchParams({inputMint: usdcMint, outputMint: market[side], amount: usdcUnits,
+  url.search = new URLSearchParams({inputMint, outputMint, amount: usdcUnits,
     transactionVersion: 'v0', ...(reserveBytes ? {reserveTransactionSize:String(reserveBytes)} : {}), ...(wallet ? {userPublicKey: wallet.toBase58()} : {})}).toString()
   const q = await readWorld(url)
-  if (Date.now() >= market.closesAt*1000 || q.inputMint !== usdcMint || q.outputMint !== market[side] ||
+  if (Date.now() >= market.closesAt*1000 || q.inputMint !== inputMint || q.outputMint !== outputMint ||
       String(q.inAmount) !== usdcUnits || !/^[1-9][0-9]*$/.test(String(q.minOutAmount)) ||
       !/^[1-9][0-9]*$/.test(String(q.outAmount)) || BigInt(q.minOutAmount)>BigInt(q.outAmount)) {
     throw Error('World quote no longer matches this selection.')
   }
-  const quote = {side, inputUnits: usdcUnits, outcomeUnits: String(q.outAmount), minimumOutcomeUnits: String(q.minOutAmount)}
+  if (direction === 'sell' && q.executionMode !== 'sync' && q.executionMode !== 'async') throw Error('World sale execution mode is unavailable.')
+  const executionMode: 'sync'|'async' = q.executionMode === 'async' ? 'async' : 'sync'
+  const quote = {direction, side, inputUnits: usdcUnits, outputUnits: String(q.outAmount), minimumOutputUnits: String(q.minOutAmount),
+    outcomeUnits: direction === 'buy' ? String(q.outAmount) : usdcUnits,
+    minimumOutcomeUnits: direction === 'buy' ? String(q.minOutAmount) : usdcUnits,
+    inputMint, outputMint, executionMode}
   if (!wallet) return quote
   if (typeof q.transaction !== 'string' || q.transaction.length>1644) throw Error('No compatible Pocket transaction returned.')
   const tx = inspectWorldSigningEnvelope(q.transaction, wallet)
-  await inspectTransaction?.(tx, quote.minimumOutcomeUnits)
+  await inspectTransaction?.(tx, quote.minimumOutputUnits, {direction,inputMint,outputMint,inputUnits:usdcUnits,outputUnits:String(q.outAmount),executionMode})
   const message = tx.message
   const instructions = message.compiledInstructions.map(instruction => ({
     program: message.staticAccountKeys[instruction.programIdIndex].toBase58(),
@@ -103,14 +215,15 @@ export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof curr
     const quotedUnits = data.readBigUInt64LE(data.length - 12).toString()
     return [{
       quotedUnits,
-      matchesOrderOutput: quotedUnits === quote.outcomeUnits,
+      matchesOrderOutput: quotedUnits === quote.outputUnits,
       slippageBps: data.readUInt16LE(data.length - 4),
       platformFeeBps: data.readUInt16LE(data.length - 2),
+      matchesMinimumOutput: BigInt(quotedUnits) * BigInt(10_000-data.readUInt16LE(data.length-4)) / 10_000n >= BigInt(quote.minimumOutputUnits),
     }]
   })
   return {...quote, wireVersion: message.version, bytes: tx.serialize().length,
     signerCount: tx.signatures.length, walletSignerIndex: 0,
-    inputMint: usdcMint, outcomeMint: market[side],
+    ...quote,
     staticAccounts: message.staticAccountKeys.map(account => account.toBase58()),
     lookupTables: message.addressTableLookups.map(table => ({
       address: table.accountKey.toBase58(),
@@ -120,17 +233,60 @@ export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof curr
 
 }
 
-export async function worldOpenPositionValue(wallet: string) {
+type WorldOrderBasis = {status:string;createdAt?:number;metadata?:Record<string,string>}
+
+function tokenUnits(raw:unknown):bigint|null {
+  const value=String(raw??'')
+  if(!/^\d+(?:\.\d{1,6})?$/.test(value))return null
+  const [whole,fraction='']=value.split('.')
+  return BigInt(whole)*1000000n+BigInt(fraction.padEnd(6,'0'))
+}
+
+function unitCandidates(raw:unknown):bigint[] {
+  const value=String(raw??'')
+  if(!/^\d+(?:\.\d{1,6})?$/.test(value))return []
+  if(value.includes('.')){const parsed=tokenUnits(value);return parsed===null?[]:[parsed]}
+  const integer=BigInt(value)
+  return [integer,integer*1000000n]
+}
+
+export async function worldOpenPositionValue(wallet: string, orders:WorldOrderBasis[] = []) {
   const key = new PublicKey(wallet)
   const url = new URL('/api/v1/positions', metadataApi)
   url.searchParams.set('wallet', key.toBase58())
   const {positions} = await readWorld(url)
   if (!Array.isArray(positions)) throw Error('Missing positions.')
-  const items=positions.map(position=>({
-    id:position.outcomeMint,ticker:position.marketTicker,size:position.size,title:position.marketTitle,side:position.outcome,
-    usd:position.settlementMint===settlementMint?worldDollars(position.marketValueUsd):null
-  }))
-  return {items,valueUsd:items.every(p=>p.usd!==null)?items.reduce((sum,p)=>sum+p.usd!,0):null}
+  const activeTickers=new Set((await cryptoMarketCards().catch(()=>[])).map(card=>card.ticker))
+  const basis=new Map<string,{spent:bigint;outcome:bigint;valid:boolean}>()
+  for(const order of [...orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))){
+    const m=order.metadata
+    if(order.status!=='completed'||m?.network!=='solana'||m.walletAddress!==key.toBase58()||!m.ticker||!m.side||!m.amount||!/^\d+$/.test(m.amount))continue
+    const side=m.side==='up'?'yes':m.side==='down'?'no':m.side
+    if(side!=='yes'&&side!=='no')continue
+    const k=m.ticker+':'+side,previous=basis.get(k)||{spent:0n,outcome:0n,valid:true}
+    if(m.direction==='sell'){
+      const sold=String(m.filledInputUnits||m.amount)
+      if(!/^\d+$/.test(sold)||BigInt(sold)>previous.outcome){basis.set(k,{spent:0n,outcome:0n,valid:false});continue}
+      const removed=previous.outcome===0n?0n:previous.spent*BigInt(sold)/previous.outcome
+      basis.set(k,{spent:previous.spent-removed,outcome:previous.outcome-BigInt(sold),valid:previous.valid})
+      continue
+    }
+    if(!m.outcomeUnits||!/^\d+$/.test(m.outcomeUnits))continue
+    basis.set(k,{spent:previous.spent+BigInt(m.amount),outcome:previous.outcome+BigInt(m.outcomeUnits),valid:previous.valid})
+  }
+  const items=positions.map(position=>{
+    const side=String(position.outcome||'').toLowerCase()
+    const key=String(position.marketTicker||'')+':'+side
+    const tracked=basis.get(key)
+    const held=unitCandidates(position.size)
+    const basisMatches=Boolean(tracked?.valid&&held.includes(tracked.outcome))
+    const usd=position.settlementMint===settlementMint?worldDollars(position.marketValueUsd):null
+    const costUsd=basisMatches&&tracked?Number(tracked.spent)/1e6:null
+    return {id:position.outcomeMint,ticker:position.marketTicker,size:position.size,title:position.marketTitle,side,usd,costUsd,pnlUsd:usd!==null&&costUsd!==null?usd-costUsd:null,sellable:activeTickers.has(String(position.marketTicker||''))}
+  })
+  const valueUsd=items.every(p=>p.usd!==null)?items.reduce((sum,p)=>sum+p.usd!,0):null
+  const pnlUsd=items.every(p=>p.pnlUsd!==null)?items.reduce((sum,p)=>sum+p.pnlUsd!,0):null
+  return {items,valueUsd,pnlUsd}
 }
 
 function worldDollars(raw:unknown){
@@ -139,15 +295,53 @@ function worldDollars(raw:unknown){
   return Number.isFinite(value)?value:null
 }
 
-export async function worldRecentActivity(wallet:string){
+export async function worldRecentActivity(wallet:string,orders:WorldOrderBasis[]=[]){
   const url=new URL('/api/v1/activity',metadataApi)
   url.search=new URLSearchParams({wallet:new PublicKey(wallet).toBase58(),limit:'25'}).toString()
   const {activity}=await readWorld(url)
   if(!Array.isArray(activity))throw Error('Missing activity.')
-  return {items:activity.map(row=>({
-    id:row.signature+':'+row.eventIndex,title:row.marketTitle,side:row.side,time:row.blockTimestamp,
-    usd:row.settlementMint===settlementMint?worldDollars(row.totalUsd):null
-  }))}
+  const completeHistory=activity.length<25
+  const key=new PublicKey(wallet).toBase58()
+  const basis=new Map<string,number>()
+  for(const order of orders){
+    const m=order.metadata
+    if(order.status!=='completed'||m?.network!=='solana'||m.walletAddress!==key||!m.ticker||!m.side||!m.amount||!/^[0-9]+$/.test(m.amount))continue
+    const side=m.side==='up'?'yes':m.side==='down'?'no':m.side
+    if(side!=='yes'&&side!=='no')continue
+    const bucket=m.ticker+':'+side
+    basis.set(bucket,(basis.get(bucket)||0)+Number(BigInt(m.amount))/1e6)
+  }
+  const normalized=activity.map((row:any)=>{
+    const side=String(row.side||'')
+    const match=side.match(/^(buy|sell|redeem|burn)_(yes|no)$/)
+    return {id:String(row.signature||'')+':'+String(row.eventIndex??''),title:String(row.marketTitle||'Prediction market'),ticker:String(row.marketTicker||row.ticker||''),side,time:Number(row.blockTimestamp)||undefined,usd:row.settlementMint===settlementMint?worldDollars(row.totalUsd):null,result:match?.[1]==='redeem'?'won' as const:match?.[1]==='burn'?'lost' as const:undefined,outcome:match?.[2]||'',kind:match?.[1]||''}
+  })
+  const settlements=new Map<string,{result:'won'|'lost';payout:number;proceeds:number;time?:number;row:typeof normalized[number]}>()
+  for(const item of normalized){
+    if(!item.result||!item.ticker||!item.outcome)continue
+    const bucket=item.ticker+':'+item.outcome
+    const current=settlements.get(bucket)||{result:item.result,payout:0,proceeds:0,time:item.time,row:item}
+    if(item.result==='won')current.result='won'
+    if(item.kind==='redeem'&&typeof item.usd==='number')current.payout+=item.usd
+    if((item.time||0)>=(current.time||0)){current.time=item.time;current.row=item}
+    settlements.set(bucket,current)
+  }
+  for(const item of normalized){
+    if(item.kind!=='sell'||!item.ticker||!item.outcome||typeof item.usd!=='number')continue
+    const current=settlements.get(item.ticker+':'+item.outcome)
+    if(current)current.proceeds+=item.usd
+  }
+  const emitted=new Set<string>()
+  const items=normalized.flatMap(item=>{
+    if(!item.result||!item.ticker||!item.outcome)return [{id:item.id,title:item.title,side:item.side,time:item.time,usd:item.usd}]
+    const bucket=item.ticker+':'+item.outcome
+    if(emitted.has(bucket))return []
+    emitted.add(bucket)
+    const summary=settlements.get(bucket)!
+    const cost=basis.get(bucket)
+    return [{id:summary.row.id,title:summary.row.title,side:summary.result,ticker:item.ticker,time:summary.time,usd:summary.payout||null,result:summary.result,pnlUsd:completeHistory&&typeof cost==='number'?Math.round((summary.payout+summary.proceeds-cost)*100)/100:null}]
+  })
+  return {items}
 }
 
 type MarketCard={series:string;ticker:string;asset:string;minutes:number;opensAt:number;closesAt:number;yesAsk:string|null;noAsk:string|null}

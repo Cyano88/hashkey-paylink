@@ -15,6 +15,20 @@ export function pocketMoneyNotification(row:PocketActivityRow):PocketMoneyNotice
  const success=(bank?['settled','completed']:bill?['delivered']:['confirmed','completed','successful','success','settled','paid']).includes(state)
  if(!success&&!refunded&&!refundAvailable&&!failed)return null
  if(!row.txHash)return null
+ if(source==='prediction-order'){
+  if(!/^\d+$/.test(row.amount))return null
+  const stake=(Number(BigInt(row.amount))/1e6).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2})
+  const assetCode=/^WX(BTC|ETH|SOL|HYPE|XRP)/.exec(row.predictionTicker||'')?.[1]
+  const assetName:Record<string,string>={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',HYPE:'Hyperliquid',XRP:'XRP'}
+  const side=row.predictionSide==='up'?'Up':row.predictionSide==='down'?'Down':''
+  if(!assetCode||!side)return null
+  const eventId='pocket-payment:prediction-order:'+row.eventId+':'+(failed?'failed':refunded?'refunded':'completed')
+  if(row.activityLabel==='Prediction sale'){
+   const proceeds=row.receivedAmount&&/^\d+$/.test(row.receivedAmount)?(Number(BigInt(row.receivedAmount))/1e6).toLocaleString('en-US',{maximumFractionDigits:6}):''
+   return {eventId,title:failed?'Sale not completed':'Position sold',body:failed?`Your ${assetName[assetCode]} ${side} position could not be sold.`:proceeds?`Your ${assetName[assetCode]} ${side} position was sold. CASH ${proceeds} returned to your wallet.`:`Your ${assetName[assetCode]} ${side} position sale was confirmed.`,path:'/services/predictions/portfolio',tag:'pocket-payment:prediction-order:'+row.eventId,occurredAt:row.statusUpdatedAt||row.ts}
+  }
+  return {eventId,title:failed?'Prediction not placed':'Prediction placed',body:failed?`Your ${stake} ${assetName[assetCode]} ${side} prediction was not placed.`:`Your ${stake} ${assetName[assetCode]} ${side} position is open.`,path:'/services/predictions/portfolio',tag:'pocket-payment:prediction-order:'+row.eventId,occurredAt:row.statusUpdatedAt||row.ts}
+ }
  if(bank&&(!row.amountNgn||!Number.isFinite(Number(row.amountNgn))))return null
  const local=(bank||bill)&&row.amountNgn&&['NGN','UGX','KES'].includes(row.fiatCurrency||'NGN')?amount(row.amountNgn,row.fiatCurrency||'NGN'):amount(row.assetSymbol?formatStockQuantity(row.amount):row.amount,row.assetSymbol||'USDC')
  const web=source==='hosted-checkout'||row.settlementType==='hosted_checkout'

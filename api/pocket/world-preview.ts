@@ -1,7 +1,8 @@
 import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import type {Request, Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
-import {cryptoMarketCards, worldRecentActivity, worldOpenPositionValue, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
+import {cryptoMarketCards, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 export async function worldPreview(query: Request['query']) {
   const series=query.series??'WXBTC60M'
@@ -82,10 +83,17 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
     const owner = await verifiedPrivyUser(req)
     if (!owners.includes(owner.userId)) return res.sendStatus(404)
     if(req.query.view==='markets')return res.json({cards:await cryptoMarketCards()})
+    if(req.query.view==='spot'){
+      const asset=req.query.asset,open=Number(req.query.open),close=Number(req.query.close)
+      if(typeof asset!=='string'||!Number.isSafeInteger(open)||!Number.isSafeInteger(close))return res.sendStatus(400)
+      return res.json(await worldSpotSeries(asset,open,close))
+    }
     if(req.query.view==='positions'||req.query.view==='activity'){
       const wallet=req.query.wallet
       if(typeof wallet!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet))return res.sendStatus(400)
-      return res.json(await (req.query.view==='activity'?worldRecentActivity(wallet):worldOpenPositionValue(wallet)))
+      const orders=await listCirclePocketActions(owner.userId,500,'wallet.world-order')
+      if(req.query.view==='activity')return res.json(await worldRecentActivity(wallet,orders))
+      return res.json(await worldOpenPositionValue(wallet,orders))
     }
     return res.json(await worldPreview(req.query))
   } catch(e) {

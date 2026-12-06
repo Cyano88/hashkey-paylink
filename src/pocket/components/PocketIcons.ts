@@ -26,6 +26,7 @@ export {
   ArrowsUpDownIcon as ArrowUpDown,
   BanknotesIcon as Banknote,
   BoltIcon as Lightbulb,
+  BriefcaseIcon as PortfolioBag,
   BuildingLibraryIcon as Landmark,
   BellIcon as Bell,
   CheckCircleIcon as CheckCircle2,

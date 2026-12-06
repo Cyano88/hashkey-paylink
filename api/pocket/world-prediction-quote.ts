@@ -7,9 +7,15 @@ export type WorldOrderQuote = {
   walletAddress: string
   ticker: string
   side: 'up'|'down'
+  direction?: 'buy'|'sell'
   inputUnits: string
   outcomeUnits: string
   minimumOutcomeUnits: string
+  inputMint?: string
+  outputMint?: string
+  outputUnits?: string
+  minimumOutputUnits?: string
+  executionMode?: 'sync'|'async'
   reviewedTransaction: string
   blockhash: string
   feeLamports: number
@@ -52,9 +58,15 @@ export function worldOrderReview(q: WorldOrderQuote) {
   return {
     ticker: q.ticker,
     side: q.side,
+    direction: q.direction || 'buy',
     inputUnits: q.inputUnits,
+    outputUnits: q.outputUnits || q.outcomeUnits,
+    minimumOutputUnits: q.minimumOutputUnits || q.minimumOutcomeUnits,
     outcomeUnits: q.outcomeUnits,
     minimumOutcomeUnits: q.minimumOutcomeUnits,
+    inputMint: q.inputMint,
+    outputMint: q.outputMint,
+    executionMode: q.executionMode || 'sync',
     feeLamports: q.feeLamports,
     fundingLamports: q.fundingLamports,
     expiresAt: q.expiresAt,

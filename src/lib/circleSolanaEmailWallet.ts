@@ -171,7 +171,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
   })
 }
 
-function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'USDC'|'USDT';amount:string;totalAmount?:string;destinationAddress:string}, prediction?: {ticker:string;side:'up'|'down';inputUsdc:string;outcomeCash:string}) {
+function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'USDC'|'USDT';amount:string;totalAmount?:string;destinationAddress:string}, prediction?: {ticker:string;side:'up'|'down';direction?:'buy'|'sell';inputUsdc:string;outcomeCash:string;inputAmount?:string;inputAsset?:string;outputAmount?:string;outputAsset?:string}) {
   sdk.setThemeColor({
     backdrop: '#020617',
     backdropOpacity: 0.42,
@@ -199,11 +199,11 @@ function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'US
       mainCurrency:{amount:bridge.amount,symbol:bridge.asset||'USDC'},
       rawTxDescription:'Bridge details',rawTx:'Approve bridge',
     }}:prediction?{transactionRequest:{
-      title:'Confirm prediction',subtitle:prediction.ticker+' '+(prediction.side==='up'?'Up':'Down'),
-      toLabel:'Market',to:[prediction.ticker],
-      totalLabel:'Payout if won',total:[prediction.outcomeCash+' CASH'],
-      mainCurrency:{amount:prediction.inputUsdc,symbol:'USDC'},
-      rawTxDescription:'Order details',rawTx:'Approve prediction',
+      title:prediction.direction==='sell'?'Confirm sale':'Confirm prediction',subtitle:prediction.ticker+' '+(prediction.side==='up'?'Up':'Down'),
+      toLabel:prediction.direction==='sell'?'Position':'Market',to:[prediction.ticker+' '+(prediction.side==='up'?'Up':'Down')],
+      totalLabel:prediction.direction==='sell'?'Estimated cash received':'Payout if won',total:[(prediction.outputAmount||prediction.outcomeCash)+' '+(prediction.outputAsset||(prediction.direction==='sell'?'CASH':'CASH'))],
+      mainCurrency:{amount:prediction.inputAmount||prediction.inputUsdc,symbol:prediction.inputAsset||(prediction.direction==='sell'?'Outcome':'USDC')},
+      rawTxDescription:prediction.direction==='sell'?'Sale details':'Order details',rawTx:prediction.direction==='sell'?'Approve sale':'Approve prediction',
     }}:{}),
     socialEmailConfirm: {
       title: 'Hash PayLink',
@@ -603,7 +603,7 @@ export async function executeCircleSolanaEmailChallenge(params:{session:SolanaEm
 
 /** Executes a Circle challenge for a World prediction order already created by the
  * server-side order journal. Returns signed bytes only; broadcasting stays server-side. */
-export async function executeCirclePredictionOrderChallenge(params:{session:SolanaEmailSession;challengeId:string;prediction:{ticker:string;side:'up'|'down';inputUsdc:string;outcomeCash:string}}){
+export async function executeCirclePredictionOrderChallenge(params:{session:SolanaEmailSession;challengeId:string;prediction:{ticker:string;side:'up'|'down';direction?:'buy'|'sell';inputUsdc:string;outcomeCash:string;inputAmount?:string;inputAsset?:string;outputAmount?:string;outputAsset?:string}}){
   if(!APP_ID)throw new Error('Circle Solana email wallet is not configured.')
   if(!params.challengeId||params.challengeId.length>256)throw new Error('Circle signing challenge is unavailable.')
   const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})

@@ -46,6 +46,8 @@ export type PocketActivityRow = {
   bankSettlementStatus?: string
   paycrestStatus?: string
   activityLabel?: string
+  predictionTicker?: string
+  predictionSide?: 'up' | 'down'
   direction?: 'in' | 'out'
   recipient?: string
   destinationAsset?: string

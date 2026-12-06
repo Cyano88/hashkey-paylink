@@ -14,7 +14,7 @@ export default function PocketServicesPage() {
     { title: 'XPay', Icon: QrCode, path: POCKET_ROUTES.xpay },
     { title: 'Bills', Icon: Receipt, path: POCKET_ROUTES.bills },
     { title: 'Travel eSIM', Icon: Globe, path: POCKET_ROUTES.esim },
-    ...(import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true' ? [{title:'Predictions',Icon:PredictionIcon,path:POCKET_ROUTES.predictions}] : []),
+    ...(import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true' ? [{title:'Predict the market',Icon:PredictionIcon,path:POCKET_ROUTES.predictions}] : []),
   ]
   return <PocketRouteShell active="services" rail={origin} refreshEnabled={false} onSelect={tab => open(tab === 'profile' ? POCKET_ROUTES.profile : POCKET_ROUTES.home)}>
     <PocketFlowHeader title="Services" centered hideBack />

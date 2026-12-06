@@ -224,6 +224,8 @@ export type PocketActivityRow = {
   bankSettlementStatus?: string
   paycrestStatus?: string
   activityLabel?: string
+  predictionTicker?: string
+  predictionSide?: 'up'|'down'
   direction?: 'in' | 'out'
   recipient?: string
   destinationAsset?: string
@@ -680,6 +682,8 @@ export function isPocketActivityRow(value: unknown): value is PocketActivityRow 
     && isOptionalBoundedString(value.receivedAmount, 80)
     && isOptionalBoundedString(value.paycrestStatus, 80)
     && isOptionalBoundedString(value.activityLabel, 80)
+    && isOptionalBoundedString(value.predictionTicker, 80)
+    && (value.predictionSide === undefined || value.predictionSide === 'up' || value.predictionSide === 'down')
     && (value.direction === undefined || value.direction === 'in' || value.direction === 'out')
     && isOptionalBoundedString(value.recipient, 320)
     && isOptionalBoundedString(value.destination, 500)
