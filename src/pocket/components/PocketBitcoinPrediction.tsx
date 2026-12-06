@@ -33,6 +33,7 @@ type Query = {ticker:string;side:'up'|'down';units:string}
 const solCost=(lamports:number)=>'SOL '+(lamports/1e9).toLocaleString('en-US',{maximumFractionDigits:9})
 const displayUnits=(units:string)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:6}).format(Number(BigInt(units))/1e6)
 const displayUsdcUnits=(units:string)=>new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}).format(Number(BigInt(units))/1e6)
+function hasPriceToBeat(target:string){const match=String(target??'').match(/\$([\d,]+(?:\.\d+)?)/);const value=match?Number(match[1].replaceAll(',','')):NaN;return Number.isFinite(value)&&value>0}
 function amountUnits(amount:string) {
   if (!/^\d{1,9}(?:\.\d{0,6})?$/.test(amount)) return ''
   const [whole,fraction='']=amount.split('.')
@@ -125,6 +126,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
   const displayMoney=(n:number)=>pocketPredictionMoney(n,displayCurrency,fx.quote)??'Value unavailable'
   const orderingReady=Boolean(address&&getAccessToken&&getSolanaSession)
   if(!market)return <PocketPredictionDetailSkeleton message={marketError?(rotating?'The next market is not ready yet.':'Market details could not be refreshed.'):undefined} onRefresh={()=>reload(n=>n+1)}/>
+  const priceToBeatReady=hasPriceToBeat(market.target)
   const held=positions?.filter(p=>p.ticker===market.ticker&&Number(p.size)>0)??[]
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
   return <section className="flex min-h-0 flex-1 flex-col gap-5 text-gray-950 dark:text-white">
@@ -134,9 +136,10 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
       <div className="flex flex-col items-end gap-1"><span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/>Live</span><MarketCountdown key={market.ticker} close={market.closesAt}/></div>
     </div>
     <PocketPredictionMarketChart key={market.ticker} asset={asset} open={market.opensAt} close={market.closesAt} target={market.target} getAccessToken={getAccessToken}/>
+    {!priceToBeatReady&&<p role="status" className="text-xs text-gray-500 dark:text-gray-400">Waiting for the market starting price.</p>}
     <button aria-expanded={showRules} onClick={()=>setShowRules(!showRules)} className="flex min-h-11 w-full items-center justify-between py-2 text-sm font-medium text-gray-700 dark:text-gray-300">How it resolves<ChevronDown className={'h-4 w-4 transition-transform '+(showRules?'rotate-180':'')}/></button>
     {showRules&&<p className="text-sm leading-relaxed text-gray-600 dark:text-gray-400">{market.rules}</p>}
-    <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-14 rounded-2xl border font-semibold transition-colors '+(value==='up'?'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-100':'border-rose-300 bg-rose-50 text-rose-950 hover:bg-rose-100 dark:border-rose-950 dark:bg-rose-950/40 dark:text-rose-100')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}{' '+outcomeCents(value==='up'?market.yesAsk:market.noAsk)}</button>)}</div>
+    <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} disabled={!priceToBeatReady} aria-disabled={!priceToBeatReady} className={'min-h-14 rounded-2xl border font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 '+(value==='up'?'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-100':'border-rose-300 bg-rose-50 text-rose-950 hover:bg-rose-100 dark:border-rose-950 dark:bg-rose-950/40 dark:text-rose-100')} onClick={()=>{if(!priceToBeatReady)return;resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}{' '+outcomeCents(value==='up'?market.yesAsk:market.noAsk)}</button>)}</div>
     {held.length>0&&<section aria-label="Your position" className="space-y-3 border-t border-gray-200 pt-4 dark:border-neutral-800"><h3 className="text-sm font-semibold">Your position</h3><ul className="divide-y divide-gray-100 dark:divide-neutral-800">{held.map(p=>{const pnl=p.pnlUsd;const positionSide=p.side==='yes'?'up':'down';const value=hidden?'Hidden':typeof p.usd==='number'?displayMoney(p.usd):'Value unavailable';const display=hidden?'Hidden':typeof pnl==='number'?(pnl>0?'+':pnl<0?'−':'')+displayMoney(Math.abs(pnl)):'P&L unavailable';const tone=typeof pnl==='number'&&pnl>0?'text-emerald-700 dark:text-emerald-300':typeof pnl==='number'&&pnl<0?'text-rose-700 dark:text-rose-300':'text-gray-500 dark:text-gray-400';return <li key={p.id} className="flex items-center justify-between gap-3 py-3 text-sm"><div className="flex min-w-0 items-center gap-3"><PocketPredictionAssetIcon asset={asset} size={32}/><div className="min-w-0"><p className="truncate font-medium">{name} {positionSide==='up'?'Up':'Down'}</p><p className="mt-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-400">{value} value</p><p className={'mt-0.5 text-xs tabular-nums '+tone}>{display} P&amp;L</p></div></div></li>})}</ul></section>}
     {side&&<PocketBottomSheet title={quote?'Review prediction':name+' '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">

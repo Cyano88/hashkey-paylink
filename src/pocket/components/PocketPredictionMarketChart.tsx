@@ -63,7 +63,7 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
     return()=>{if(animationFrame.current!==null)cancelAnimationFrame(animationFrame.current)}
   },[last?.time,last?.price])
 
-  const match=target.match(/\$([\d,]+(?:\.\d+)?)/),strike=match?Number(match[1].replace(/,/g,'')):null
+  const match=String(target??'').match(/\$([\d,]+(?:\.\d+)?)/),parsedStrike=match?Number(match[1].replace(/,/g,'')):NaN,strike=Number.isFinite(parsedStrike)&&parsedStrike>0?parsedStrike:null
   const shown=animatedLast||last,age=shown?Math.max(0,now-shown.time):Infinity,live=Boolean(shown&&age<=15),delayed=Boolean(shown&&age<=90&&!live)
   const visiblePrice=shown&&(live||delayed)?shown:null
   const comparison=visiblePrice&&strike!==null?visiblePrice.price-strike:null
@@ -83,7 +83,7 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
   const statusLabel=feedStatus==='sources-disagree'?'Sources differ':feedStatus==='loading'?'Connecting':visiblePrice?(delayed?'Delayed':'Live'):'Price unavailable'
   return <figure className="m-0 overflow-hidden rounded-3xl border border-gray-200 bg-gradient-to-br from-white via-emerald-50/30 to-rose-50/30 p-4 shadow-sm dark:border-neutral-800 dark:from-[#101415] dark:via-[#101a17] dark:to-[#1b1216] dark:shadow-none">
     <div className="grid grid-cols-2 gap-3">
-      <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">Price to beat</p><p className="mt-1 truncate text-lg font-semibold tracking-tight tabular-nums">{strike===null?'—':dollars.format(strike)}</p></div>
+      <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">Price to beat</p><p className="mt-1 flex min-h-7 items-center truncate text-lg font-semibold tracking-tight tabular-nums">{strike===null?<PocketAmountShimmer label="Loading price to beat" className="w-24"/>:dollars.format(strike)}</p></div>
       <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">{feedStatus==='delayed'?'Last price':'Now'}</p>
         <p className="mt-1 truncate text-lg font-semibold tracking-tight tabular-nums" style={{color:visiblePrice?tone:undefined}}>{visiblePrice?dollars.format(visiblePrice.price):feedStatus==='loading'?<PocketAmountShimmer/>:<span className="text-sm font-medium text-gray-500">Live price temporarily unavailable</span>}</p>
         {comparison!==null&&visiblePrice&&<p className="mt-0.5 text-xs font-semibold tabular-nums" style={{color:tone}}>{comparison>=0?'↑ +':'↓ −'}{dollars.format(Math.abs(comparison))}</p>}
