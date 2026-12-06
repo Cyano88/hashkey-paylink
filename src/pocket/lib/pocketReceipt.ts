@@ -96,6 +96,8 @@ export function pocketBillTitle(category?: string): string {
 }
 
 export function pocketMovementTitle(row: PocketActivityRow): string {
+  if (normalizedSource(row) === 'prediction-order') return row.contextLabel || 'Prediction'
+  if (normalizedSource(row) === 'wallet-withdrawal' && /prediction/i.test((row.contextLabel || '')+' '+(row.activityLabel || ''))) return 'Cash withdrawal'
   if (normalizedSource(row) === 'marketplace-bank') return 'Withdrawal'
   if (normalizedSource(row) === 'marketplace-refund') return 'Refund'
   if (normalizedSource(row) === 'marketplace-payout') return 'Withdrawal'

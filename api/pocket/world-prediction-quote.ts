@@ -6,6 +6,7 @@ export type WorldOrderQuote = {
   walletId: string
   walletAddress: string
   ticker: string
+  series?: string
   side: 'up'|'down'
   direction?: 'buy'|'sell'
   inputUnits: string

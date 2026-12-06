@@ -1,4 +1,4 @@
-import {TrendingUp as PredictionIcon} from '../components/PocketIcons'
+import PredictionIcon from '../components/PocketBitcoinMonochromeIcon'
 import { useLocation, useNavigate } from 'react-router-dom'
 import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'

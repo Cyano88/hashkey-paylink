@@ -61,6 +61,24 @@ type PocketActivityHandlerDependencies = {
 
 type PocketActivityReadOptions = { recent: boolean; limit: number }
 
+function displayTokenUnits(value: string | undefined, decimals = 6): string | undefined {
+  if (!value || value.length > 80 || !/^\d+$/.test(value) || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) return undefined
+  const units = BigInt(value)
+  const scale = 10n ** BigInt(decimals)
+  const whole = (units / scale).toString()
+  const fraction = (units % scale).toString().padStart(decimals, '0').replace(/0+$/, '')
+  return fraction ? whole + '.' + fraction : whole
+}
+
+const predictionAssetNames: Record<string, string> = {BTC:'Bitcoin', ETH:'Ethereum', SOL:'Solana', HYPE:'Hyperliquid', XRP:'XRP'}
+function predictionDurationLabel(series?:string, ticker?:string) {
+  const duration = /(\d+)(M|H)(?:$|[-_])/i.exec(series || '') || /(\d+)(M|H)(?:$|[-_])/i.exec(ticker || '')
+  if (!duration) return ''
+  const minutes = Number(duration[1]) * (duration[2].toUpperCase() === 'H' ? 60 : 1)
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 24 * 60) return ''
+  return minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`
+}
+
 function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow | undefined {
   if(record.action==='wallet.bsc-bridge'&&record.metadata?.approvalCancelled==='true'&&!record.metadata.txHash)return undefined
   const unsuccessfulCashApproval=record.action==='wallet.native-swap'&&record.metadata?.purpose==='cash'&&record.status==='not_submitted'&&record.metadata.approvalOutcome!=='cancelled'&&!record.metadata.txHash
@@ -81,7 +99,14 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
     const sideLabel=m.side==='up'?'Up':'Down'
     const selling=m.direction==='sell'
-    return {eventId:'pocket-world-order:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:(selling?'Sold ':'Prediction ')+m.ticker+' '+sideLabel,amount:selling?(m.filledInputUnits||m.amount):m.amount,assetSymbol:selling?m.ticker+' '+sideLabel:'USDC',predictionTicker:m.ticker,predictionSide:m.side==='up'?'up':'down',...(record.status==='completed'&&selling&&m.amountOut?{receivedAmount:m.amountOut,destinationAsset:'CASH'}:{}),...(record.status==='completed'&&!selling&&m.outcomeUnits?{receivedAmount:m.outcomeUnits,destinationAsset:m.ticker+' '+sideLabel}:{}),ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'prediction-order',contextLabel:(selling?'Sold ':'Prediction ')+sideLabel+' on '+m.ticker,settlementType:'prediction_order',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:selling?'Prediction sale':'Prediction order',direction:'out',destination:selling?'Pocket CASH':'World'}
+    const assetCode=/^WX(BTC|ETH|SOL|HYPE|XRP)/.exec(m.ticker||'')?.[1]
+    const marketName=assetCode?predictionAssetNames[assetCode]:'Market'
+    const marketDuration=predictionDurationLabel(m.series,m.ticker)
+    const marketLabel=marketName+' '+sideLabel+(marketDuration?' · '+marketDuration:'')
+    const amount=displayTokenUnits(selling?(m.filledInputUnits||m.amount):m.amount)
+    if(!amount)return undefined
+    const receivedAmount=displayTokenUnits(selling?m.amountOut:m.outcomeUnits)
+    return {eventId:'pocket-world-order:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:(selling?'Position sold · ':'')+marketLabel,amount,assetSymbol:selling?marketName+' '+sideLabel:'USDC',predictionTicker:m.ticker,predictionSide:m.side==='up'?'up':'down',...(record.status==='completed'&&selling&&receivedAmount?{receivedAmount,destinationAsset:'CASH'}:{}),...(record.status==='completed'&&!selling&&receivedAmount?{receivedAmount,destinationAsset:marketName+' '+sideLabel}:{}),ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'prediction-order',contextLabel:marketLabel,settlementType:'prediction_order',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:selling?'Prediction sale':'Prediction placed',direction:'out',destination:selling?'Pocket CASH':'World'}
   }
   if(record.action.startsWith('gift.'))return giftActivityRow(record)
   if (record.action === 'wallet.swap' && record.metadata) return {

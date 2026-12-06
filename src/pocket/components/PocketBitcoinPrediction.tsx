@@ -11,6 +11,8 @@ import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketBottomSheet from './PocketBottomSheet'
 import PocketFundingAction from './PocketFundingAction'
 import PocketPredictionOrderAction from './PocketPredictionOrderAction'
+import PocketTransactionSheet from './PocketTransactionSheet'
+import PocketPoweredByWorld from './PocketPoweredByWorld'
 import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 
 import PocketConfirmationDetails from './PocketConfirmationDetails'
@@ -25,6 +27,7 @@ type Query = {ticker:string;side:'up'|'down';units:string}
 
 const solCost=(lamports:number)=>'SOL '+(lamports/1e9).toLocaleString('en-US',{maximumFractionDigits:9})
 const displayUnits=(units:string)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:6}).format(Number(BigInt(units))/1e6)
+const displayDollarUnits=(units:string)=>new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(BigInt(units))/1e6)
 function amountUnits(amount:string) {
   if (!/^\d{1,9}(?:\.\d{0,6})?$/.test(amount)) return ''
   const [whole,fraction='']=amount.split('.')
@@ -111,6 +114,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
   }
   const [orderBusy,setOrderBusy]=useState(false)
   const [orderResult,setOrderResult]=useState<string|null>(null)
+  const [placedOrder,setPlacedOrder]=useState<{title:string;side:'up'|'down';inputUnits:string;outcomeUnits?:string;txHash?:string}|null>(null)
   const orderingReady=Boolean(address&&getAccessToken&&getSolanaSession)
   if(!market)return marketError?<div role="status" className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-600 dark:border-neutral-800 dark:bg-[#111] dark:text-gray-300"><p>{rotating?'Loading the next market.':'Market data is reconnecting.'}</p><button className="pocket-cta-primary w-full" onClick={()=>reload(n=>n+1)}>Refresh</button></div>:<PocketAmountShimmer label={rotating?'Loading next market':'Loading market'}/>
   const held=positions?.filter(p=>p.ticker===market.ticker&&Number(p.size)>0)??[]
@@ -138,7 +142,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
           ...(typeof quote.feeLamports==='number'&&typeof quote.fundingLamports==='number'?[['Total to pay','USDC '+displayUnits(quote.inputUnits)+' + '+solCost(quote.feeLamports+quote.fundingLamports)] as [string,string]]:[])
         ]}/>
         <p className="text-xs text-gray-500 dark:text-gray-400">Payout shown includes your stake.{quote.needsSol?' Add SOL to your Solana wallet to place this prediction.':typeof quote.fundingLamports!=='number'?' Total cost is unavailable for this review.':''}</p>
-        {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:orderResult?<div className="space-y-3"><p role="status" className="text-center text-sm">{orderResult}</p><button className="pocket-cta-primary w-full" onClick={()=>{setOrderResult(null);closeEntry()}} disabled={orderBusy}>Done</button></div>:orderingReady?<PocketPredictionOrderAction ticker={quote.ticker} side={quote.side} inputUnits={quote.inputUnits} getAccessToken={getAccessToken!} getSolanaSession={getSolanaSession!} onBusyChange={setOrderBusy} onReview={next=>setQuote(next)} onCompleted={()=>{window.dispatchEvent(new Event('pocket:prediction-refresh'));setOrderResult('Prediction placed')}} onFailed={msg=>setOrderResult(msg)}/>:<div className="space-y-3"><p role="status" className="text-center text-sm text-gray-500">Connect your Pocket wallet to continue.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button></div>}
+        {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:orderResult?<div className="space-y-3"><p role="status" className="text-center text-sm">{orderResult}</p><button className="pocket-cta-primary w-full" onClick={()=>{setOrderResult(null);closeEntry()}} disabled={orderBusy}>Done</button></div>:orderingReady?<PocketPredictionOrderAction ticker={quote.ticker} side={quote.side} inputUnits={quote.inputUnits} getAccessToken={getAccessToken!} getSolanaSession={getSolanaSession!} onBusyChange={setOrderBusy} onReview={next=>setQuote(next)} onCompleted={summary=>{window.dispatchEvent(new Event('pocket:prediction-refresh'));setPlacedOrder({title:name+' '+(quote.side==='up'?'Up':'Down')+' · '+durationLabel(Math.round((market.closesAt-market.opensAt)/60)),side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:summary.outcomeUnits,txHash:summary.txHash});closeEntry()}} onFailed={msg=>setOrderResult(msg)}/>:<div className="space-y-3"><p role="status" className="text-center text-sm text-gray-500">Connect your Pocket wallet to continue.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button></div>}
       </div>:<div>
         <h3 className="mb-4 text-center text-base font-medium">{name} {side==='up'?'Up':'Down'}</h3>
         <p aria-label="Prediction amount" className="mb-5 text-center text-2xl font-semibold"><MoneyText>{'USDC '+(amount||'0.00')}</MoneyText></p>
@@ -150,5 +154,10 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
         {error&&<p role="status" className="text-center text-sm">{error}</p>}
         <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading&&<Loader2 className="h-4 w-4 animate-spin"/>}{loading?'Updating price':units?'Continue':'Enter amount'}</button></div>}
     </PocketBottomSheet>}
+    {placedOrder&&<PocketTransactionSheet title={placedOrder.title} state="successful" statusLabel="Prediction placed" amount={'$'+displayDollarUnits(placedOrder.inputUnits)} detailsRows={[
+      ['Paid with','USDC on Solana'],
+      ...(placedOrder.outcomeUnits?[['Estimated payout if you win','$'+displayDollarUnits(placedOrder.outcomeUnits)] as [string,string]]:[]),
+      ['Network','Solana'],...(placedOrder.txHash?[['Transaction',placedOrder.txHash] as [string,string]]:[])
+    ]} footer={<PocketPoweredByWorld compact/>} onDone={()=>setPlacedOrder(null)}/>}
   </section>
 }

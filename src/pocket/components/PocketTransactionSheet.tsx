@@ -14,12 +14,12 @@ import PocketGetApp from './PocketGetApp'
 import { Check, X, Undo2 } from './PocketIcons'
 
 export type PocketTransactionState = 'successful' | 'pending' | 'failed' | 'reversed'
-export default function PocketTransactionSheet({ title, state, statusLabel, amount, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction }: {
+export default function PocketTransactionSheet({ title, state, statusLabel, amount, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction, footer, successHaptic = true }: {
   embedded?: boolean; statusAction?: ReactNode; detailsRows?: Array<[string, ReactNode]>; statusLabel?: string; title: string; state: PocketTransactionState; amount?: string; detail?: string; receiptPending?: boolean
-  receipt?: PaylinkReceipt | null; onDone: () => void; inline?: boolean; children?: ReactNode
+  receipt?: PaylinkReceipt | null; onDone: () => void; inline?: boolean; children?: ReactNode; footer?: ReactNode; successHaptic?: boolean
 }) {
   const [viewReceipt, setViewReceipt] = useState(false)
-  usePocketSuccessHaptic(state === 'successful')
+  usePocketSuccessHaptic(successHaptic && state === 'successful')
   const [viewDetails, setViewDetails] = useState(false)
   const previousState=useRef(state)
   useEffect(()=>{
@@ -52,6 +52,7 @@ export default function PocketTransactionSheet({ title, state, statusLabel, amou
         {state !== 'successful' && detail && <p className="mx-auto max-w-sm">{detail}</p>}
       </div>
     </div>
+    {footer && <div className="mt-2">{footer}</div>}
     {(!embedded || canViewReceipt || canViewDetails || hasAction) && <div data-pocket-status-actions className={`mt-4 grid h-12 items-stretch gap-3 [&>button]:h-12 [&>button]:min-w-0 [&>button]:px-2 [&>button]:py-1 ${hasAction && !inline ? 'grid-cols-3' : (canViewReceipt || canViewDetails) && !inline ? 'grid-cols-2' : 'grid-cols-1'}`}>
       {canViewReceipt && <button type="button" onClick={() => setViewReceipt(true)} className="pocket-cta-secondary">View receipt</button>}
       {canViewDetails && <button type="button" onClick={() => setViewDetails(true)} className="pocket-cta-secondary">View details</button>}

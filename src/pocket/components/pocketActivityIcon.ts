@@ -4,6 +4,7 @@ import { ArrowDownToLine, ArrowUpFromLine, ArrowLeftRight, Receipt, Landmark, St
 import type { PocketActivityRow } from '../models/pocketActivity'
 import { isOutgoingPosPurchase, isIncomingPosPayment } from '../lib/pocketPurchaseKind'
 import { pocketActivityStatus } from '../lib/pocketReceipt'
+import PocketPredictionAssetIcon from './PocketPredictionAssetIcon'
 
 // Match the filled receipt artwork and monochrome treatment.
 function UsdcActivityLogo({ className }: { className?: string }) {
@@ -20,6 +21,12 @@ export function pocketActivityIcon(row: PocketActivityRow) {
   const source = String(row.source || '').toLowerCase().replace(/_/g, '-')
   if (source === 'marketplace-bank') return Landmark
   if (source === 'gift') return GiftIcon
+  if (source === 'prediction-order') {
+    const asset = /^(?:WX)?(BTC|ETH|SOL|XRP|HYPE)/i.exec(row.predictionTicker || '')?.[1]?.toUpperCase() || 'BTC'
+    return function PredictionActivityIcon({className}:{className?:string}) {
+      return createElement(PocketPredictionAssetIcon, {asset, size: 36, className})
+    }
+  }
   if (source === 'esim') return Wifi
   if (isOutgoingPosPurchase(row)) return Store
   if (source === 'bills') return ({ airtime: Phone, data: Wifi, tv: Tv, electricity: Lightbulb })[row.billCategory!] || Receipt

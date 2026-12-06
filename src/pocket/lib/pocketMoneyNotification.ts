@@ -5,6 +5,7 @@ import { isIncomingPosPayment } from './pocketPurchaseKind'
 export type PocketMoneyNotice = { cashCredit?:string; eventId:string; title:string; body:string; path:string; tag:string; occurredAt:number }
 const labels:Record<string,string>={base:'Base',arc:'Arc',polygon:'Polygon',arbitrum:'Arbitrum',ethereum:'Ethereum',solana:'Solana',xlayer:'X Layer',bsc:'BNB Chain'}
 const amount=(value:string,currency:string)=>currency+' '+(['NGN','UGX','KES'].includes(currency)?Number(value).toLocaleString('en-US',{maximumFractionDigits:2}):value)
+const predictionUsd=(value:string|undefined)=>value&&value.length<=32&&/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(value)?Number(value).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2}):''
 /** Notification truth follows the original purchase, never its funding debit. */
 export function pocketMoneyNotification(row:PocketActivityRow):PocketMoneyNotice|null {
  const source=(row.source||'').replace(/_/g,'-'),state=(row.bankSettlementStatus||row.paycrestStatus||'').toLowerCase()
@@ -16,17 +17,17 @@ export function pocketMoneyNotification(row:PocketActivityRow):PocketMoneyNotice
  if(!success&&!refunded&&!refundAvailable&&!failed)return null
  if(!row.txHash)return null
  if(source==='prediction-order'){
-  if(!/^\d+$/.test(row.amount))return null
-  const stake=(Number(BigInt(row.amount))/1e6).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2})
+  const stake=predictionUsd(row.amount)
   const assetCode=/^WX(BTC|ETH|SOL|HYPE|XRP)/.exec(row.predictionTicker||'')?.[1]
   const assetName:Record<string,string>={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',HYPE:'Hyperliquid',XRP:'XRP'}
   const side=row.predictionSide==='up'?'Up':row.predictionSide==='down'?'Down':''
   if(!assetCode||!side)return null
   const eventId='pocket-payment:prediction-order:'+row.eventId+':'+(failed?'failed':refunded?'refunded':'completed')
   if(row.activityLabel==='Prediction sale'){
-   const proceeds=row.receivedAmount&&/^\d+$/.test(row.receivedAmount)?(Number(BigInt(row.receivedAmount))/1e6).toLocaleString('en-US',{maximumFractionDigits:6}):''
-   return {eventId,title:failed?'Sale not completed':'Position sold',body:failed?`Your ${assetName[assetCode]} ${side} position could not be sold.`:proceeds?`Your ${assetName[assetCode]} ${side} position was sold. CASH ${proceeds} returned to your wallet.`:`Your ${assetName[assetCode]} ${side} position sale was confirmed.`,path:'/services/predictions/portfolio',tag:'pocket-payment:prediction-order:'+row.eventId,occurredAt:row.statusUpdatedAt||row.ts}
+   const proceeds=predictionUsd(row.receivedAmount)
+   return {eventId,title:failed?'Sale not completed':'Position sold',body:failed?`Your ${assetName[assetCode]} ${side} position could not be sold.`:proceeds?`Your ${assetName[assetCode]} ${side} position was sold. ${proceeds} returned to your cash balance.`:`Your ${assetName[assetCode]} ${side} position sale was confirmed.`,path:'/services/predictions/portfolio',tag:'pocket-payment:prediction-order:'+row.eventId,occurredAt:row.statusUpdatedAt||row.ts}
   }
+  if(!stake)return null
   return {eventId,title:failed?'Prediction not placed':'Prediction placed',body:failed?`Your ${stake} ${assetName[assetCode]} ${side} prediction was not placed.`:`Your ${stake} ${assetName[assetCode]} ${side} position is open.`,path:'/services/predictions/portfolio',tag:'pocket-payment:prediction-order:'+row.eventId,occurredAt:row.statusUpdatedAt||row.ts}
  }
  if(bank&&(!row.amountNgn||!Number.isFinite(Number(row.amountNgn))))return null
