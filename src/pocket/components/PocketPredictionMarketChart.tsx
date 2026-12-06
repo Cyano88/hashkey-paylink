@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 import PocketAmountShimmer from './PocketAmountShimmer'
+import {PocketPredictionChartSkeleton} from './PocketPredictionLoading'
 
 type Point={time:number;price:number}
 type Series={status:'live'|'delayed'|'unavailable'|'sources-disagree';last:Point|null;points:Point[]}
@@ -93,7 +94,7 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
         <polygon points={`3,132 ${path} 251,132`} fill="url(#prediction-chart-fill)"/>
         {chart.length>1&&<polyline points={path} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>}
         {visiblePrice&&<><circle cx={x(visiblePrice.time)} cy={y(visiblePrice.price)} r="8" fill={tone} opacity=".18"/><circle cx={x(visiblePrice.time)} cy={y(visiblePrice.price)} r="4" fill={tone}/></>}
-      </svg>:feedStatus==='loading'?<div role="status" aria-label="Loading price chart" aria-busy="true" className="relative h-36 overflow-hidden rounded-2xl bg-gray-50/70 px-3 py-4 dark:bg-white/[0.025]"><span className="sr-only">Loading price chart</span><div aria-hidden="true" className="flex h-full flex-col justify-between"><span className="h-px w-full bg-gray-300/60 dark:bg-white/[0.08]"/><span className="h-px w-full bg-gray-300/60 dark:bg-white/[0.08]"/><span className="h-px w-full bg-gray-300/60 dark:bg-white/[0.08]"/><svg viewBox="0 0 280 88" preserveAspectRatio="none" className="absolute inset-3 h-[calc(100%-1.5rem)] w-[calc(100%-1.5rem)]"><polyline points="0,57 32,45 58,53 87,34 115,41 142,27 169,38 194,21 221,32 246,16 280,24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-gray-400/50 dark:text-gray-500/50"/></svg></div><span aria-hidden="true" className="pocket-shimmer pointer-events-none absolute inset-0 rounded-2xl bg-gray-200/15 dark:bg-white/[0.025]"/></div>:<div role="status" className="grid h-36 place-items-center rounded-2xl bg-gray-50/70 px-5 text-center text-sm text-gray-500 dark:bg-white/[0.025] dark:text-gray-400">{note}</div>}
+      </svg>:feedStatus==='loading'?<PocketPredictionChartSkeleton/>:<div role="status" className="grid h-36 place-items-center rounded-2xl bg-gray-50/70 px-5 text-center text-sm text-gray-500 dark:bg-white/[0.025] dark:text-gray-400">{note}</div>}
     </div>
     <div className="flex justify-between pr-10 text-xs tabular-nums text-gray-500 dark:text-gray-400"><span>{shortTime(open)}</span><span>{shortTime((open+close)/2)}</span><span>{shortTime(close)}</span></div>
     <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400"><span className="inline-flex items-center gap-1.5"><span className={'h-1.5 w-1.5 rounded-full '+(live?'bg-emerald-500':delayed?'bg-amber-500':'bg-gray-400')}/>{asset}/USD · {statusLabel}</span><span>{visiblePrice?'As of '+timeLabel(visiblePrice.time)+(delayed?' · '+ageLabel(age):''):priceUnavailable?note:'Waiting for a verified price.'}</span></figcaption>
