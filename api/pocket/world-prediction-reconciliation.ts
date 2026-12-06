@@ -93,8 +93,22 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
     return finish('not_submitted')
   }
 
-  // No signed transaction: this is an unfinished approval. The caller decides whether to surface it.
-  return {status: 'awaiting_approval', challengeId: record.metadata.challengeId}
+  // No signed bytes means this route never broadcast a transaction. Keep the
+  // wallet reserved only while the reviewed transaction's blockhash is still
+  // valid; after finality proves it expired, release the abandoned approval.
+  // Do not use the short quote TTL here: Solana blockhash validity is the
+  // authoritative boundary for whether the old transaction can still land.
+  if (!raw && !hash) {
+    const stillValid = await rpc.isBlockhashValid(q.blockhash, {commitment: 'finalized'})
+    if (!stillValid.value) {
+      const saved = await d.record({...record, status: 'not_submitted', metadata: {...record.metadata, approvalOutcome: 'expired'}})
+      return {status: saved.status}
+    }
+    return {status: 'awaiting_approval', challengeId: record.metadata.challengeId}
+  }
+
+  // Partial signed evidence is not enough to release the lock or submit again.
+  return {status: 'pending', ...(hash ? {txHash: hash} : {})}
 }
 
 export async function broadcastWorldOrder(record: CirclePocketActionRecord, raw: string, hash: string, q: WorldOrderQuote, overrides: Partial<typeof defaults> = {}) {

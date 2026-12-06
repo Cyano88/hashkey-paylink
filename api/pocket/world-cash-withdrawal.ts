@@ -4,10 +4,11 @@ import {Connection,PublicKey,VersionedTransaction} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {getRpc} from '../relay-solana.js'
 import {verifiedPrivyUser,circleLinkKey,readCircleLink} from '../privy-circle-link.js'
-import {claimCirclePocketAction,findCirclePocketAction,recordCirclePocketAction} from '../circle-pocket-action-journal.js'
+import {claimCirclePocketAction,findCirclePocketAction,listCirclePocketActions,recordCirclePocketAction} from '../circle-pocket-action-journal.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 import {createCircleNativeSolanaChallenge} from '../circle-solana-email.js'
 import {verifyNativeSolanaSwapSignature} from './native-solana-swap-preflight.js'
+import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
 
 const actionName='wallet.world-cash-withdrawal'
 const endpoint='https://dev-quote-api.dflow.net/order'
@@ -132,6 +133,18 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       if(existing&&['cancelled','not_submitted'].includes(existing.status))return res.status(409).json({ok:false,error:'This withdrawal review is closed. Get a fresh estimate.'})
       if(existing)return res.json({ok:true,status:existing.status,challengeId:existing.metadata?.challengeId,txHash:existing.metadata?.txHash})
       if(Date.now()>=q.expiresAt||!(await rpc.isBlockhashValid(q.blockhash,{commitment:'confirmed'})).value)return res.status(409).json({ok:false,error:'This review expired. Get a fresh estimate.'})
+
+      // Resolve only this owner's unresolved World orders for the same Solana
+      // wallet before claiming a cash withdrawal. Unsigned orders are released
+      // by the reconciler only after finalized RPC confirms their blockhash is
+      // invalid; signed or still-valid orders continue to hold the lock.
+      const pendingWorldOrders=await listCirclePocketActions(ownerId,500,'wallet.world-order',true)
+      const sameWalletOrders=pendingWorldOrders.filter(record=>record.metadata?.network==='solana'&&record.metadata?.walletAddress===q.walletAddress)
+      for(const record of sameWalletOrders)await reconcileWorldOrder(record)
+      const stillPendingWorldOrder=(await listCirclePocketActions(ownerId,500,'wallet.world-order',true))
+        .some(record=>record.metadata?.network==='solana'&&record.metadata?.walletAddress===q.walletAddress)
+      if(stillPendingWorldOrder)return res.status(409).json({ok:false,error:'Another action from this wallet is still being confirmed. Check Activity before trying again.'})
+
       if(!await consumePocketPaymentApproval(String(req.headers['x-pocket-payment-approval']||''),ownerId))return res.status(403).json({ok:false,error:'Confirm with your PIN or fingerprint.'})
       const metadata={network:'solana',quoteToken:token,walletAddress:q.walletAddress,inputMint:cashMint,outputMint:usdcMint,amount:q.inputUnits,amountOut:q.outputUnits,minimumOutputUnits:q.minimumOutputUnits,feeLamports:String(q.feeLamports),fundingLamports:String(q.fundingLamports),intentFingerprint:'world-cash-withdrawal:'+q.walletId}
       const claim=await claimCirclePocketAction({ownerId,idempotencyKey,action:actionName,metadata,dedupe:{metadataKey:'intentFingerprint',metadataValue:metadata.intentFingerprint,statuses:['started','submitted']}})

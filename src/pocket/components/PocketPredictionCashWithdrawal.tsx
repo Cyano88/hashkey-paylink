@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react'
 import PocketBottomSheet from './PocketBottomSheet'
 import PocketTransactionSheet from './PocketTransactionSheet'
 import PocketAmountKeypad,{pocketAmountKeyDown} from './PocketAmountKeypad'
@@ -108,7 +108,7 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
           <PocketConfirmationDetails amount={'USDC '+(quote?format(quote.outputUnits):'—')} amountIcon={<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/>} rows={[
             ['From',quote?format(quote.inputUnits)+' CASH':amount+' CASH'],
             ['To','Pocket'],
-            ...(quote?[['Minimum received',format(quote.minimumOutputUnits)+' USDC'] as [string,string],['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
+            ...(quote?[['Minimum received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{format(quote.minimumOutputUnits)}</span></span>] as [string,ReactNode],['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
           ]}/>
           {quote&&!quote.sufficientSol&&<p className="mt-3 text-center text-xs text-amber-700 dark:text-amber-300">Add SOL to cover the network fee.</p>}
         </>:<>
