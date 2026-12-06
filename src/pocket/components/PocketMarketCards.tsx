@@ -1,6 +1,6 @@
 ﻿import {useEffect,useRef,useState} from 'react'
 import {ChevronRight} from './PocketIcons'
-import PocketAmountShimmer from './PocketAmountShimmer'
+import {PocketPredictionMarketsSkeleton} from './PocketPredictionLoading'
 import {pocketPredictionWindow} from '../lib/pocketPredictionTime'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 import PocketPredictionAssetIcon from './PocketPredictionAssetIcon'
@@ -53,7 +53,7 @@ export default function PocketMarketCards({readToken,filter,onFilter,onOpen}:{re
   return <section className="space-y-3">
     {cards&&<div aria-label="Market duration" className="flex flex-wrap gap-2">{[0,...durations].map(n=><button key={n} className={'min-h-11 rounded-full px-4 text-sm font-semibold '+(n===selected?'bg-gray-950 text-white dark:bg-white dark:text-gray-950':'bg-gray-100 dark:bg-neutral-900')} aria-pressed={n===selected} onClick={()=>onFilter(n)}>{n?durationLabel(n):'All'}</button>)}</div>}
     {error&&<p role="status" className="text-sm text-gray-500">Market prices are temporarily unavailable.</p>}
-    {!cards&&!error&&<PocketAmountShimmer label="Loading markets"/>}
+    {!cards&&!error&&<PocketPredictionMarketsSkeleton/>}
     {list?.length===0&&!error&&<p className="text-sm text-gray-500">No open markets right now.</p>}
     {list?.map(c=><button key={c.ticker} onClick={()=>{if(Date.now()<c.closesAt*1000)onOpen(c)}} aria-label={assetNames[c.asset]+', '+durationLabel(c.minutes)+' market'} className="block w-full rounded-2xl border border-gray-200 bg-gradient-to-br from-white via-gray-50 to-emerald-50/40 p-4 text-left shadow-sm transition-colors dark:border-neutral-800 dark:from-[#141616] dark:via-[#171717] dark:to-[#121b17] dark:shadow-none">
       <div className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-3"><PocketPredictionAssetIcon asset={c.asset} size={36}/><h2 className="truncate text-base font-semibold tracking-tight">{assetNames[c.asset]} <span className="text-gray-500">&middot;</span> {durationLabel(c.minutes)}</h2></span><ChevronRight className="h-4 w-4 shrink-0 text-gray-500"/></div>

@@ -13,6 +13,10 @@ import {PortfolioBag} from '../components/PocketIcons'
 import PocketPoweredByWorld from '../components/PocketPoweredByWorld'
 import PocketMarketCards,{assetNames} from '../components/PocketMarketCards'
 import PocketPredictionFunds from '../components/PocketPredictionFunds'
+import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
+import usePocketFxQuote from '../hooks/usePocketFxQuote'
+import {pocketCashDisplay} from '../lib/pocketCashDisplay'
+import PocketAmountShimmer from '../components/PocketAmountShimmer'
 export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const [params,setParams]=useSearchParams()
   const ticker=params.get('market')||''
@@ -23,7 +27,9 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const [visible,setVisible]=useState(()=>localStorage.getItem('pocket.balanceVisible')!=='false')
   function toggle(){localStorage.setItem('pocket.balanceVisible',String(!visible));setVisible(!visible)}
   const value=usePocketPredictionValue({enabled:true,includeCash:true,refreshMs:funds||Boolean(asset)?30000:60000})
-  const amount=!visible?String.fromCharCode(0x2022).repeat(4):value.total===null?'$—':value.total.toLocaleString('en-US',{style:'currency',currency:'USD',notation:value.total>=100000?'compact':'standard'})
+  const currency=usePocketDisplayCurrency()
+  const portfolioFx=usePocketFxQuote(1,currency!=='USDC',currency==='UGX'?'UGX':'NGN',true)
+  const amount=!visible?String.fromCharCode(0x2022).repeat(4):value.total===null?<PocketAmountShimmer label="Loading portfolio value" className="w-20"/>:pocketCashDisplay(value.total,currency,portfolioFx.quote)??'—'
   const navigate=useNavigate(), {authenticated,email,getAccessToken}=usePocketIdentity()
   const walletController=usePocketWalletController({authenticated,email,getAccessToken})
   const solanaSessionFor=useCallback((address:string)=>()=>walletController.getSolanaSession(address) as unknown as Promise<SolanaEmailSession>,[walletController])
@@ -43,7 +49,7 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   },[getAccessToken,series,ticker,value.address])
   const open=(path:string)=>navigate(POCKET_BASE_PATH+path)
   return <PocketRouteShell active="services" refreshEnabled={false} onSelect={tab=>open(tab==='profile'?POCKET_ROUTES.profile:tab==='services'?POCKET_ROUTES.services:POCKET_ROUTES.home)}>
-    <PocketFlowHeader title={funds?'Portfolio':'Markets'} centered wideActions rightAction={!funds&&<button aria-label={'Portfolio, '+amount} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400" onClick={()=>open(POCKET_ROUTES.predictionFunds)}><span>{amount}</span><PortfolioBag className="h-5 w-5 shrink-0 text-gray-600 dark:text-gray-300"/></button>} onBack={()=>funds||asset?navigate(-1):open(POCKET_ROUTES.services)}/>
+    <PocketFlowHeader title={funds?'Portfolio':'Markets'} centered wideActions rightAction={!funds&&<button aria-label={'Portfolio, '+(typeof amount==='string'?amount:'loading')} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400" onClick={()=>open(POCKET_ROUTES.predictionFunds)}><PortfolioBag className="h-5 w-5 shrink-0 text-gray-600 dark:text-gray-300"/><span className="min-w-0 truncate text-emerald-700 dark:text-emerald-300">{amount}</span></button>} onBack={()=>funds||asset?navigate(-1):open(POCKET_ROUTES.services)}/>
     {funds?<PocketPredictionFunds onPredict={()=>open(POCKET_ROUTES.predictions)} onOpenPosition={marketTicker=>navigate(POCKET_BASE_PATH+POCKET_ROUTES.predictions+'?market='+encodeURIComponent(marketTicker))} visible={visible} toggle={toggle} value={value}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} read={read} address={value.address || ''} asset={asset} name={name} available={visible?value.usdc:undefined} getAccessToken={getAccessToken} getSolanaSession={value.address?solanaSessionFor(value.address):undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>{setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}}/>}
     <PocketPoweredByWorld/>
   </PocketRouteShell>

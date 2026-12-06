@@ -30,7 +30,8 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
         const series=await response.json() as Series
         if(!['live','delayed','unavailable','sources-disagree'].includes(series.status)||!Array.isArray(series.points))throw Error('Live price response was invalid.')
         if(stopped||request.signal.aborted)return
-        const valid=series.points.filter(p=>Number.isFinite(p.time)&&p.time>=open&&p.time<close&&Number.isFinite(p.price)&&p.price>0)
+        const priceTrusted=series.status==='live'||series.status==='delayed'
+        const valid=priceTrusted?series.points.filter(p=>Number.isFinite(p.time)&&p.time>=open&&p.time<close&&Number.isFinite(p.price)&&p.price>0):[]
         setPoints(valid)
         const usableLast=(series.status==='live'||series.status==='delayed')&&series.last&&Number.isFinite(series.last.time)&&Number.isFinite(series.last.price)&&series.last.price>0?series.last:null
         setLast(usableLast)
@@ -61,7 +62,7 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
     return()=>{if(animationFrame.current!==null)cancelAnimationFrame(animationFrame.current)}
   },[last?.time,last?.price])
 
-  const match=target.match(/\$([\d,]+(?:\.\d+)?)/),strike=match?Number(match[1].replaceAll(',','')):null
+  const match=target.match(/\$([\d,]+(?:\.\d+)?)/),strike=match?Number(match[1].replace(/,/g,'')):null
   const shown=animatedLast||last,age=shown?Math.max(0,now-shown.time):Infinity,live=Boolean(shown&&age<=15),delayed=Boolean(shown&&age<=90&&!live)
   const visiblePrice=shown&&(live||delayed)?shown:null
   const comparison=visiblePrice&&strike!==null?visiblePrice.price-strike:null
@@ -73,11 +74,13 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
   const x=(time:number)=>3+248*(time-open)/(close-open)
   const path=chart.map(p=>`${x(p.time)},${y(p.price)}`).join(' ')
   const shortTime=(time:number)=>new Date(time*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
-  const note=feedStatus==='delayed'?'Live price delayed.':'Live price temporarily unavailable.'
+  const priceUnavailable=feedStatus==='unavailable'||feedStatus==='sources-disagree'||(feedStatus!=='loading'&&!visiblePrice)
+  const note=feedStatus==='sources-disagree'?'Price sources disagree. Price is hidden until verified.':feedStatus==='delayed'?'The last price is delayed.':feedStatus==='loading'?'Connecting to live prices.':'No verified price is available.'
+  const statusLabel=feedStatus==='sources-disagree'?'Sources differ':feedStatus==='loading'?'Connecting':visiblePrice?(delayed?'Delayed':'Live'):'Price unavailable'
   return <figure className="m-0 overflow-hidden rounded-3xl border border-gray-200 bg-gradient-to-br from-white via-emerald-50/30 to-rose-50/30 p-4 shadow-sm dark:border-neutral-800 dark:from-[#101415] dark:via-[#101a17] dark:to-[#1b1216] dark:shadow-none">
     <div className="grid grid-cols-2 gap-3">
       <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">Price to beat</p><p className="mt-1 truncate text-lg font-semibold tracking-tight tabular-nums">{strike===null?'—':dollars.format(strike)}</p></div>
-      <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">{delayed?'Last price':'Current price'}</p>
+      <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">{feedStatus==='delayed'?'Last price':'Current price'}</p>
         <p className="mt-1 truncate text-lg font-semibold tracking-tight tabular-nums" style={{color:visiblePrice?tone:undefined}}>{visiblePrice?dollars.format(visiblePrice.price):feedStatus==='loading'?<PocketAmountShimmer/>:<span className="text-sm font-medium text-gray-500">Live price temporarily unavailable</span>}</p>
         {comparison!==null&&visiblePrice&&<p className="mt-0.5 text-xs font-semibold tabular-nums" style={{color:tone}}>{comparison>=0?'↑ +':'↓ −'}{dollars.format(Math.abs(comparison))}</p>}
       </div>
@@ -90,9 +93,9 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
         <polygon points={`3,132 ${path} 251,132`} fill="url(#prediction-chart-fill)"/>
         {chart.length>1&&<polyline points={path} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>}
         {visiblePrice&&<><circle cx={x(visiblePrice.time)} cy={y(visiblePrice.price)} r="8" fill={tone} opacity=".18"/><circle cx={x(visiblePrice.time)} cy={y(visiblePrice.price)} r="4" fill={tone}/></>}
-      </svg>:<div className="grid h-36 place-items-center rounded-2xl bg-gray-50/70 text-sm text-gray-500 dark:bg-white/[0.025] dark:text-gray-400">Waiting for live market data</div>}
+      </svg>:feedStatus==='loading'?<div role="status" aria-label="Loading price chart" aria-busy="true" className="relative h-36 overflow-hidden rounded-2xl bg-gray-50/70 px-3 py-4 dark:bg-white/[0.025]"><span className="sr-only">Loading price chart</span><div aria-hidden="true" className="flex h-full flex-col justify-between"><span className="h-px w-full bg-gray-300/60 dark:bg-white/[0.08]"/><span className="h-px w-full bg-gray-300/60 dark:bg-white/[0.08]"/><span className="h-px w-full bg-gray-300/60 dark:bg-white/[0.08]"/><svg viewBox="0 0 280 88" preserveAspectRatio="none" className="absolute inset-3 h-[calc(100%-1.5rem)] w-[calc(100%-1.5rem)]"><polyline points="0,57 32,45 58,53 87,34 115,41 142,27 169,38 194,21 221,32 246,16 280,24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-gray-400/50 dark:text-gray-500/50"/></svg></div><span aria-hidden="true" className="pocket-shimmer pointer-events-none absolute inset-0 rounded-2xl bg-gray-200/15 dark:bg-white/[0.025]"/></div>:<div role="status" className="grid h-36 place-items-center rounded-2xl bg-gray-50/70 px-5 text-center text-sm text-gray-500 dark:bg-white/[0.025] dark:text-gray-400">{note}</div>}
     </div>
     <div className="flex justify-between pr-10 text-xs tabular-nums text-gray-500 dark:text-gray-400"><span>{shortTime(open)}</span><span>{shortTime((open+close)/2)}</span><span>{shortTime(close)}</span></div>
-    <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400"><span>{asset}/USD · indicative</span><span>{visiblePrice?'As of '+timeLabel(visiblePrice.time)+(delayed?' · '+ageLabel(age):''):note}</span></figcaption>
+    <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400"><span className="inline-flex items-center gap-1.5"><span className={'h-1.5 w-1.5 rounded-full '+(live?'bg-emerald-500':delayed?'bg-amber-500':'bg-gray-400')}/>{asset}/USD · {statusLabel}</span><span>{visiblePrice?'As of '+timeLabel(visiblePrice.time)+(delayed?' · '+ageLabel(age):''):priceUnavailable?note:'Waiting for a verified price.'}</span></figcaption>
   </figure>
 }

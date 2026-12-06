@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useRef, useState, type ReactNode} from 'react'
 import type {PredictionRow} from '../hooks/usePocketPredictionValue'
 import {outcomeCents,durationLabel} from './PocketMarketCards'
 import {pocketPredictionWindow} from '../lib/pocketPredictionTime'
@@ -13,6 +13,11 @@ import PocketFundingAction from './PocketFundingAction'
 import PocketPredictionOrderAction from './PocketPredictionOrderAction'
 import PocketTransactionSheet from './PocketTransactionSheet'
 import PocketPoweredByWorld from './PocketPoweredByWorld'
+import PocketLocalEquivalent from './PocketLocalEquivalent'
+import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
+import usePocketFxQuote from '../hooks/usePocketFxQuote'
+import {pocketCashDisplay} from '../lib/pocketCashDisplay'
+import {PocketPredictionDetailSkeleton} from './PocketPredictionLoading'
 import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 
 import PocketConfirmationDetails from './PocketConfirmationDetails'
@@ -27,7 +32,7 @@ type Query = {ticker:string;side:'up'|'down';units:string}
 
 const solCost=(lamports:number)=>'SOL '+(lamports/1e9).toLocaleString('en-US',{maximumFractionDigits:9})
 const displayUnits=(units:string)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:6}).format(Number(BigInt(units))/1e6)
-const displayDollarUnits=(units:string)=>new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(BigInt(units))/1e6)
+const displayUsdcUnits=(units:string)=>new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}).format(Number(BigInt(units))/1e6)
 function amountUnits(amount:string) {
   if (!/^\d{1,9}(?:\.\d{0,6})?$/.test(amount)) return ''
   const [whole,fraction='']=amount.split('.')
@@ -40,13 +45,15 @@ function MarketCountdown({close}:{close:number}){
   useEffect(()=>{
     let timer:ReturnType<typeof setInterval>
     const tick=()=>setSeconds(remaining())
-    const sync=()=>{clearInterval(timer);tick();if(!document.hidden)timer=setInterval(tick,250)}
+    const sync=()=>{clearInterval(timer);tick();if(!document.hidden)timer=setInterval(tick,1000)}
     sync();document.addEventListener('visibilitychange',sync)
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',sync)}
   },[close])
   return <span role="timer" aria-label="Time remaining" className="text-xl font-semibold tabular-nums text-[#008858] dark:text-[#00df91]">{String(Math.floor(seconds/60)).padStart(2,'0')}:{String(seconds%60).padStart(2,'0')}</span>
 }
 export default function PocketBitcoinPrediction({read,available,address,asset,name,positions,hidden,getAccessToken,getSolanaSession}:{positions?:PredictionRow[];hidden:boolean;address:string;asset:string;name:string;available?:number;getAccessToken?:()=>Promise<string|null>;getSolanaSession?:()=>Promise<SolanaEmailSession>;read:(query:Query|null,signal:AbortSignal)=>Promise<unknown>}) {
+  const displayCurrency=usePocketDisplayCurrency()
+  const fx=usePocketFxQuote(1,displayCurrency!=='USDC',displayCurrency==='UGX'?'UGX':'NGN',true)
   const [market,setMarket]=useState<BitcoinMarket|null>(null)
   const [side,setSide]=useState<'up'|'down'|null>(null)
   const [showRules,setShowRules]=useState(false)
@@ -114,9 +121,10 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
   }
   const [orderBusy,setOrderBusy]=useState(false)
   const [orderResult,setOrderResult]=useState<string|null>(null)
-  const [placedOrder,setPlacedOrder]=useState<{title:string;side:'up'|'down';inputUnits:string;outcomeUnits?:string;txHash?:string}|null>(null)
+  const [placedOrder,setPlacedOrder]=useState<{title:string;asset:string;side:'up'|'down';inputUnits:string;outcomeUnits?:string;txHash?:string}|null>(null)
+  const displayMoney=(n:number)=>pocketCashDisplay(n,displayCurrency,fx.quote)??'Value unavailable'
   const orderingReady=Boolean(address&&getAccessToken&&getSolanaSession)
-  if(!market)return marketError?<div role="status" className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-600 dark:border-neutral-800 dark:bg-[#111] dark:text-gray-300"><p>{rotating?'Loading the next market.':'Market data is reconnecting.'}</p><button className="pocket-cta-primary w-full" onClick={()=>reload(n=>n+1)}>Refresh</button></div>:<PocketAmountShimmer label={rotating?'Loading next market':'Loading market'}/>
+  if(!market)return <PocketPredictionDetailSkeleton message={marketError?(rotating?'The next market is not ready yet.':'Market details could not be refreshed.'):undefined} onRefresh={()=>reload(n=>n+1)}/>
   const held=positions?.filter(p=>p.ticker===market.ticker&&Number(p.size)>0)??[]
   function closeEntry(){resetPreview();setSide(null);setAmount('')}
   return <section className="flex min-h-0 flex-1 flex-col gap-5 text-gray-950 dark:text-white">
@@ -129,10 +137,10 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
     <button aria-expanded={showRules} onClick={()=>setShowRules(!showRules)} className="flex min-h-12 items-center justify-between rounded-2xl border border-gray-200 bg-white px-4 text-sm font-semibold dark:border-neutral-800 dark:bg-[#111]">How it resolves<ChevronRight className={'h-4 w-4 transition-transform '+(showRules?'rotate-90':'')}/></button>
     {showRules&&<p className="text-sm leading-relaxed text-gray-600 dark:text-gray-400">{market.rules}</p>}
     <div className="mt-auto grid grid-cols-2 gap-3">{(['up','down'] as const).map(value=><button key={value} className={'min-h-14 rounded-2xl border font-semibold transition-colors '+(value==='up'?'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-100':'border-rose-300 bg-rose-50 text-rose-950 hover:bg-rose-100 dark:border-rose-950 dark:bg-rose-950/40 dark:text-rose-100')} onClick={()=>{resetPreview();setSide(value)}}>{value==='up'?'Up':'Down'}{' '+outcomeCents(value==='up'?market.yesAsk:market.noAsk)}</button>)}</div>
-    {held.length>0&&<section aria-label="Your position" className="space-y-3 border-t border-gray-200 pt-4 dark:border-neutral-800"><h3 className="text-sm font-semibold">Your position</h3><ul className="divide-y divide-gray-100 dark:divide-neutral-800">{held.map(p=>{const pnl=p.pnlUsd;const positionSide=p.side==='yes'?'up':'down';const value=hidden?'Hidden':typeof p.usd==='number'?p.usd.toLocaleString('en-US',{style:'currency',currency:'USD'}):'Value unavailable';const display=hidden?'Hidden':typeof pnl==='number'?(pnl>0?'+':pnl<0?'-':'')+Math.abs(pnl).toLocaleString('en-US',{style:'currency',currency:'USD'}):'P&L unavailable';const tone=typeof pnl==='number'&&pnl>0?'text-emerald-700 dark:text-emerald-300':typeof pnl==='number'&&pnl<0?'text-rose-700 dark:text-rose-300':'text-gray-500 dark:text-gray-400';return <li key={p.id} className="flex items-center justify-between gap-3 py-3 text-sm"><div className="min-w-0"><p className="font-medium">{name} {positionSide==='up'?'Up':'Down'}</p><p className="mt-0.5 text-right text-xs tabular-nums text-gray-500 dark:text-gray-400">{value} value</p><p className={'mt-0.5 text-right text-xs tabular-nums '+tone}>{display} P&amp;L</p></div></li>})}</ul></section>}
+    {held.length>0&&<section aria-label="Your position" className="space-y-3 border-t border-gray-200 pt-4 dark:border-neutral-800"><h3 className="text-sm font-semibold">Your position</h3><ul className="divide-y divide-gray-100 dark:divide-neutral-800">{held.map(p=>{const pnl=p.pnlUsd;const positionSide=p.side==='yes'?'up':'down';const value=hidden?'Hidden':typeof p.usd==='number'?displayMoney(p.usd):'Value unavailable';const display=hidden?'Hidden':typeof pnl==='number'?(pnl>0?'+':pnl<0?'−':'')+displayMoney(Math.abs(pnl)):'P&L unavailable';const tone=typeof pnl==='number'&&pnl>0?'text-emerald-700 dark:text-emerald-300':typeof pnl==='number'&&pnl<0?'text-rose-700 dark:text-rose-300':'text-gray-500 dark:text-gray-400';return <li key={p.id} className="flex items-center justify-between gap-3 py-3 text-sm"><div className="flex min-w-0 items-center gap-3"><PocketPredictionAssetIcon asset={asset} size={32}/><div className="min-w-0"><p className="truncate font-medium">{name} {positionSide==='up'?'Up':'Down'}</p><p className="mt-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-400">{value} value</p><p className={'mt-0.5 text-xs tabular-nums '+tone}>{display} P&amp;L</p></div></div></li>})}</ul></section>}
     {side&&<PocketBottomSheet title={quote?'Review prediction':name+' '+(side==='up'?'Up':'Down')} onClose={closeEntry} onBack={quote?()=>setQuote(null):undefined}>
       {quote ? <div className="space-y-4">
-        <PocketConfirmationDetails amount={'USDC '+displayUnits(quote.inputUnits)} requireFreshEquivalent rows={[
+        <PocketConfirmationDetails amount={'USDC '+displayUnits(quote.inputUnits)} equivalentLoading={displayCurrency!=='USDC'&&fx.loading} rows={[
           ['Pay from','Pocket USDC on Solana'],
           ['Prediction',name+' '+(quote.side==='up'?'Up':'Down')],
           ['Estimated payout if you win',displayUnits(quote.outcomeUnits)+' CASH'],
@@ -142,7 +150,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
           ...(typeof quote.feeLamports==='number'&&typeof quote.fundingLamports==='number'?[['Total to pay','USDC '+displayUnits(quote.inputUnits)+' + '+solCost(quote.feeLamports+quote.fundingLamports)] as [string,string]]:[])
         ]}/>
         <p className="text-xs text-gray-500 dark:text-gray-400">Payout shown includes your stake.{quote.needsSol?' Add SOL to your Solana wallet to place this prediction.':typeof quote.fundingLamports!=='number'?' Total cost is unavailable for this review.':''}</p>
-        {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:orderResult?<div className="space-y-3"><p role="status" className="text-center text-sm">{orderResult}</p><button className="pocket-cta-primary w-full" onClick={()=>{setOrderResult(null);closeEntry()}} disabled={orderBusy}>Done</button></div>:orderingReady?<PocketPredictionOrderAction ticker={quote.ticker} side={quote.side} inputUnits={quote.inputUnits} getAccessToken={getAccessToken!} getSolanaSession={getSolanaSession!} onBusyChange={setOrderBusy} onReview={next=>setQuote(next)} onCompleted={summary=>{window.dispatchEvent(new Event('pocket:prediction-refresh'));setPlacedOrder({title:name+' '+(quote.side==='up'?'Up':'Down')+' · '+durationLabel(Math.round((market.closesAt-market.opensAt)/60)),side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:summary.outcomeUnits,txHash:summary.txHash});closeEntry()}} onFailed={msg=>setOrderResult(msg)}/>:<div className="space-y-3"><p role="status" className="text-center text-sm text-gray-500">Connect your Pocket wallet to continue.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button></div>}
+        {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:orderResult?<div className="space-y-3"><p role="status" className="text-center text-sm">{orderResult}</p><button className="pocket-cta-primary w-full" onClick={()=>{setOrderResult(null);closeEntry()}} disabled={orderBusy}>Done</button></div>:orderingReady?<PocketPredictionOrderAction ticker={quote.ticker} side={quote.side} inputUnits={quote.inputUnits} getAccessToken={getAccessToken!} getSolanaSession={getSolanaSession!} onBusyChange={setOrderBusy} onReview={next=>setQuote(next)} onCompleted={summary=>{window.dispatchEvent(new Event('pocket:prediction-refresh'));setPlacedOrder({title:name+' '+(quote.side==='up'?'Up':'Down')+' · '+durationLabel(Math.round((market.closesAt-market.opensAt)/60)),asset,side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:summary.outcomeUnits,txHash:summary.txHash});closeEntry()}} onFailed={msg=>setOrderResult(msg)}/>:<div className="space-y-3"><p role="status" className="text-center text-sm text-gray-500">Connect your Pocket wallet to continue.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button></div>}
       </div>:<div>
         <h3 className="mb-4 text-center text-base font-medium">{name} {side==='up'?'Up':'Down'}</h3>
         <p aria-label="Prediction amount" className="mb-5 text-center text-2xl font-semibold"><MoneyText>{'USDC '+(amount||'0.00')}</MoneyText></p>
@@ -154,9 +162,9 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
         {error&&<p role="status" className="text-center text-sm">{error}</p>}
         <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading&&<Loader2 className="h-4 w-4 animate-spin"/>}{loading?'Updating price':units?'Continue':'Enter amount'}</button></div>}
     </PocketBottomSheet>}
-    {placedOrder&&<PocketTransactionSheet title={placedOrder.title} state="successful" statusLabel="Prediction placed" amount={'$'+displayDollarUnits(placedOrder.inputUnits)} detailsRows={[
+    {placedOrder&&<PocketTransactionSheet title={placedOrder.title} headerIcon={<PocketPredictionAssetIcon asset={placedOrder.asset} size={16}/>} state="successful" statusLabel="Prediction placed" amountContent={<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><img src="/brand/usdc-circle-logo.png" alt="USDC" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{displayUsdcUnits(placedOrder.inputUnits)}</span></span><PocketLocalEquivalent amount={Number(placedOrder.inputUnits)/1e6} asset="USDC" className="mt-1 min-h-4 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400"/></span>} detailsRows={[
       ['Paid with','USDC on Solana'],
-      ...(placedOrder.outcomeUnits?[['Estimated payout if you win','$'+displayDollarUnits(placedOrder.outcomeUnits)] as [string,string]]:[]),
+      ...(placedOrder.outcomeUnits?[['Estimated payout if you win',<span className="inline-flex flex-col items-end"><span>{displayUnits(placedOrder.outcomeUnits)} CASH</span><span className="text-xs font-medium text-gray-500 dark:text-gray-400">{displayMoney(Number(placedOrder.outcomeUnits)/1e6)}</span></span>] as [string,ReactNode]]:[]),
       ['Network','Solana'],...(placedOrder.txHash?[['Transaction',placedOrder.txHash] as [string,string]]:[])
     ]} footer={<PocketPoweredByWorld compact/>} onDone={()=>setPlacedOrder(null)}/>}
   </section>

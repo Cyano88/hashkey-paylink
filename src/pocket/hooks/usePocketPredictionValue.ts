@@ -3,7 +3,7 @@ import usePocketIdentity from './usePocketIdentity'
 import usePocketWallets from './usePocketWallets'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 
-export type PredictionRow={ticker?:string;size?:string;id:string;title:string;side:string;usd:number|null;costUsd?:number|null;pnlUsd?:number|null;sellable?:boolean;result?:'won'|'lost';time?:number}
+export type PredictionRow={ticker?:string;size?:string;id:string;title:string;side:string;outcome?:string;kind?:'buy'|'sell'|'redeem'|'burn';usd:number|null;costUsd?:number|null;pnlUsd?:number|null;sellable?:boolean;result?:'won'|'lost';time?:number}
 type Values={items?:PredictionRow[];address:string;positions?:number|null;openPnl?:number|null;cash?:number|null}
 export default function usePocketPredictionValue({enabled=true,includeCash=true,refreshMs=30000}:{enabled?:boolean;includeCash?:boolean;refreshMs?:number}={}){
   const identity=usePocketIdentity()
