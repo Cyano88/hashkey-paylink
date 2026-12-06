@@ -47,6 +47,14 @@ async function assertMainnet(rpc:Connection){
   if(!mainnetCheck)mainnetCheck=rpc.getGenesisHash().then(hash=>{if(hash!==mainnetGenesis)throw Error('Wrong Solana network.');mainnetCheckedAt=Date.now()}).finally(()=>{mainnetCheck=undefined})
   await mainnetCheck
 }
+async function reconcilePendingWorldOrders(ownerId:string,walletAddress:string){
+  const pending=await listCirclePocketActions(ownerId,500,'wallet.world-order',true)
+  const matching=pending.filter(record=>record.metadata?.network==='solana'&&record.metadata?.walletAddress===walletAddress)
+  if(!matching.length)return false
+  for(const record of matching)await reconcileWorldOrder(record)
+  return (await listCirclePocketActions(ownerId,500,'wallet.world-order',true))
+    .some(record=>record.metadata?.network==='solana'&&record.metadata?.walletAddress===walletAddress)
+}
 
 export default async function worldCashWithdrawal(req:Request,res:Response){
   res.setHeader('Cache-Control','private, no-store')
@@ -70,6 +78,7 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const cashAccounts=await rpc.getTokenAccountsByOwner(wallet,{programId:new PublicKey(token2022)})
       const available=cashAccounts.value.reduce((sum,row)=>{const token=decodeTokenAccount(row.account.data,token2022,wallet.toBase58());return sum+(token?.mint===cashMint?token.amount:0n)},0n)
       if(input>available)throw Object.assign(Error('Not enough CASH to withdraw this amount.'),{status:409})
+      if(await reconcilePendingWorldOrders(ownerId,wallet.toBase58()))return res.status(409).json({ok:false,error:'Another action from this wallet is still being confirmed. Check Activity before trying again.'})
       const url=new URL(endpoint)
       url.search=new URLSearchParams({inputMint:cashMint,outputMint:usdcMint,amount:input.toString(),userPublicKey:wallet.toBase58(),slippageBps:'50'}).toString()
       const response=await fetch(url,{headers:{accept:'application/json','user-agent':'HashPayLink/1.0'},redirect:'error',signal:AbortSignal.timeout(15000),cache:'no-store'})
@@ -138,12 +147,7 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       // wallet before claiming a cash withdrawal. Unsigned orders are released
       // by the reconciler only after finalized RPC confirms their blockhash is
       // invalid; signed or still-valid orders continue to hold the lock.
-      const pendingWorldOrders=await listCirclePocketActions(ownerId,500,'wallet.world-order',true)
-      const sameWalletOrders=pendingWorldOrders.filter(record=>record.metadata?.network==='solana'&&record.metadata?.walletAddress===q.walletAddress)
-      for(const record of sameWalletOrders)await reconcileWorldOrder(record)
-      const stillPendingWorldOrder=(await listCirclePocketActions(ownerId,500,'wallet.world-order',true))
-        .some(record=>record.metadata?.network==='solana'&&record.metadata?.walletAddress===q.walletAddress)
-      if(stillPendingWorldOrder)return res.status(409).json({ok:false,error:'Another action from this wallet is still being confirmed. Check Activity before trying again.'})
+      if(await reconcilePendingWorldOrders(ownerId,q.walletAddress))return res.status(409).json({ok:false,error:'Another action from this wallet is still being confirmed. Check Activity before trying again.'})
 
       if(!await consumePocketPaymentApproval(String(req.headers['x-pocket-payment-approval']||''),ownerId))return res.status(403).json({ok:false,error:'Confirm with your PIN or fingerprint.'})
       const metadata={network:'solana',quoteToken:token,walletAddress:q.walletAddress,inputMint:cashMint,outputMint:usdcMint,amount:q.inputUnits,amountOut:q.outputUnits,minimumOutputUnits:q.minimumOutputUnits,feeLamports:String(q.feeLamports),fundingLamports:String(q.fundingLamports),intentFingerprint:'world-cash-withdrawal:'+q.walletId}
