@@ -15,7 +15,7 @@ import PocketMarketCards,{assetNames} from '../components/PocketMarketCards'
 import PocketPredictionFunds from '../components/PocketPredictionFunds'
 import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
 import usePocketFxQuote from '../hooks/usePocketFxQuote'
-import {pocketCashDisplay} from '../lib/pocketCashDisplay'
+import {pocketPredictionMoney} from '../lib/pocketPredictionMoney'
 import PocketAmountShimmer from '../components/PocketAmountShimmer'
 export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const [params,setParams]=useSearchParams()
@@ -29,7 +29,7 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const value=usePocketPredictionValue({enabled:true,includeCash:true,refreshMs:funds||Boolean(asset)?30000:60000})
   const currency=usePocketDisplayCurrency()
   const portfolioFx=usePocketFxQuote(1,currency!=='USDC',currency==='UGX'?'UGX':'NGN',true)
-  const amount=!visible?String.fromCharCode(0x2022).repeat(4):value.total===null?<PocketAmountShimmer label="Loading portfolio value" className="w-20"/>:pocketCashDisplay(value.total,currency,portfolioFx.quote)??'—'
+  const amount=!visible?String.fromCharCode(0x2022).repeat(4):value.total===null?<PocketAmountShimmer label="Loading portfolio value" className="w-20"/>:pocketPredictionMoney(value.total,currency,portfolioFx.quote)??'—'
   const navigate=useNavigate(), {authenticated,email,getAccessToken}=usePocketIdentity()
   const walletController=usePocketWalletController({authenticated,email,getAccessToken})
   const solanaSessionFor=useCallback((address:string)=>()=>walletController.getSolanaSession(address) as unknown as Promise<SolanaEmailSession>,[walletController])

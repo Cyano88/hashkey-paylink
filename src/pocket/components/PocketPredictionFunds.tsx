@@ -6,7 +6,7 @@ import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
 import usePocketFxQuote from '../hooks/usePocketFxQuote'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 import {formatPocketAssetAmount} from '../lib/pocketAmountDisplay'
-import {pocketCashDisplay} from '../lib/pocketCashDisplay'
+import {pocketPredictionMoney} from '../lib/pocketPredictionMoney'
 import PocketBottomSheet from './PocketBottomSheet'
 import PocketAmountShimmer from './PocketAmountShimmer'
 import PocketTransactionDetails from './PocketTransactionDetails'
@@ -55,7 +55,7 @@ export default function PocketPredictionFunds({onPredict,onOpenPosition,value,vi
   },[activity,address])
   const list=activity?(result?.owner===address?result?.items:undefined):value.items
   const missing=(!address&&resolved)||(activity?list===null:positions===null&&!list)
-  function money(n:number){return pocketCashDisplay(n,displayCurrency,fx.quote)??'Value unavailable'}
+  function money(n:number){return pocketPredictionMoney(n,displayCurrency,fx.quote)??'Value unavailable'}
   function amount(n:number|null|undefined,symbol?:string){
     if(!visible)return String.fromCharCode(0x2022).repeat(4)
     if(typeof n==='number')return symbol?formatPocketAssetAmount(n,symbol)+' '+symbol:money(n)

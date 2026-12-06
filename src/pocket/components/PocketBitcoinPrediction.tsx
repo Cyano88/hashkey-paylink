@@ -16,7 +16,7 @@ import PocketPoweredByWorld from './PocketPoweredByWorld'
 import PocketLocalEquivalent from './PocketLocalEquivalent'
 import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
 import usePocketFxQuote from '../hooks/usePocketFxQuote'
-import {pocketCashDisplay} from '../lib/pocketCashDisplay'
+import {pocketPredictionMoney} from '../lib/pocketPredictionMoney'
 import {PocketPredictionDetailSkeleton} from './PocketPredictionLoading'
 import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 
@@ -122,7 +122,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
   const [orderBusy,setOrderBusy]=useState(false)
   const [orderResult,setOrderResult]=useState<string|null>(null)
   const [placedOrder,setPlacedOrder]=useState<{title:string;asset:string;side:'up'|'down';inputUnits:string;outcomeUnits?:string;txHash?:string}|null>(null)
-  const displayMoney=(n:number)=>pocketCashDisplay(n,displayCurrency,fx.quote)??'Value unavailable'
+  const displayMoney=(n:number)=>pocketPredictionMoney(n,displayCurrency,fx.quote)??'Value unavailable'
   const orderingReady=Boolean(address&&getAccessToken&&getSolanaSession)
   if(!market)return <PocketPredictionDetailSkeleton message={marketError?(rotating?'The next market is not ready yet.':'Market details could not be refreshed.'):undefined} onRefresh={()=>reload(n=>n+1)}/>
   const held=positions?.filter(p=>p.ticker===market.ticker&&Number(p.size)>0)??[]
