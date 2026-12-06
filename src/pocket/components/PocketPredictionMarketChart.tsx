@@ -86,7 +86,7 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
       <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">Price to beat</p><p className="mt-1 flex min-h-7 items-center truncate text-lg font-semibold tracking-tight tabular-nums">{strike===null?<PocketAmountShimmer label="Loading price to beat" className="w-24"/>:dollars.format(strike)}</p></div>
       <div className="min-w-0 rounded-2xl bg-gray-50/90 p-3 dark:bg-white/[0.035]"><p className="text-xs font-medium text-gray-600 dark:text-gray-400">{feedStatus==='delayed'?'Last price':'Now'}</p>
         <p className="mt-1 truncate text-lg font-semibold tracking-tight tabular-nums" style={{color:visiblePrice?tone:undefined}}>{visiblePrice?dollars.format(visiblePrice.price):feedStatus==='loading'?<PocketAmountShimmer/>:<span className="text-sm font-medium text-gray-500">Live price temporarily unavailable</span>}</p>
-        {comparison!==null&&visiblePrice&&<p className="mt-0.5 text-xs font-semibold tabular-nums" style={{color:tone}}>{comparison>=0?'↑ +':'↓ −'}{dollars.format(Math.abs(comparison))}</p>}
+        {comparison!==null&&visiblePrice&&<p className="mt-0.5 text-xs font-semibold tabular-nums" style={{color:tone}}>{comparison>=0?'↑':'↓'} {dollars.format(Math.abs(comparison))}</p>}
       </div>
     </div>
     <div className="relative mt-4">
