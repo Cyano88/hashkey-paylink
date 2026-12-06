@@ -4,31 +4,34 @@ import usePocketWallets from './usePocketWallets'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 
 export type PredictionRow={ticker?:string;size?:string;id:string;title:string;side:string;outcome?:string;kind?:'buy'|'sell'|'redeem'|'burn'|'withdraw';status?:string;usd:number|null;costUsd?:number|null;pnlUsd?:number|null;sellable?:boolean;result?:'won'|'lost';time?:number}
-type Values={items?:PredictionRow[];address:string;positions?:number|null;openPnl?:number|null;cash?:number|null}
+type Values={items?:PredictionRow[];address:string;positions?:number|null;openPnl?:number|null;cash?:number|null;positionsLoading?:boolean;positionsFailed?:boolean}
 export default function usePocketPredictionValue({enabled=true,includeCash=true,refreshMs=30000}:{enabled?:boolean;includeCash?:boolean;refreshMs?:number}={}){
   const identity=usePocketIdentity()
   const wallets=usePocketWallets(identity)
   const address=wallets.wallets.solana?.address
   const row=wallets.displayRows.find(item=>item.key==='solana')
   const reader=useRef(identity.getAccessToken)
+  const refreshPositions=useRef<()=>void>(()=>{})
   useEffect(()=>{reader.current=identity.getAccessToken},[identity.getAccessToken])
   const [values,setValues]=useState<Values>()
   useEffect(()=>{
     if(!enabled||!address)return
     const owner=address
     const controller=new AbortController()
-    let timer:ReturnType<typeof setTimeout>,busy=false,lastCash=0
+    let timer:ReturnType<typeof setTimeout>,busy=false,cashBusy=false,lastCash=0
     async function refresh(checkCash=false){
       clearTimeout(timer)
       if(busy||document.hidden||controller.signal.aborted)return
       busy=true
+      setValues(prev=>({address:owner,items:prev?.address===owner?prev.items:undefined,positions:prev?.address===owner?prev.positions:undefined,openPnl:prev?.address===owner?prev.openPnl:undefined,cash:prev?.address===owner?prev.cash:undefined,positionsLoading:true,positionsFailed:false}))
       async function positions(){
         const token=await reader.current()
         if(!token)throw Error()
         const r=await fetch(pocketApiUrl('/api/pocket/world/preview?view=positions&wallet='+encodeURIComponent(owner)),{signal:controller.signal,cache:'no-store',headers:{authorization:'Bearer '+token}})
         if(!r.ok)throw Error()
         const data=await r.json()
-        return {items:Array.isArray(data.items)?data.items:undefined,usd:typeof data.valueUsd==='number'&&Number.isFinite(data.valueUsd)&&data.valueUsd>=0?data.valueUsd:null,openPnl:typeof data.pnlUsd==='number'&&Number.isFinite(data.pnlUsd)?data.pnlUsd:null}
+        if(!Array.isArray(data.items))throw Error()
+        return {items:data.items,usd:typeof data.valueUsd==='number'&&Number.isFinite(data.valueUsd)&&data.valueUsd>=0?data.valueUsd:null,openPnl:typeof data.pnlUsd==='number'&&Number.isFinite(data.pnlUsd)?data.pnlUsd:null}
       }
       async function cash(){
         const r=await fetch(pocketApiUrl('/api/solana-balance'),{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({asset:'CASH',accountAddress:owner})})
@@ -37,24 +40,32 @@ export default function usePocketPredictionValue({enabled=true,includeCash=true,
         if(!data.ok||typeof data.balance!=='string'||!/^\d+$/.test(data.balance))throw Error()
         return Number(data.balance)/1e6
       }
-      const readCash=includeCash&&checkCash&&Date.now()-lastCash>60000
-      const cashRequest=readCash?cash().then(result=>{lastCash=Date.now();return result}).catch(()=>null):undefined
-      const [positionValue,cashValue]=await Promise.all([positions().catch(()=>null),cashRequest])
+      const readCash=includeCash&&checkCash&&Date.now()-lastCash>60000&&!cashBusy
+      if(readCash){
+        cashBusy=true
+        void cash().then(result=>{
+          if(controller.signal.aborted)return
+          lastCash=Date.now()
+          setValues(prev=>({address:owner,items:prev?.address===owner?prev.items:undefined,positions:prev?.address===owner?prev.positions:undefined,openPnl:prev?.address===owner?prev.openPnl:undefined,cash:result,positionsLoading:prev?.address===owner?prev.positionsLoading:false,positionsFailed:prev?.address===owner?prev.positionsFailed:false}))
+        }).catch(()=>{}).finally(()=>{cashBusy=false})
+      }
+      const positionValue=await positions().catch(()=>null)
       if(controller.signal.aborted)return
-      setValues(prev=>({address:owner,items:positionValue?.items,positions:positionValue?.usd??null,openPnl:positionValue?.openPnl??null,cash:cashValue??(prev?.address===owner?prev.cash:undefined)}))
+      setValues(prev=>({address:owner,items:positionValue?.items,positions:positionValue?.usd??null,openPnl:positionValue?.openPnl??null,cash:prev?.address===owner?prev.cash:undefined,positionsLoading:false,positionsFailed:positionValue===null}))
       busy=false
       if(!document.hidden)timer=setTimeout(()=>refresh(true),refreshMs)
     }
+    refreshPositions.current=()=>{void refresh(false)}
     const visibility=()=>{if(document.hidden)clearTimeout(timer);else void refresh(true)}
     const settled=()=>{lastCash=0;if(busy){clearTimeout(timer);timer=setTimeout(()=>void refresh(true),750)}else void refresh(true)}
     void refresh(true)
     document.addEventListener('visibilitychange',visibility)
     window.addEventListener('pocket:prediction-refresh',settled)
-    return ()=>{controller.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pocket:prediction-refresh',settled)}
+    return ()=>{controller.abort();clearTimeout(timer);refreshPositions.current=()=>{};document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pocket:prediction-refresh',settled)}
   },[address,enabled,includeCash,refreshMs])
   const current=values?.address===address?values:undefined
   const usdc=row?.known?row.balance:undefined
   const total=typeof usdc==='number'&&typeof current?.cash==='number'&&typeof current.positions==='number'?usdc+current.cash+current.positions:null
-  return {address,usdc,items:current?.items,resolved:wallets.resolved,cash:current?.cash,positions:current?.positions,openPnl:current?.openPnl,total}
+  return {address,usdc,items:current?.items,resolved:wallets.resolved,cash:current?.cash,positions:current?.positions,openPnl:current?.openPnl,positionsLoading:current?.positionsLoading??Boolean(address),positionsFailed:current?.positionsFailed??false,refreshPositions:()=>refreshPositions.current(),total}
 }
 export type PredictionValue=ReturnType<typeof usePocketPredictionValue>

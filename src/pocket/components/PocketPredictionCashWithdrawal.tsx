@@ -4,6 +4,7 @@ import PocketTransactionSheet from './PocketTransactionSheet'
 import PocketAmountKeypad,{pocketAmountKeyDown} from './PocketAmountKeypad'
 import PocketSlideAction from './PocketSlideAction'
 import PocketConfirmationDetails from './PocketConfirmationDetails'
+import PocketAmountShimmer from './PocketAmountShimmer'
 import {Loader2} from './PocketIcons'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
@@ -98,6 +99,7 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
     finally{lock.current=false}
   },[quote,quoteToken,getSolanaSession,api,finish,pollStatus,refreshReviewQuote])
   const retryQuote=()=>{setQuote(null);setQuoteToken('');setError('');setPhase('entry')}
+  const localEquivalent=pocketPredictionMoney(Number(amount)||0,currency,fx.quote)
   if(phase==='success'&&receipt)return <PocketTransactionSheet title="Cash withdrawal" headerIcon={<span className="grid h-4 w-4 place-items-center rounded-full bg-[#2775CA] text-[10px] font-bold text-white">$</span>} state="successful" statusLabel="Withdrawn to Pocket" amount={pocketPredictionMoney(Number(fromUnits(receipt.amountOut)),currency,fx.quote)||format(receipt.amountOut)+' USDC'} detail="USDC was withdrawn to your Pocket Solana wallet." detailsRows={[[ 'From','World CASH'],['Received',format(receipt.amountOut)+' USDC'],...(receipt.txHash?[['Transaction',receipt.txHash] as [string,string]]:[])]} onDone={onClose}/>
   return <PocketBottomSheet title="Withdraw to Pocket" onClose={onClose} dismissible={phase!=='confirming'&&phase!=='processing'} maxHeight="min(90dvh, 720px)" fixedHeight={phase==='entry'||phase==='quoting'?'min(90dvh, 720px)':undefined}>
     <div className="flex min-h-0 flex-1 flex-col">
@@ -110,7 +112,9 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
           ]}/>
           {quote&&!quote.sufficientSol&&<p className="mt-3 text-center text-xs text-amber-700 dark:text-amber-300">Add SOL to cover the network fee.</p>}
         </>:<>
-          <div className="rounded-2xl bg-gray-50 p-4 dark:bg-white/[0.035]"><p className="text-xs text-gray-500 dark:text-gray-400">Amount</p><div className="mt-2 flex min-h-14 items-center"><input aria-label="CASH withdrawal amount" value={amount} readOnly inputMode="none" onKeyDown={event=>pocketAmountKeyDown(event,amount,setAmount)} placeholder="0.00" className="min-w-0 flex-1 bg-transparent text-3xl font-semibold tabular-nums outline-none"/><button type="button" onClick={()=>{setAmount(cashAvailable.toFixed(6).replace(/0+$/,'').replace(/\.$/,''));setError('')}} className="min-h-10 px-2 text-sm font-semibold text-gray-600 dark:text-gray-300">Max</button></div><p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Available {cashAvailable.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} CASH</p></div>
+          <div className="py-7 text-center"><input aria-label="CASH withdrawal amount" value={amount||'0'} readOnly inputMode="none" onKeyDown={event=>pocketAmountKeyDown(event,amount,setAmount)} className="w-full bg-transparent text-center text-5xl font-semibold tabular-nums outline-none"/><p className="mt-2 flex min-h-6 items-center justify-center text-base tabular-nums text-gray-500 dark:text-gray-400">{localEquivalent??(fx.loading?<PocketAmountShimmer label="Loading local equivalent" className="w-20"/>:'Equivalent unavailable')}</p></div>
+          <div className="flex min-h-14 items-center justify-between rounded-2xl bg-gray-50 px-4 dark:bg-white/[0.035]"><div><p className="text-xs text-gray-500 dark:text-gray-400">Withdraw from</p><p className="mt-1 text-sm font-semibold">World balance</p></div><p className="text-right text-sm font-semibold tabular-nums">{cashAvailable.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} CASH</p></div>
+          <div className="mt-3 grid grid-cols-4 gap-2">{[25,50,75,100].map(percent=><button key={percent} type="button" onClick={()=>{const next=cashAvailable*percent/100;setAmount(next.toFixed(6).replace(/0+$/,'').replace(/\.$/,''));setError('')}} className="min-h-11 rounded-full bg-gray-100 text-sm font-semibold dark:bg-white/[0.06]">{percent===100?'Max':percent+'%'}</button>)}</div>
           <PocketAmountKeypad value={amount} onChange={value=>{setAmount(value);setError('')}} disabled={phase==='quoting'}/>
         </>}
       </div>

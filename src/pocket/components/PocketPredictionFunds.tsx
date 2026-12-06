@@ -13,6 +13,7 @@ import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketPredictionCashWithdrawal from './PocketPredictionCashWithdrawal'
 import PocketPredictionAssetIcon from './PocketPredictionAssetIcon'
 import {PocketPredictionListSkeleton} from './PocketPredictionLoading'
+import {PocketSkeletonBar} from './PocketContentSkeletons'
 import {assetNames,durationLabel} from './PocketMarketCards'
 import {Copy,CheckCheck,Eye,EyeOff} from './PocketIcons'
 import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
@@ -25,15 +26,15 @@ function marketLabel(item:PredictionRow){
   return `${assetNames[match[1].toUpperCase()]||match[1]}${direction?' '+direction:''} · ${durationLabel(Number(match[2]))}`
 }
 function marketAsset(ticker?:string){const value=String(ticker||'').toUpperCase();return value==='USDC'?'USDC':value.match(/^(?:WX)?(BTC|ETH|SOL|XRP|HYPE)/i)?.[1]?.toUpperCase()||'BTC'}
-export default function PocketPredictionFunds({onOpenPosition,value,visible,toggle,getSolanaSession}:{onOpenPosition:(ticker:string)=>void;value:PredictionValue;visible:boolean;toggle:()=>void;getSolanaSession?:()=>Promise<SolanaEmailSession>}){
-  const {address,usdc,cash,positions,openPnl,resolved}=value
+export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,value,visible,toggle,getSolanaSession}:{onOpenPosition:(ticker:string)=>void;onExploreMarkets:()=>void;value:PredictionValue;visible:boolean;toggle:()=>void;getSolanaSession?:()=>Promise<SolanaEmailSession>}){
+  const {address,usdc,cash,positions,openPnl,resolved,positionsLoading,positionsFailed,refreshPositions}=value
   const identity=usePocketIdentity()
   const displayCurrency=usePocketDisplayCurrency()
   const fx=usePocketFxQuote(1,displayCurrency!=='USDC',displayCurrency==='UGX'?'UGX':'NGN',true,'USDC')
   const reader=useRef(identity.getAccessToken)
   useEffect(()=>{reader.current=identity.getAccessToken},[identity.getAccessToken])
   const [activity,setActivity]=useState(false)
-  const [result,setResult]=useState<{owner:string;items:PredictionRow[]|null;completeHistory?:boolean;volumeUsd?:number|null;marketsTraded?:number|null;realizedPnlUsd?:number|null}>()
+  const [result,setResult]=useState<{owner:string;items:PredictionRow[]|null;status:'loading'|'loaded'|'error';completeHistory?:boolean;volumeUsd?:number|null;marketsTraded?:number|null;realizedPnlUsd?:number|null}>()
   const [receive,setReceive]=useState(false)
   const [withdraw,setWithdraw]=useState(false)
   const [copyState,setCopyState]=useState('')
@@ -41,7 +42,9 @@ export default function PocketPredictionFunds({onOpenPosition,value,visible,togg
     if(!address)return
     const request=new AbortController()
     const owner=address
+    setResult(previous=>previous?.owner===owner?previous:{owner,items:null,status:'loading'})
     async function load(){
+      setResult(previous=>previous?.owner===owner&&previous.status==='loaded'?previous:{owner,items:null,status:'loading'})
       try{
         const token=await reader.current()
         if(!token)throw Error()
@@ -49,15 +52,16 @@ export default function PocketPredictionFunds({onOpenPosition,value,visible,togg
         if(!r.ok)throw Error()
         const data=await r.json()
         if(!Array.isArray(data.items))throw Error()
-        if(!request.signal.aborted)setResult({owner,items:data.items,completeHistory:data.completeHistory===true,volumeUsd:typeof data.volumeUsd==='number'?data.volumeUsd:null,marketsTraded:Number.isSafeInteger(data.marketsTraded)?data.marketsTraded:null,realizedPnlUsd:typeof data.realizedPnlUsd==='number'?data.realizedPnlUsd:null})
-      }catch{if(!request.signal.aborted)setResult({owner,items:null})}
+        if(!request.signal.aborted)setResult({owner,items:data.items,status:'loaded',completeHistory:data.completeHistory===true,volumeUsd:typeof data.volumeUsd==='number'?data.volumeUsd:null,marketsTraded:Number.isSafeInteger(data.marketsTraded)?data.marketsTraded:null,realizedPnlUsd:typeof data.realizedPnlUsd==='number'?data.realizedPnlUsd:null})
+      }catch{if(!request.signal.aborted)setResult(previous=>previous?.owner===owner&&previous.status==='loaded'?previous:{owner,items:null,status:'error'})}
     }
     const refresh=()=>void load()
     void load();window.addEventListener('pocket:prediction-refresh',refresh)
     return ()=>{request.abort();window.removeEventListener('pocket:prediction-refresh',refresh)}
-  },[activity,address])
-  const list=activity?(result?.owner===address?result?.items:undefined):value.items
-  const missing=(!address&&resolved)||(activity?list===null:positions===null&&!list)
+  },[address])
+  const history=result?.owner===address?result:undefined
+  const list=activity?(history?.status==='loading'||!history?undefined:history.items):value.items
+  const missing=(!address&&resolved)||(activity?(history?.status==='error'||list===null):positionsFailed)
   function money(n:number){return pocketPredictionMoney(n,displayCurrency,fx.quote)??'Value unavailable'}
   function amount(n:number|null|undefined,symbol?:string){
     if(!visible)return String.fromCharCode(0x2022).repeat(4)
@@ -97,11 +101,12 @@ export default function PocketPredictionFunds({onOpenPosition,value,visible,togg
     <div><p className="text-sm text-gray-600 dark:text-gray-400">Portfolio value</p><div className="flex items-center gap-2"><p className="text-3xl font-semibold tracking-tight tabular-nums">{value.total===null&&(!resolved||positions===undefined||cash===undefined)&&visible?<PocketAmountShimmer/>:amount(value.total)}</p>
       <button className="grid h-11 w-11 place-items-center" onClick={toggle} aria-label={visible?'Hide balances':'Show balances'}>{visible?<Eye className="h-4 w-4"/>:<EyeOff className="h-4 w-4"/>}</button></div></div>
     <PocketTransactionDetails rows={[[ 'Available to predict',amount(usdc,'USDC')],['Open P&L',pnlValue(openPnl)],['World balance',cashToken(cash)]]}/>
-    {result&&result.owner===address&&result.completeHistory===true&&<section aria-label="Prediction performance" className="overflow-hidden rounded-2xl bg-gray-50 dark:bg-white/[0.035]"><div className="grid grid-cols-3 divide-x divide-gray-200 dark:divide-neutral-800">{[
-      {label:'Net P&L',value:typeof result.realizedPnlUsd==='number'&&typeof openPnl==='number'?result.realizedPnlUsd+openPnl:null,pnl:true},
-      {label:'Volume',value:result.volumeUsd,pnl:false},
-      {label:'Markets',value:result.marketsTraded,pnl:false},
-    ].map(item=><div key={item.label} className="min-w-0 px-3 py-3"><p className="truncate text-[11px] text-gray-500 dark:text-gray-400">{item.label}</p><p className={'mt-1 truncate text-sm font-semibold tabular-nums '+(item.pnl&&typeof item.value==='number'?(item.value>0?'text-emerald-700 dark:text-emerald-300':item.value<0?'text-rose-700 dark:text-rose-300':''):'')}>{typeof item.value==='number'?item.pnl?((item.value>0?'+':item.value<0?'−':'')+money(Math.abs(item.value))):item.label==='Markets'?String(item.value):money(item.value):'—'}</p></div> )}</div></section>}
+    {history?.status==='loading'&&<section role="status" aria-label="Loading prediction performance" aria-busy="true" className="overflow-hidden rounded-2xl bg-gray-50 dark:bg-white/[0.035]"><div className="grid grid-cols-3 divide-x divide-gray-200 dark:divide-neutral-800">{['Net P&L','Volume','Markets'].map(label=><div key={label} className="min-w-0 px-3 py-3"><PocketSkeletonBar className="h-3 w-14 max-w-full"/><PocketSkeletonBar className="mt-2 h-5 w-16 max-w-full"/></div>)}</div></section>}
+    {history&&history.status==='loaded'&&history.completeHistory===true&&<section aria-label="Prediction performance" className="overflow-hidden rounded-2xl bg-gray-50 dark:bg-white/[0.035]"><div className="grid grid-cols-3 divide-x divide-gray-200 dark:divide-neutral-800">{[
+      {label:'Net P&L',value:typeof history.realizedPnlUsd==='number'&&typeof openPnl==='number'?history.realizedPnlUsd+openPnl:null,pnl:true},
+      {label:'Volume',value:history.volumeUsd,pnl:false},
+      {label:'Markets',value:history.marketsTraded,pnl:false},
+    ].map(item=><div key={item.label} className="min-w-0 px-3 py-3"><p className="truncate text-[11px] text-gray-500 dark:text-gray-400">{item.label}</p><p className={'mt-1 truncate text-sm font-semibold tabular-nums '+(item.pnl&&typeof item.value==='number'?(item.value>0?'text-emerald-700 dark:text-emerald-300':item.value<0?'text-rose-700 dark:text-rose-300':''):'')}>{typeof item.value==='number'?item.pnl?((item.value>0?'+':item.value<0?'−':'')+money(Math.abs(item.value))):item.label==='Markets'?String(item.value):money(item.value):item.pnl&&positionsLoading?<PocketAmountShimmer label="Loading net P&L" className="w-16"/>:'Unavailable'}</p></div> )}</div></section>}
     <a href="https://world.xyz/leaderboard" target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center text-sm font-medium text-gray-600 dark:text-gray-300">View World global leaderboard</a>
     <div className="grid grid-cols-2 gap-3"><button type="button" disabled={!address} className="pocket-cta-primary w-full" onClick={()=>setReceive(true)}>Deposit</button><button type="button" disabled={!address||typeof cash!=='number'||cash<=0||!getSolanaSession} className="pocket-cta-secondary w-full" onClick={()=>setWithdraw(true)}>Withdraw</button></div>
     <div className="flex gap-2" aria-label="Portfolio views">{['Positions','Activity'].map((label,i)=><button key={label} aria-pressed={activity===Boolean(i)} onClick={()=>setActivity(Boolean(i))} className={'min-h-11 rounded-full px-4 text-sm font-semibold '+(activity===Boolean(i)?'bg-gray-950 text-white dark:bg-white dark:text-gray-950':'bg-gray-100 dark:bg-neutral-900')}>{label}</button>)}</div>
@@ -113,7 +118,7 @@ export default function PocketPredictionFunds({onOpenPosition,value,visible,togg
       const withdrawalTone=item.status==='completed'?'text-emerald-700 dark:text-emerald-300':item.status==='failed'?'text-rose-700 dark:text-rose-300':'text-gray-500 dark:text-gray-400'
       const activityTone=item.result?resultTone:item.kind==='withdraw'?withdrawalTone:(item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone)
       return <li key={item.id} className="flex min-h-[76px] items-center justify-between gap-3 py-3"><div className="flex min-w-0 items-center gap-3"><PocketPredictionAssetIcon asset={marketAsset(item.ticker)} size={36}/><div className="min-w-0"><p className="truncate text-sm font-semibold">{marketLabel(item)}</p><p className={'text-xs '+(activityTone||'text-gray-500 dark:text-gray-400')}>{action}{activity&&item.time?' · '+new Date(item.time*1000).toLocaleDateString():''}</p>{!activity&&item.sellable&&item.ticker&&<button type="button" className="mt-1 min-h-9 text-xs font-semibold text-blue-700 dark:text-blue-300" onClick={()=>onOpenPosition(item.ticker!)}>Open market</button>}</div></div><span className={'shrink-0 text-right text-sm font-semibold tabular-nums '+(activity?(item.result?resultTone:item.kind==='withdraw'?withdrawalTone:item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone):pnlTone||'text-gray-950 dark:text-white')}>{value}</span></li>
-    })}</ul>:list?.length===0?<div className="py-6 text-center text-sm text-gray-500">{activity?'No recent activity':'No open positions'}</div>:missing?<div role="status" className="py-6 text-center text-sm text-gray-500">Could not load {activity?'activity.':'positions.'}</div>:<PocketPredictionListSkeleton label={activity?'Loading activity':'Loading positions'}/>}
+    })}</ul>:list?.length===0?<div className="py-6 text-center text-sm text-gray-500">{activity?'No recent activity':<><p>No open positions</p><button type="button" className="pocket-cta-secondary mt-4 w-full" onClick={onExploreMarkets}>Explore markets</button></>}</div>:missing?<div role="status" className="py-6 text-center text-sm text-gray-500">Couldn't load {activity?'activity.':'positions.'}<button type="button" className="ml-2 font-semibold text-gray-900 underline underline-offset-2 dark:text-white" onClick={()=>activity?window.dispatchEvent(new Event('pocket:prediction-refresh')):refreshPositions()}>Try again</button></div>:<PocketPredictionListSkeleton label={activity?'Loading activity':'Loading positions'}/>}
     {receive&&address&&<PocketBottomSheet title="Deposit USDC" onClose={()=>{setReceive(false);setCopyState('')}}>
       <div className="text-center"><h2 className="mb-5 text-base font-medium">Deposit USDC</h2>
       <div className="mx-auto w-fit rounded-[24px] bg-white p-4"><QRCodeSVG value={address} size={200}/></div>

@@ -256,7 +256,9 @@ export async function worldOpenPositionValue(wallet: string, orders:WorldOrderBa
   url.searchParams.set('wallet', key.toBase58())
   const {positions} = await readWorld(url)
   if (!Array.isArray(positions)) throw Error('Missing positions.')
-  const activeTickers=new Set((await cryptoMarketCards().catch(()=>[])).map(card=>card.ticker))
+  // Portfolio rows should not wait for a separate paginated market-catalog read.
+  // Use only the short-lived catalog cache for the optional "Open market" action.
+  const activeTickers=activeMarketTickersFromCache()
   const basis=new Map<string,{spent:bigint;outcome:bigint;valid:boolean}>()
   for(const order of [...orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))){
     const m=order.metadata
@@ -385,4 +387,10 @@ export async function cryptoMarketCards(){
     return cards
   }).finally(()=>{pendingBoard=undefined})
   return pendingBoard
+}
+
+function activeMarketTickersFromCache(){
+  const now=Date.now()
+  if(!board||now>=board.until)return new Set<string>()
+  return new Set(board.cards.filter(card=>card.closesAt*1000>now).map(card=>card.ticker))
 }
