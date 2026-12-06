@@ -28,6 +28,18 @@ function open(token:string,ownerId:string,now=Date.now(),recovery=false):CashWit
 function units(value:unknown){const s=String(value??'');return /^[1-9][0-9]{0,14}$/.test(s)?BigInt(s):null}
 function decodeTokenAccount(data:Buffer,program:string,wallet:string){if(![legacyToken,token2022].includes(program)||data.length<72||data.subarray(32,64).toString('hex')!==new PublicKey(wallet).toBuffer().toString('hex'))return null;return {mint:new PublicKey(data.subarray(0,32)).toBase58(),amount:data.readBigUInt64LE(64)}}
 function simData(value:any):Buffer|null{if(!value)return null;const raw=Array.isArray(value.data)?value.data[0]:null;return typeof raw==='string'?Buffer.from(raw,'base64'):null}
+function simulationFailureReason(error:unknown){
+  if(typeof error==='string'&&['BlockhashNotFound','AccountNotFound','InsufficientFundsForRent','InvalidAccountForFee','AlreadyProcessed'].includes(error))return error
+  if(error&&typeof error==='object'&&'InstructionError'in error){
+    const value=(error as {InstructionError?:unknown}).InstructionError
+    if(Array.isArray(value)&&Number.isInteger(value[0])){
+      const detail=value[1]
+      if(detail&&typeof detail==='object'&&'Custom'in detail&&Number.isInteger((detail as {Custom?:unknown}).Custom))return `instruction_${value[0]}_custom_${(detail as {Custom:number}).Custom}`
+      return `instruction_${value[0]}_failed`
+    }
+  }
+  return 'transaction_rejected'
+}
 function review(q:CashWithdrawalQuote){const requiredSolLamports=q.feeLamports+q.fundingLamports;return {inputUnits:q.inputUnits,outputUnits:q.outputUnits,minimumOutputUnits:q.minimumOutputUnits,feeLamports:q.feeLamports,fundingLamports:q.fundingLamports,requiredSolLamports,availableSolLamports:q.availableSolLamports,sufficientSol:q.availableSolLamports>=requiredSolLamports,expiresAt:q.expiresAt}}
 async function assertMainnet(rpc:Connection){
   if(Date.now()-mainnetCheckedAt<60_000)return
@@ -85,7 +97,10 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const rent=destinationExists?0:await rpc.getMinimumBalanceForRentExemption(165,'confirmed')
       const simulated=await rpc.simulateTransaction(tx,{commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:false,minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:writable.map(key=>key.toBase58())}})
       const after=simulated.value.accounts
-      if(simulated.value.err||!after||after.length!==writable.length)throw Object.assign(Error('Cash withdrawal could not be simulated.'),{status:503})
+      if(simulated.value.err||!after||after.length!==writable.length){
+        console.warn('[world-cash-withdrawal] quote simulation rejected',{reason:simulated.value.err?simulationFailureReason(simulated.value.err):!after?'accounts_omitted':'account_count_mismatch',unitsConsumed:simulated.value.unitsConsumed??null,returnedAccountCount:Array.isArray(after)?after.length:null,expectedAccountCount:writable.length})
+        throw Object.assign(Error('Cash withdrawal could not be simulated.'),{status:503})
+      }
       const beforeByMint=new Map<string,bigint>(),afterByMint=new Map<string,bigint>()
       for(let index=0;index<writable.length;index++){
         const beforeAccount=before.value[index],afterAccount=after[index]
