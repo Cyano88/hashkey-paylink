@@ -14,8 +14,8 @@ import PocketGetApp from './PocketGetApp'
 import { Check, X, Undo2 } from './PocketIcons'
 
 export type PocketTransactionState = 'successful' | 'pending' | 'failed' | 'reversed'
-export default function PocketTransactionSheet({ title, state, statusLabel, amount, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction, footer, successHaptic = true }: {
-  embedded?: boolean; statusAction?: ReactNode; detailsRows?: Array<[string, ReactNode]>; statusLabel?: string; title: string; state: PocketTransactionState; amount?: string; detail?: string; receiptPending?: boolean
+export default function PocketTransactionSheet({ title, state, statusLabel, amount, amountContent, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction, footer, headerIcon, successHaptic = true }: {
+  embedded?: boolean; statusAction?: ReactNode; detailsRows?: Array<[string, ReactNode]>; statusLabel?: string; title: string; state: PocketTransactionState; amount?: string; amountContent?: ReactNode; headerIcon?: ReactNode; detail?: string; receiptPending?: boolean
   receipt?: PaylinkReceipt | null; onDone: () => void; inline?: boolean; children?: ReactNode; footer?: ReactNode; successHaptic?: boolean
 }) {
   const [viewReceipt, setViewReceipt] = useState(false)
@@ -45,7 +45,7 @@ export default function PocketTransactionSheet({ title, state, statusLabel, amou
     <div data-pocket-status-core className="flex h-48 shrink-0 flex-col items-center pt-1 text-center" role="status" aria-live="polite">
       {state === 'successful' ? <span className="mx-auto flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-green-600 text-white"><Check aria-hidden="true" strokeWidth={2.5} className="h-8 w-8" /></span> : <span className={`mx-auto flex h-14 w-14 shrink-0 items-center justify-center rounded-full ${state === 'pending' ? '' : state === 'failed' ? 'bg-red-50 text-red-500 dark:bg-red-400/10' : 'bg-blue-50 text-blue-500 dark:bg-blue-400/10'}`}>{state === 'pending' ? <span aria-hidden="true" className="h-9 w-9 rounded-full border-2 border-gray-200 border-t-gray-500 animate-spin [animation-duration:1.5s] motion-reduce:animate-none dark:border-gray-700 dark:border-t-gray-300"/> : <Icon aria-hidden="true" className="h-9 w-9"/>}</span>}
       <h1 className="mt-3 text-xl font-bold tracking-tight">{label}</h1>
-      {!receiptPending && (usdcEquivalent || amount || localAmount) && <p className="mt-2 text-lg font-semibold tabular-nums"><MoneyText>{localAmount || usdcEquivalent || amount}</MoneyText></p>}
+      {!receiptPending && (usdcEquivalent || amount || localAmount || amountContent) && <p className="mt-2 text-lg font-semibold tabular-nums">{amountContent || <MoneyText>{localAmount || usdcEquivalent || amount}</MoneyText>}</p>}
       <div className="mt-1 h-8 w-full shrink-0 overflow-y-auto text-xs leading-4 text-gray-500 dark:text-gray-400">
         {receiptPending && <div role="status" aria-label="Loading verified receipt" aria-busy="true" className="pt-1"><PocketSkeletonBar className="mx-auto h-3 w-36"/></div>}
         {usdcEquivalent && receipt && (localAmount ? <p><MoneyText>{usdcEquivalent}</MoneyText></p> : <PocketLocalEquivalent asset={receipt.asset === 'USDT' ? 'USDT' : 'USDC'} amount={receipt.payerFees?Number(receipt.payerFees.totalUnits)/1e6:Number(receipt.amount)} className="text-xs leading-4 text-gray-500 dark:text-gray-400" />)}
@@ -61,5 +61,5 @@ export default function PocketTransactionSheet({ title, state, statusLabel, amou
     </div>}
     {inline && state === 'successful' && <PocketGetApp />}
   </>
-  return inline ? <section className={embedded ? 'font-sans' : 'font-sans rounded-3xl border border-gray-100 p-5 dark:border-white/10'}>{content}</section> : <PocketBottomSheet title={label} headerLabel={title} onClose={onDone} dismissible={false} showCloseButton={false} dismissOnBackdrop={false}>{content}</PocketBottomSheet>
+  return inline ? <section className={embedded ? 'font-sans' : 'font-sans rounded-3xl border border-gray-100 p-5 dark:border-white/10'}>{content}</section> : <PocketBottomSheet title={label} headerLabel={title} headerIcon={headerIcon} onClose={onDone} dismissible={false} showCloseButton={false} dismissOnBackdrop={false}>{content}</PocketBottomSheet>
 }

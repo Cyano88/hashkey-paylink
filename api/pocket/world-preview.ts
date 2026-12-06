@@ -92,7 +92,11 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
       const wallet=req.query.wallet
       if(typeof wallet!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet))return res.sendStatus(400)
       const orders=await listCirclePocketActions(owner.userId,500,'wallet.world-order')
-      if(req.query.view==='activity')return res.json(await worldRecentActivity(wallet,orders))
+      if(req.query.view==='activity'){
+        const [history,withdrawals]=await Promise.all([worldRecentActivity(wallet,orders),listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')])
+        const cashRows=withdrawals.filter(record=>record.metadata?.walletAddress===wallet&&!['cancelled','not_submitted'].includes(record.status)&&(Boolean(record.metadata?.txHash)||Boolean(record.metadata?.signedTransaction))).map(record=>({id:'withdrawal:'+record.id,title:'Cash withdrawal',ticker:'USDC',side:'withdraw',kind:'withdraw' as const,status:record.status,usd:record.status==='completed'&&record.metadata?.amountOut?Number(record.metadata.amountOut)/1e6:null,time:Math.floor(record.createdAt/1000)}))
+        return res.json({...history,items:[...cashRows,...history.items].sort((a,b)=>(b.time||0)-(a.time||0))})
+      }
       return res.json(await worldOpenPositionValue(wallet,orders))
     }
     return res.json(await worldPreview(req.query))

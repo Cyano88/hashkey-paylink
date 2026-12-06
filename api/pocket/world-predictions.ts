@@ -108,7 +108,7 @@ async function krakenSpotSeries(asset:string,open:number,close:number):Promise<S
   const base='https://api.kraken.com/0/public/'
   const [tradesResponse,candlesResponse]=await Promise.all([
     fetch(base+'Trades?'+new URLSearchParams({pair}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
-    fetch(base+'OHLC?'+new URLSearchParams({pair,interval:'1',since:String(Math.floor(open/60)*60)}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
+    fetch(base+'OHLC?'+new URLSearchParams({pair,interval:'1',since:String(Math.floor(Math.max(0,open-60)/60)*60)}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
   ])
   if(!tradesResponse.ok||!candlesResponse.ok)throw Error('Spot price source unavailable.')
   const [tradesBody,candlesBody]=await Promise.all([tradesResponse.json(),candlesResponse.json()])
@@ -121,7 +121,7 @@ async function krakenSpotSeries(asset:string,open:number,close:number):Promise<S
   const points=Array.isArray(candleRow)?candleRow.flatMap((row:any)=>{
     if(!Array.isArray(row)||row.length<5)return []
     const time=Number(row[0])+59,price=Number(row[4])
-    return Number.isFinite(time)&&time>=open&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
+    return Number.isFinite(time)&&time>=Math.max(0,open-60)&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
   }):[]
   return {status:tick&&tick.time<=now+5&&now-tick.time<=20?'live':tick&&now-tick.time<=90?'delayed':'unavailable',last:tick&&Number.isFinite(tick.time)&&Number.isFinite(tick.price)&&tick.price>0?tick:null,points:points.sort((a,b)=>a.time-b.time)}
 }
@@ -130,7 +130,7 @@ async function coinbaseSpotSeries(asset:string,open:number,close:number):Promise
   const product='https://api.exchange.coinbase.com/products/'+encodeURIComponent(asset+'-USD')
   const [tickerResponse,candlesResponse]=await Promise.all([
     fetch(product+'/ticker',{signal:AbortSignal.timeout(4500),cache:'no-store'}),
-    fetch(product+'/candles?'+new URLSearchParams({granularity:'60',start:new Date(open*1000).toISOString(),end:new Date(Math.min(Date.now()/1000,close)*1000).toISOString()}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
+    fetch(product+'/candles?'+new URLSearchParams({granularity:'60',start:new Date(Math.max(0,open-60)*1000).toISOString(),end:new Date(Math.min(Date.now()/1000,close)*1000).toISOString()}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
   ])
   if(!tickerResponse.ok)throw Error('Spot price source unavailable.')
   const [ticker,candles]=await Promise.all([tickerResponse.json(),candlesResponse.ok?candlesResponse.json():Promise.resolve([])])
@@ -139,7 +139,7 @@ async function coinbaseSpotSeries(asset:string,open:number,close:number):Promise
   const points=Array.isArray(candles)?candles.flatMap((row:any)=>{
     if(!Array.isArray(row)||row.length<5)return []
     const time=Number(row[0])+59,price=Number(row[4])
-    return Number.isFinite(time)&&time>=open&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
+    return Number.isFinite(time)&&time>=Math.max(0,open-60)&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
   }):[]
   return {status:Number.isFinite(tick.time)&&tick.time<=now+5&&now-tick.time<=20?'live':Number.isFinite(tick.time)&&now-tick.time<=90?'delayed':'unavailable',last:Number.isFinite(tick.time)&&Number.isFinite(tick.price)&&tick.price>0?tick:null,points:points.sort((a,b)=>a.time-b.time)}
 }
@@ -166,7 +166,7 @@ export async function worldSpotSeries(asset:string,open:number,close:number):Pro
       const delayed=feeds.filter(feed=>feed.last).sort((a,b)=>b.last!.time-a.last!.time)[0]
       value=delayed?{...delayed,status:'delayed'}:{status:'unavailable',last:null,points:[]}
     }
-    value={...value,points:value.points.filter(point=>point.time>=open&&point.time<close&&point.time<=Date.now()/1000).slice(-120)}
+    value={...value,points:value.points.filter(point=>point.time>=Math.max(0,open-60)&&point.time<close&&point.time<=Date.now()/1000).slice(-120)}
     spotCache.set(cacheKey,{until:Date.now()+5000,value})
     return value
   })().finally(()=>spotPending.delete(cacheKey))
@@ -332,7 +332,7 @@ export async function worldRecentActivity(wallet:string,orders:WorldOrderBasis[]
     if(current)current.proceeds+=item.usd
   }
   const emitted=new Set<string>()
-  const items=normalized.flatMap(item=>{
+  const items:Array<{id:string;title:string;side:string;time:number|undefined;usd:number|null;ticker?:string;result?:'won'|'lost';pnlUsd?:number|null}>=normalized.flatMap(item=>{
     if(!item.result||!item.ticker||!item.outcome)return [{id:item.id,title:item.title,side:item.side,time:item.time,usd:item.usd}]
     const bucket=item.ticker+':'+item.outcome
     if(emitted.has(bucket))return []
@@ -341,7 +341,12 @@ export async function worldRecentActivity(wallet:string,orders:WorldOrderBasis[]
     const cost=basis.get(bucket)
     return [{id:summary.row.id,title:summary.row.title,side:summary.result,ticker:item.ticker,time:summary.time,usd:summary.payout||null,result:summary.result,pnlUsd:completeHistory&&typeof cost==='number'?Math.round((summary.payout+summary.proceeds-cost)*100)/100:null}]
   })
-  return {items}
+  const trades=normalized.filter(item=>(item.kind==='buy'||item.kind==='sell')&&item.ticker)
+  const volumeUsd=completeHistory&&trades.every(item=>typeof item.usd==='number')?Math.round(trades.reduce((sum,item)=>sum+(item.usd||0),0)*100)/100:null
+  const marketsTraded=completeHistory?new Set(trades.filter(item=>item.kind==='buy').map(item=>item.ticker)).size:null
+  const settled=items.filter(item=>'result' in item&&item.result)
+  const realizedPnlUsd=completeHistory&&settled.every(item=>typeof item.pnlUsd==='number')?Math.round(settled.reduce((sum,item)=>sum+(item.pnlUsd||0),0)*100)/100:completeHistory?0:null
+  return {items,completeHistory,volumeUsd,marketsTraded,realizedPnlUsd}
 }
 
 type MarketCard={series:string;ticker:string;asset:string;minutes:number;opensAt:number;closesAt:number;yesAsk:string|null;noAsk:string|null}

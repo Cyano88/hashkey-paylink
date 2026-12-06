@@ -240,7 +240,7 @@ export async function recordCirclePocketAction(input: {
     }
     // Bridge recovery can retry after a worker has already finalized the action.
     // Keep terminal state and the event timestamp stable for ledger deduplication.
-    if (['wallet.usdt-bridge','wallet.xlayer-bridge','wallet.bsc-bridge','wallet.native-send','wallet.native-swap','wallet.bsc-swap','wallet.bsc-send','wallet.cash-conversion','wallet.world-order'].includes(input.action) && existing) {
+    if (['wallet.usdt-bridge','wallet.xlayer-bridge','wallet.bsc-bridge','wallet.native-send','wallet.native-swap','wallet.bsc-swap','wallet.bsc-send','wallet.cash-conversion','wallet.world-order','wallet.world-cash-withdrawal'].includes(input.action) && existing) {
       for (const key of ['quoteToken', 'source', 'destination', 'amount']) {
         if (existing.metadata?.[key] !== input.metadata?.[key]) throw new Error('Bridge details do not match the saved transfer.')
       }
@@ -249,8 +249,8 @@ export async function recordCirclePocketAction(input: {
       // cancelled approval; a new local submission must lose to cancellation.
       if (['cancelled','not_submitted'].includes(input.status) && (existing.metadata?.txHash || existing.metadata?.signedTransaction)) return existing
       if (['cancelled','not_submitted'].includes(existing.status) && ['started','submitted'].includes(input.status)
-        && (input.action === 'wallet.world-order' || !input.metadata?.txHash || input.metadata?.submissionClaim === 'true')) return existing
-      if(['wallet.native-send','wallet.native-swap','wallet.bsc-swap','wallet.bsc-send','wallet.cash-conversion','wallet.world-order'].includes(input.action)){
+        && (input.action === 'wallet.world-order' || input.action === 'wallet.world-cash-withdrawal' || !input.metadata?.txHash || input.metadata?.submissionClaim === 'true')) return existing
+      if(['wallet.native-send','wallet.native-swap','wallet.bsc-swap','wallet.bsc-send','wallet.cash-conversion','wallet.world-order','wallet.world-cash-withdrawal'].includes(input.action)){
         for(const key of ['network','walletAddress','recipient','recipientAddress','assetSymbol','toAsset','challengeId','txHash','signedTransaction']){
           if(existing.metadata?.[key] && input.metadata?.[key] !== undefined && existing.metadata[key] !== input.metadata[key])throw new Error('Native transfer evidence cannot change.')
         }

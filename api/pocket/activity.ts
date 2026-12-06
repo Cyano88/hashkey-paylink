@@ -108,6 +108,14 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     const receivedAmount=displayTokenUnits(selling?m.amountOut:m.outcomeUnits)
     return {eventId:'pocket-world-order:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:(selling?'Position sold · ':'')+marketLabel,amount,assetSymbol:selling?marketName+' '+sideLabel:'USDC',predictionTicker:m.ticker,predictionSide:m.side==='up'?'up':'down',...(record.status==='completed'&&selling&&receivedAmount?{receivedAmount,destinationAsset:'CASH'}:{}),...(record.status==='completed'&&!selling&&receivedAmount?{receivedAmount,destinationAsset:marketName+' '+sideLabel}:{}),ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'prediction-order',contextLabel:marketLabel,settlementType:'prediction_order',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:selling?'Prediction sale':'Prediction placed',direction:'out',destination:selling?'Pocket CASH':'World'}
   }
+  if(record.action==='wallet.world-cash-withdrawal'&&record.metadata){
+    const m=record.metadata
+    if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
+    const amount=displayTokenUnits(m.amount)
+    if(!amount)return undefined
+    const receivedAmount=record.status==='completed'?displayTokenUnits(m.amountOut):undefined
+    return {eventId:'pocket-native-swap:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:'CASH to USDC',amount,assetSymbol:'CASH',...(receivedAmount?{receivedAmount,destinationAsset:'USDC'}:{}),feeAmount:m.feeLamports?String(Number(m.feeLamports)/1e9):undefined,feeAsset:'SOL',ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'wallet-swap',contextLabel:amount+' CASH to '+(receivedAmount?receivedAmount+' ':'')+'USDC',settlementType:'wallet_swap',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'Prediction withdrawal',direction:'out',destination:'Pocket USDC'}
+  }
   if(record.action.startsWith('gift.'))return giftActivityRow(record)
   if (record.action === 'wallet.swap' && record.metadata) return {
     ...(record.status==='completed'&&record.metadata.amountOut&&record.metadata.tokenOut?{receivedAmount:record.metadata.amountOut,destinationAsset:record.metadata.tokenOut}:{}),

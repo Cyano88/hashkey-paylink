@@ -1,0 +1,181 @@
+import {createHmac,randomUUID} from 'node:crypto'
+import type {Request,Response} from 'express'
+import {Connection,PublicKey,VersionedTransaction} from '@solana/web3.js'
+import bs58 from 'bs58'
+import {getRpc} from '../relay-solana.js'
+import {verifiedPrivyUser,circleLinkKey,readCircleLink} from '../privy-circle-link.js'
+import {claimCirclePocketAction,findCirclePocketAction,recordCirclePocketAction} from '../circle-pocket-action-journal.js'
+import {consumePocketPaymentApproval} from './payment-security.js'
+import {createCircleNativeSolanaChallenge} from '../circle-solana-email.js'
+import {verifyNativeSolanaSwapSignature} from './native-solana-swap-preflight.js'
+
+const actionName='wallet.world-cash-withdrawal'
+const endpoint='https://dev-quote-api.dflow.net/order'
+const mainnetGenesis='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
+const cashMint='CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
+const usdcMint='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+const legacyToken='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+const token2022='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
+const associatedToken='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
+const minAmount=500000n
+const ttl=25_000
+let mainnetCheckedAt=0
+let mainnetCheck:Promise<void>|undefined
+
+type CashWithdrawalQuote={id:string;ownerId:string;walletId:string;walletAddress:string;inputUnits:string;outputUnits:string;minimumOutputUnits:string;reviewedTransaction:string;blockhash:string;lastValidBlockHeight:number;feeLamports:number;fundingLamports:number;availableSolLamports:number;issuedAt:number;expiresAt:number}
+function seal(q:CashWithdrawalQuote){const secret=process.env.POCKET_WORLD_QUOTE_SECRET||'';if(secret.length<32)throw Error('Withdrawal quote signing unavailable.');const payload=Buffer.from(JSON.stringify(q)).toString('base64url');return payload+'.'+createHmac('sha256',secret).update('pocket:world-cash-withdrawal:v1:'+payload).digest('base64url')}
+function open(token:string,ownerId:string,now=Date.now(),recovery=false):CashWithdrawalQuote{const [payload,signature]=String(token||'').split('.');const secret=process.env.POCKET_WORLD_QUOTE_SECRET||'';if(secret.length<32||!payload||!signature)throw Object.assign(Error('Invalid withdrawal review.'),{status:400});const expected=createHmac('sha256',secret).update('pocket:world-cash-withdrawal:v1:'+payload).digest();const received=Buffer.from(signature,'base64url');if(received.length!==expected.length||!expected.equals(received))throw Object.assign(Error('Invalid withdrawal review.'),{status:400});let q:CashWithdrawalQuote;try{q=JSON.parse(Buffer.from(payload,'base64url').toString('utf8'))}catch{throw Object.assign(Error('Invalid withdrawal review.'),{status:400})}if(q.ownerId!==ownerId)throw Object.assign(Error('Withdrawal review owner mismatch.'),{status:403});if(!recovery&&now>=q.expiresAt)throw Object.assign(Error('This review expired. Get a fresh estimate.'),{status:409});return q}
+function units(value:unknown){const s=String(value??'');return /^[1-9][0-9]{0,14}$/.test(s)?BigInt(s):null}
+function decodeTokenAccount(data:Buffer,program:string,wallet:string){if(![legacyToken,token2022].includes(program)||data.length<72||data.subarray(32,64).toString('hex')!==new PublicKey(wallet).toBuffer().toString('hex'))return null;return {mint:new PublicKey(data.subarray(0,32)).toBase58(),amount:data.readBigUInt64LE(64)}}
+function simData(value:any):Buffer|null{if(!value)return null;const raw=Array.isArray(value.data)?value.data[0]:null;return typeof raw==='string'?Buffer.from(raw,'base64'):null}
+function review(q:CashWithdrawalQuote){const requiredSolLamports=q.feeLamports+q.fundingLamports;return {inputUnits:q.inputUnits,outputUnits:q.outputUnits,minimumOutputUnits:q.minimumOutputUnits,feeLamports:q.feeLamports,fundingLamports:q.fundingLamports,requiredSolLamports,availableSolLamports:q.availableSolLamports,sufficientSol:q.availableSolLamports>=requiredSolLamports,expiresAt:q.expiresAt}}
+async function assertMainnet(rpc:Connection){
+  if(Date.now()-mainnetCheckedAt<60_000)return
+  if(!mainnetCheck)mainnetCheck=rpc.getGenesisHash().then(hash=>{if(hash!==mainnetGenesis)throw Error('Wrong Solana network.');mainnetCheckedAt=Date.now()}).finally(()=>{mainnetCheck=undefined})
+  await mainnetCheck
+}
+
+export default async function worldCashWithdrawal(req:Request,res:Response){
+  res.setHeader('Cache-Control','private, no-store')
+  try{
+    if(req.method!=='POST')return res.status(405).json({ok:false,error:'Method not allowed.'})
+    const enabled=String(process.env.POCKET_WORLD_QUOTE_SECRET||'').trim().length>=32
+    const allowed=(process.env.POCKET_WORLD_ORDER_USERS||'').split(',').map(value=>value.trim()).filter(Boolean)
+    if(!enabled||!allowed.length)return res.status(404).json({ok:false,error:'Portfolio withdrawals are not available.'})
+    const {userId:ownerId}=await verifiedPrivyUser(req)
+    if(!allowed.includes(ownerId))return res.status(404).json({ok:false,error:'Portfolio withdrawals are not available.'})
+    const link=await readCircleLink(circleLinkKey(ownerId,'solana','payment'))
+    if(!link||link.privyUserId!==ownerId||link.chain!=='solana'||(link.purpose??'payment')!=='payment'||link.circleBlockchain!=='SOL')return res.status(409).json({ok:false,error:'Reconnect your Solana wallet.'})
+    const action=String(req.body?.action||'')
+    if(!['quote','execute','submit','status','cancel'].includes(action))return res.status(400).json({ok:false,error:'Unsupported withdrawal action.'})
+    const rpc=new Connection(getRpc(),'confirmed')
+    await assertMainnet(rpc)
+    if(action==='quote'){
+      const input=units(req.body.inputUnits)
+      if(input===null||input<minAmount)throw Object.assign(Error('Enter at least 0.50 CASH.'),{status:400})
+      const wallet=new PublicKey(link.circleWalletAddress)
+      const cashAccounts=await rpc.getTokenAccountsByOwner(wallet,{programId:new PublicKey(token2022)})
+      const available=cashAccounts.value.reduce((sum,row)=>{const token=decodeTokenAccount(row.account.data,token2022,wallet.toBase58());return sum+(token?.mint===cashMint?token.amount:0n)},0n)
+      if(input>available)throw Object.assign(Error('Not enough CASH to withdraw this amount.'),{status:409})
+      const url=new URL(endpoint)
+      url.search=new URLSearchParams({inputMint:cashMint,outputMint:usdcMint,amount:input.toString(),userPublicKey:wallet.toBase58(),slippageBps:'50'}).toString()
+      const response=await fetch(url,{headers:{accept:'application/json','user-agent':'HashPayLink/1.0'},redirect:'error',signal:AbortSignal.timeout(15000),cache:'no-store'})
+      if(!response.ok)throw Object.assign(Error('Cash withdrawal quote is unavailable.'),{status:503})
+      const data=await response.json() as Record<string,unknown>
+      const output=units(data.outAmount),minimum=units(data.minOutAmount??data.otherAmountThreshold),raw=String(data.transaction||''),lastValid=Number(data.lastValidBlockHeight)
+      if(data.inputMint!==cashMint||data.outputMint!==usdcMint||String(data.inAmount)!==input.toString()||output===null||minimum===null||minimum>output||!raw||raw.length>1644||!Number.isSafeInteger(lastValid)||lastValid<=0)throw Object.assign(Error('Cash withdrawal quote could not be verified.'),{status:503})
+      const bytes=Buffer.from(raw,'base64')
+      if(bytes.toString('base64')!==raw||bytes.length>1232)throw Object.assign(Error('Cash withdrawal transaction is invalid.'),{status:503})
+      const tx=VersionedTransaction.deserialize(bytes)
+      if(tx.message.version!==0||tx.message.header.numRequiredSignatures!==1||tx.signatures.length!==1||tx.signatures[0].some(value=>value!==0)||tx.message.staticAccountKeys[0].toBase58()!==wallet.toBase58()||!tx.message.recentBlockhash)throw Object.assign(Error('Cash withdrawal transaction could not be verified.'),{status:503})
+      const tables=[]
+      for(const item of tx.message.addressTableLookups){const table=await rpc.getAddressLookupTable(item.accountKey,{commitment:'confirmed'});if(!table.value||!table.value.isActive())throw Object.assign(Error('Cash withdrawal route expired. Get a fresh estimate.'),{status:409});tables.push(table.value)}
+      const keys=tx.message.getAccountKeys({addressLookupTableAccounts:tables})
+      const writable=Array.from({length:keys.length},(_,index)=>({index,key:keys.get(index)!})).filter(item=>tx.message.isAccountWritable(item.index)).map(item=>item.key)
+      if(writable.length===0||writable.length>64||!writable.some(key=>key.equals(wallet)))throw Object.assign(Error('Cash withdrawal transaction could not be verified.'),{status:503})
+      const before=await rpc.getMultipleAccountsInfoAndContext(writable,{commitment:'confirmed'})
+      const sourceAccounts=cashAccounts.value.map(row=>row.pubkey).filter(key=>writable.some(write=>write.equals(key)))
+      if(!sourceAccounts.some(key=>before.value[writable.findIndex(write=>write.equals(key))]))throw Object.assign(Error('CASH account is unavailable.'),{status:409})
+      const fee=(await rpc.getFeeForMessage(tx.message,'confirmed')).value
+      if(!Number.isSafeInteger(fee)||fee===null||fee<=0)throw Object.assign(Error('Network fee is unavailable.'),{status:503})
+      const outputInfo=await rpc.getAccountInfo(new PublicKey(usdcMint),{commitment:'confirmed'})
+      if(!outputInfo||outputInfo.owner.toBase58()!==legacyToken)throw Object.assign(Error('USDC account could not be verified.'),{status:503})
+      const [destinationAta]=PublicKey.findProgramAddressSync([wallet.toBuffer(),new PublicKey(legacyToken).toBuffer(),new PublicKey(usdcMint).toBuffer()],new PublicKey(associatedToken))
+      const destinationExists=await rpc.getAccountInfo(destinationAta,{commitment:'confirmed'})
+      const rent=destinationExists?0:await rpc.getMinimumBalanceForRentExemption(165,'confirmed')
+      const simulated=await rpc.simulateTransaction(tx,{commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:false,minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:writable.map(key=>key.toBase58())}})
+      const after=simulated.value.accounts
+      if(simulated.value.err||!after||after.length!==writable.length)throw Object.assign(Error('Cash withdrawal could not be simulated.'),{status:503})
+      const beforeByMint=new Map<string,bigint>(),afterByMint=new Map<string,bigint>()
+      for(let index=0;index<writable.length;index++){
+        const beforeAccount=before.value[index],afterAccount=after[index]
+        if(beforeAccount){const parsed=decodeTokenAccount(beforeAccount.data,beforeAccount.owner.toBase58(),wallet.toBase58());if(parsed)beforeByMint.set(parsed.mint,(beforeByMint.get(parsed.mint)||0n)+parsed.amount)}
+        if(afterAccount){const parsed=decodeTokenAccount(simData(afterAccount)!,String(afterAccount.owner),wallet.toBase58());if(parsed)afterByMint.set(parsed.mint,(afterByMint.get(parsed.mint)||0n)+parsed.amount)}
+      }
+      const cashBefore=beforeByMint.get(cashMint)||0n,cashAfter=afterByMint.get(cashMint)||0n,usdcBefore=beforeByMint.get(usdcMint)||0n,usdcAfter=afterByMint.get(usdcMint)||0n
+      if(cashBefore-cashAfter!==input||usdcAfter-usdcBefore<minimum)throw Object.assign(Error('Cash withdrawal amounts failed verification.'),{status:503})
+      const allowedMints=new Set([cashMint,usdcMint])
+      const allMints=new Set([...beforeByMint.keys(),...afterByMint.keys()])
+      if([...allMints].some(mint=>!allowedMints.has(mint)&&(beforeByMint.get(mint)||0n)!==(afterByMint.get(mint)||0n)))throw Object.assign(Error('Cash withdrawal changes another asset.'),{status:503})
+      const walletIndex=writable.findIndex(key=>key.equals(wallet)),walletBefore=before.value[walletIndex]?.lamports,walletAfter=after[walletIndex]?.lamports
+      const required=fee+rent
+      if(typeof walletBefore!=='number'||!Number.isSafeInteger(walletBefore)||typeof walletAfter!=='number'||!Number.isSafeInteger(walletAfter)||walletBefore-walletAfter!==required)throw Object.assign(Error('Solana fee and account cost could not be verified.'),{status:503})
+      const quote:CashWithdrawalQuote={id:randomUUID(),ownerId,walletId:link.circleWalletId,walletAddress:wallet.toBase58(),inputUnits:input.toString(),outputUnits:output.toString(),minimumOutputUnits:minimum.toString(),reviewedTransaction:raw,blockhash:tx.message.recentBlockhash,lastValidBlockHeight:lastValid,feeLamports:fee,fundingLamports:rent,availableSolLamports:walletBefore!,issuedAt:Date.now(),expiresAt:Date.now()+ttl}
+      return res.json({ok:true,quote:review(quote),quoteToken:seal(quote)})
+    }
+    const token=String(req.body.quoteToken||'')
+    const q=open(token,ownerId,Date.now(),true)
+    if(q.walletId!==link.circleWalletId||q.walletAddress!==link.circleWalletAddress)return res.status(409).json({ok:false,error:'Your Solana wallet changed. Get a fresh estimate.'})
+    const idempotencyKey='pocket:world-cash-withdrawal:'+q.id
+    let existing=await findCirclePocketAction(ownerId,idempotencyKey,actionName)
+    if(action==='cancel'){
+      if(existing&&!existing.metadata?.txHash&&!existing.metadata?.signedTransaction){const saved=await recordCirclePocketAction({...existing,status:'cancelled',metadata:{...existing.metadata!,approvalOutcome:'cancelled'}});return res.json({ok:true,status:saved.status})}
+      if(existing?.metadata?.txHash)return res.json({ok:true,...await reconcile(rpc,existing,q)})
+      return res.json({ok:true,status:'cancelled'})
+    }
+    if(action==='execute'){
+      if(existing&&['cancelled','not_submitted'].includes(existing.status))return res.status(409).json({ok:false,error:'This withdrawal review is closed. Get a fresh estimate.'})
+      if(existing)return res.json({ok:true,status:existing.status,challengeId:existing.metadata?.challengeId,txHash:existing.metadata?.txHash})
+      if(Date.now()>=q.expiresAt||!(await rpc.isBlockhashValid(q.blockhash,{commitment:'confirmed'})).value)return res.status(409).json({ok:false,error:'This review expired. Get a fresh estimate.'})
+      if(!await consumePocketPaymentApproval(String(req.headers['x-pocket-payment-approval']||''),ownerId))return res.status(403).json({ok:false,error:'Confirm with your PIN or fingerprint.'})
+      const metadata={network:'solana',quoteToken:token,walletAddress:q.walletAddress,inputMint:cashMint,outputMint:usdcMint,amount:q.inputUnits,amountOut:q.outputUnits,minimumOutputUnits:q.minimumOutputUnits,feeLamports:String(q.feeLamports),fundingLamports:String(q.fundingLamports),intentFingerprint:'world-cash-withdrawal:'+q.walletId}
+      const claim=await claimCirclePocketAction({ownerId,idempotencyKey,action:actionName,metadata,dedupe:{metadataKey:'intentFingerprint',metadataValue:metadata.intentFingerprint,statuses:['started','submitted']}})
+      if(!claim.claimed)return res.status(409).json({ok:false,error:'A withdrawal from this wallet is still being checked.'})
+      let challenge:Awaited<ReturnType<typeof createCircleNativeSolanaChallenge>>
+      try{challenge=await createCircleNativeSolanaChallenge({walletId:q.walletId,walletAddress:q.walletAddress,userToken:String(req.body.circleUserToken||''),rawTransaction:q.reviewedTransaction,purpose:'prediction-withdrawal'})}
+      catch(reason){await recordCirclePocketAction({ownerId,idempotencyKey,action:actionName,status:'not_submitted',metadata});throw reason}
+      if(!challenge.challengeId){await recordCirclePocketAction({ownerId,idempotencyKey,action:actionName,status:'not_submitted',metadata});throw Error('Withdrawal approval is unavailable.')}
+      await recordCirclePocketAction({ownerId,idempotencyKey,action:actionName,status:'submitted',resourceId:q.id,metadata:{...metadata,challengeId:challenge.challengeId}})
+      return res.json({ok:true,challengeId:challenge.challengeId})
+    }
+    if(!existing)return res.json({ok:true,status:'not_submitted'})
+    if(action==='submit'){
+      if(['cancelled','not_submitted'].includes(existing.status))return res.status(409).json({ok:false,error:'This withdrawal review is closed. Get a fresh estimate.'})
+      if(!existing.metadata?.challengeId)throw Error('Withdrawal approval is not ready.')
+      const signedRaw=String(req.body.signedTransaction||'')
+      if(!signedRaw)throw Object.assign(Error('Missing signed withdrawal.'),{status:400})
+      const signed=verifyNativeSolanaSwapSignature(q.reviewedTransaction,signedRaw,q.walletAddress)
+      const hash=bs58.encode(signed.signatures[0])
+      if(existing.metadata.txHash&&existing.metadata.txHash!==hash)throw Error('Withdrawal signature changed.')
+      existing=await recordCirclePocketAction({...existing,status:'submitted',metadata:{...existing.metadata,signedTransaction:signedRaw,txHash:hash}})
+      try{await rpc.sendRawTransaction(Buffer.from(signedRaw,'base64'),{skipPreflight:false,maxRetries:3})}catch{/* A timeout may still have landed; chain reconciliation below is authoritative. */}
+      return res.json({ok:true,...await reconcile(rpc,existing,q)})
+    }
+    return res.json({ok:true,...await reconcile(rpc,existing,q)})
+  }catch(reason){const error=reason as Error&{status?:number};return res.status(error.status||503).json({ok:false,error:error.status?error.message:'Cash withdrawal could not be verified. Try again shortly.'})}
+}
+
+async function reconcile(rpc:Connection,record:import('../circle-pocket-action-journal.js').CirclePocketActionRecord,q:CashWithdrawalQuote){
+  if(['completed','failed','not_submitted','cancelled'].includes(record.status))return {status:record.status,txHash:record.metadata?.txHash,amountOut:record.metadata?.amountOut}
+  const hash=record.metadata?.txHash,raw=record.metadata?.signedTransaction
+  if(!hash||!raw){
+    if(Date.now()>q.expiresAt+60_000){const saved=await recordCirclePocketAction({...record,status:'not_submitted',metadata:{...record.metadata,approvalOutcome:'expired'}});return {status:saved.status}}
+    return {status:'awaiting_approval',challengeId:record.metadata?.challengeId}
+  }
+  const tx=verifyNativeSolanaSwapSignature(q.reviewedTransaction,raw,q.walletAddress)
+  if(bs58.encode(tx.signatures[0])!==hash)throw Error('Withdrawal signature mismatch.')
+  const status=(await rpc.getSignatureStatuses([hash],{searchTransactionHistory:true})).value[0]
+  if(status?.err){const saved=await recordCirclePocketAction({...record,status:'failed'});return {status:saved.status,txHash:hash}}
+  if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized'){
+    const receipt=await rpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null)
+    if(!receipt?.meta) return {status:'pending',txHash:hash}
+    const owned=(rows:typeof receipt.meta.preTokenBalances,mint:string)=>{if(!rows)return 0n;return rows.filter(row=>row.mint===mint&&row.owner===q.walletAddress).reduce((sum,row)=>sum+BigInt(row.uiTokenAmount.amount),0n)}
+    const cashSpent=owned(receipt.meta.preTokenBalances,cashMint)-owned(receipt.meta.postTokenBalances,cashMint)
+    const received=owned(receipt.meta.postTokenBalances,usdcMint)-owned(receipt.meta.preTokenBalances,usdcMint)
+    if(cashSpent!==BigInt(q.inputUnits)||received<BigInt(q.minimumOutputUnits)){const saved=await recordCirclePocketAction({...record,status:'failed'});return {status:saved.status,txHash:hash}}
+    const saved=await recordCirclePocketAction({...record,status:'completed',metadata:{...record.metadata,amountOut:received.toString()}})
+    return {status:saved.status,txHash:hash,amountOut:received.toString()}
+  }
+  const height=await rpc.getBlockHeight('confirmed').catch(()=>0)
+  if(height>q.lastValidBlockHeight&&Date.now()-record.updatedAt>60_000){const saved=await recordCirclePocketAction({...record,status:'not_submitted'});return {status:saved.status,txHash:hash}}
+  return {status:'pending',txHash:hash}
+}
+
+export async function reconcileWorldCashWithdrawalRecord(record:import('../circle-pocket-action-journal.js').CirclePocketActionRecord){
+  if(record.action!==actionName||!record.metadata?.quoteToken)throw Error('Invalid World cash withdrawal record.')
+  const q=open(record.metadata.quoteToken,record.ownerId,Date.now(),true)
+  if(q.walletAddress!==record.metadata.walletAddress||q.id!==record.resourceId)throw Error('World cash withdrawal reference mismatch.')
+  const rpc=new Connection(getRpc(),'confirmed')
+  await assertMainnet(rpc)
+  return reconcile(rpc,record,q)
+}

@@ -25,7 +25,7 @@ function lockBackgroundScroll() {
   }
 }
 
-export default function PocketBottomSheet({ title, onClose, onBack, quietBackdrop = false, children, dismissible = true, showCloseButton = dismissible, dismissOnBackdrop = true, layer = 85, headerLabel, fullScreen = false, desktopCentered = !isPocketNativeRuntime(), fixedHeight }: { fixedHeight?: string; fullScreen?: boolean; desktopCentered?: boolean; headerLabel?: string; title: string; quietBackdrop?: boolean; onBack?: () => void; onClose: () => void; children: ReactNode; dismissible?: boolean; showCloseButton?: boolean; dismissOnBackdrop?: boolean; layer?:number }) {
+export default function PocketBottomSheet({ title, onClose, onBack, quietBackdrop = false, children, dismissible = true, showCloseButton = dismissible, dismissOnBackdrop = true, layer = 85, headerLabel, headerIcon, fullScreen = false, desktopCentered = !isPocketNativeRuntime(), fixedHeight }: { fixedHeight?: string; fullScreen?: boolean; desktopCentered?: boolean; headerLabel?: string; headerIcon?: ReactNode; title: string; quietBackdrop?: boolean; onBack?: () => void; onClose: () => void; children: ReactNode; dismissible?: boolean; showCloseButton?: boolean; dismissOnBackdrop?: boolean; layer?:number }) {
   const root = useRef<HTMLDivElement>(null)
   const close = useRef(onBack || onClose)
   const canDismiss = useRef(dismissible)
@@ -68,7 +68,7 @@ export default function PocketBottomSheet({ title, onClose, onBack, quietBackdro
     <div data-pocket-sheet style={{maxHeight: 'min(90dvh, calc(100dvh - max(1rem, var(--pocket-safe-top, 0px))))', fontFamily: 'inherit', ...(fixedHeight ? {height: fixedHeight} : {})}} ref={root} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className={`pocket-sheet-surface relative overscroll-y-contain max-h-[90dvh] w-full max-w-lg ${fixedHeight ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'} rounded-t-[28px] border border-gray-100 bg-white px-5 pb-[max(1.5rem,var(--pocket-safe-bottom))] pt-4 text-gray-950 outline-none dark:border-[#262626] dark:bg-black dark:text-white ${desktopCentered ? 'sm:rounded-[28px] sm:p-6' : ''}`}>
       {!fullScreen && (headerLabel ? <div data-pocket-sheet-header className="relative mb-4 flex h-5 shrink-0 items-center justify-center">
         <div aria-hidden="true" className="h-1 w-8 rounded-full bg-gray-200 dark:bg-gray-700" />
-        <p className="absolute right-0 max-w-[42%] truncate text-right text-xs font-semibold text-gray-500 dark:text-gray-400">{headerLabel}</p>
+        <span className="absolute right-0 flex max-w-[60%] items-center gap-1.5 truncate text-right text-xs font-semibold text-gray-500 dark:text-gray-400">{headerIcon&&<span className="shrink-0">{headerIcon}</span>}<span className="truncate">{headerLabel}</span></span>
       </div> : <div aria-hidden="true" className="mx-auto mb-6 h-1 w-8 shrink-0 rounded-full bg-gray-200 dark:bg-gray-700" />)}
       {onBack && <button type="button" aria-label="Back" disabled={!dismissible} onClick={onBack} className="absolute left-3 top-3 flex disabled:opacity-40 h-11 w-11 items-center justify-center rounded-full"><ArrowLeft className="h-5 w-5" /></button>}
       {showCloseButton && <button type="button" aria-label="Close" disabled={!dismissible} onClick={onClose} className="absolute right-3 top-3 flex disabled:opacity-40 h-10 w-10 items-center justify-center rounded-full"><X className="h-5 w-5" /></button>}

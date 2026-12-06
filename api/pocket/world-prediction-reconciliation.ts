@@ -34,8 +34,9 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
     if (order.status === 'failed' || order.status === 'expired') return finish('failed')
     if (order.status !== 'closed') return {status:'pending',txHash:hash}
     if (!order.fills.length || !q.inputUnits || !(q.minimumOutputUnits || q.minimumOutcomeUnits)) return {status:'pending',txHash:hash}
-    const filledInput = order.fills.reduce((sum,fill)=>sum+BigInt(fill.inputUnits),0n)
-    const filledOutput = order.fills.reduce((sum,fill)=>sum+BigInt(fill.outputUnits),0n)
+    const fills=order.fills as Array<{inputUnits:string;outputUnits:string}>
+    const filledInput:bigint=fills.reduce((sum,fill)=>sum+BigInt(fill.inputUnits),0n)
+    const filledOutput:bigint=fills.reduce((sum,fill)=>sum+BigInt(fill.outputUnits),0n)
     const requestedInput = BigInt(q.inputUnits)
     const minimumOutput = BigInt(q.minimumOutputUnits || q.minimumOutcomeUnits)
     if (filledInput <= 0n || filledInput > requestedInput || filledOutput <= 0n ||

@@ -16,7 +16,6 @@ const actionName = 'wallet.world-order'
 const associatedTokenProgram = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const tokenPrograms = new Set(['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'])
 const usdcMintAddress = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
-const cashMintAddress = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
 
 const defaults = {
   identity: verifiedPrivyUser,
@@ -81,13 +80,14 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
       if (await rpc.getGenesisHash() !== '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d') throw Error('Wrong Solana network.')
 
       if (action === 'quote') {
-        const side = req.body.side
-        const direction = req.body.direction === 'sell' ? 'sell' : 'buy'
-        if (direction === 'sell') throw Object.assign(Error('Selling prediction positions is not available yet.'), {status: 404})
+        const requestedSide = req.body.side
+        if (requestedSide !== 'up' && requestedSide !== 'down') throw Object.assign(Error('Choose a side.'), {status: 400})
+        const side: 'up'|'down' = requestedSide
+        if (req.body.direction === 'sell') throw Object.assign(Error('Selling prediction positions is not available yet.'), {status: 404})
+        const direction = 'buy' as const
         let inputUnits = String(req.body.inputUnits || '')
         const series = typeof req.body.series === 'string' && req.body.series.length > 0 ? String(req.body.series) : 'WXBTC60M'
-        if (side !== 'up' && side !== 'down') throw Object.assign(Error('Choose a side.'), {status: 400})
-        if (direction === 'buy' && !/^[1-9][0-9]{0,14}$/.test(inputUnits)) throw Object.assign(Error('Enter a valid USDC amount.'), {status: 400})
+        if (!/^[1-9][0-9]{0,14}$/.test(inputUnits)) throw Object.assign(Error('Enter a valid USDC amount.'), {status: 400})
         if (typeof req.body.ticker !== 'string') throw Object.assign(Error('Missing market.'), {status: 400})
         const market = await d.market(series)
         if (req.body.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status: 409})
@@ -95,22 +95,6 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
 
         const wallet = new PublicKey(link.circleWalletAddress)
         const outcomeMint = new PublicKey(market[side])
-        if (direction === 'sell') {
-          const outcomeInfo = await rpc.getAccountInfo(outcomeMint)
-          if (!outcomeInfo || !tokenPrograms.has(outcomeInfo.owner.toBase58()) || outcomeInfo.owner.toBase58() !== 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb') {
-            throw Object.assign(Error('This position cannot be sold from Pocket.'), {status: 409})
-          }
-          const [positionAccount] = PublicKey.findProgramAddressSync(
-            [wallet.toBuffer(), outcomeInfo.owner.toBuffer(), outcomeMint.toBuffer()], associatedTokenProgram,
-          )
-          const account = await rpc.getAccountInfo(positionAccount)
-          if (!account || account.data.length < 72 || !account.data.subarray(0,32).equals(outcomeMint.toBuffer()) || !account.data.subarray(32,64).equals(wallet.toBuffer())) {
-            throw Object.assign(Error('No open position is available to sell.'), {status: 409})
-          }
-          const held = account.data.readBigUInt64LE(64)
-          if (held === 0n) throw Object.assign(Error('No open position is available to sell.'), {status: 409})
-          inputUnits = held.toString()
-        }
         let reviewed: string | null = null
         let blockhash: string | null = null
         let feeLamports: number | null = null
@@ -131,8 +115,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             const outputMint = new PublicKey(order.outputMint)
             const [inputInfo,outputInfo] = await Promise.all([rpc.getAccountInfo(inputMint),rpc.getAccountInfo(outputMint)])
             if (!inputInfo || !outputInfo || !tokenPrograms.has(inputInfo.owner.toBase58()) || !tokenPrograms.has(outputInfo.owner.toBase58())) { verificationIssue = 'token_mint_missing_or_unsupported'; return }
-            if (direction === 'sell' && (inputMint.toBase58() !== market[side] || outputMint.toBase58() !== cashMintAddress || inputInfo.owner.toBase58() !== 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')) { verificationIssue = 'sell_mint_mismatch'; return }
-            if (direction === 'buy' && (inputMint.toBase58() !== usdcMintAddress || outputMint.toBase58() !== market[side])) { verificationIssue = 'buy_mint_mismatch'; return }
+            if (inputMint.toBase58() !== usdcMintAddress || outputMint.toBase58() !== market[side]) { verificationIssue = 'buy_mint_mismatch'; return }
             const [sourceAccount] = PublicKey.findProgramAddressSync([wallet.toBuffer(),inputInfo.owner.toBuffer(),inputMint.toBuffer()],associatedTokenProgram)
             const [destinationAccount] = PublicKey.findProgramAddressSync([wallet.toBuffer(),outputInfo.owner.toBuffer(),outputMint.toBuffer()],associatedTokenProgram)
             const before = await rpc.getMultipleAccountsInfoAndContext([wallet, sourceAccount, destinationAccount])

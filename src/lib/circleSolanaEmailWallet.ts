@@ -171,7 +171,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
   })
 }
 
-function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'USDC'|'USDT';amount:string;totalAmount?:string;destinationAddress:string}, prediction?: {ticker:string;side:'up'|'down';direction?:'buy'|'sell';inputUsdc:string;outcomeCash:string;inputAmount?:string;inputAsset?:string;outputAmount?:string;outputAsset?:string}) {
+function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'USDC'|'USDT';amount:string;totalAmount?:string;destinationAddress:string}, prediction?: {ticker:string;side:'up'|'down';direction?:'buy'|'sell';inputUsdc:string;outcomeCash:string;inputAmount?:string;inputAsset?:string;outputAmount?:string;outputAsset?:string}, withdrawal?: {inputCash:string;outputUsdc:string}) {
   sdk.setThemeColor({
     backdrop: '#020617',
     backdropOpacity: 0.42,
@@ -204,6 +204,12 @@ function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'US
       totalLabel:prediction.direction==='sell'?'Estimated cash received':'Payout if won',total:[(prediction.outputAmount||prediction.outcomeCash)+' '+(prediction.outputAsset||(prediction.direction==='sell'?'CASH':'CASH'))],
       mainCurrency:{amount:prediction.inputAmount||prediction.inputUsdc,symbol:prediction.inputAsset||(prediction.direction==='sell'?'Outcome':'USDC')},
       rawTxDescription:prediction.direction==='sell'?'Sale details':'Order details',rawTx:prediction.direction==='sell'?'Approve sale':'Approve prediction',
+    }}:withdrawal?{transactionRequest:{
+      title:'Confirm withdrawal',subtitle:withdrawal.inputCash+' CASH to USDC',
+      toLabel:'Receive in',to:['Your Pocket Solana wallet'],
+      totalLabel:'Estimated USDC received',total:[withdrawal.outputUsdc+' USDC'],
+      mainCurrency:{amount:withdrawal.inputCash,symbol:'CASH'},
+      rawTxDescription:'Withdrawal details',rawTx:'Approve withdrawal',
     }}:{}),
     socialEmailConfirm: {
       title: 'Hash PayLink',
@@ -608,6 +614,16 @@ export async function executeCirclePredictionOrderChallenge(params:{session:Sola
   if(!params.challengeId||params.challengeId.length>256)throw new Error('Circle signing challenge is unavailable.')
   const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})
   applyHashPayLinkCircleSolanaUi(sdk,undefined,params.prediction)
+  const result=await executeChallenge(sdk,params.challengeId)
+  if(result.type!=='SIGN_TRANSACTION'||!result.data?.signedTransaction)throw new Error(`Circle did not return a signed Solana transaction. Status: ${result.status||'unknown'}`)
+  return result.data.signedTransaction
+}
+
+export async function executeCirclePredictionWithdrawalChallenge(params:{session:SolanaEmailSession;challengeId:string;withdrawal:{inputCash:string;outputUsdc:string}}){
+  if(!APP_ID)throw new Error('Circle Solana email wallet is not configured.')
+  if(!params.challengeId||params.challengeId.length>256)throw new Error('Circle signing challenge is unavailable.')
+  const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})
+  applyHashPayLinkCircleSolanaUi(sdk,undefined,undefined,params.withdrawal)
   const result=await executeChallenge(sdk,params.challengeId)
   if(result.type!=='SIGN_TRANSACTION'||!result.data?.signedTransaction)throw new Error(`Circle did not return a signed Solana transaction. Status: ${result.status||'unknown'}`)
   return result.data.signedTransaction

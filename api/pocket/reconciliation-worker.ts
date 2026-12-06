@@ -7,6 +7,7 @@ import {reconcileBscSwaps} from './bsc-service.js'
 import {reconcileNativeSolanaSwap} from './native-solana-swap-reconciliation.js'
 import {reconcileNativeEvmSwap} from './native-evm-swap-reconciliation.js'
 import {reconcileCashConversion} from './cash-conversion-reconciliation.js'
+import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
 import {reconcileNativeSend} from './native-send-reconciliation.js'
 import {reconcileXLayerOutboundBridge} from './xlayer-sponsorship.js'
 import {checkXLayerBillingCoverage} from './xlayer-billing-guard.js'
@@ -39,6 +40,7 @@ type Dependencies = {
   reconcileBscOutbound:typeof reconcileBscOutboundBridges
   reconcileBsc:typeof reconcileBscSwaps
   reconcileCash:typeof reconcileCashConversion
+  reconcileWorldCashWithdrawal:typeof reconcileWorldCashWithdrawalRecord
   reconcileSolanaSwap:typeof reconcileNativeSolanaSwap
   reconcileNativeSwap: typeof reconcileNativeEvmSwap
   reconcileNative: typeof reconcileNativeSend
@@ -303,6 +305,7 @@ export async function runPocketReconciliation(overrides: Partial<Dependencies> =
     reconcileBscOutbound:reconcileBscOutboundBridges,
     reconcileBsc:reconcileBscSwaps,
     reconcileCash:reconcileCashConversion,
+    reconcileWorldCashWithdrawal:reconcileWorldCashWithdrawalRecord,
     reconcileSolanaSwap:reconcileNativeSolanaSwap,
     reconcileNativeSwap:reconcileNativeEvmSwap,
     reconcileNative:reconcileNativeSend,
@@ -346,6 +349,11 @@ export async function runPocketReconciliation(overrides: Partial<Dependencies> =
     if(record.action!=='wallet.cash-conversion')continue
     try{const result=await dependencies.reconcileCash(record);results.push({id:record.id,kind:'cash_conversion',result:['completed','failed'].includes(result.status)?'reconciled':'unchanged'})}
     catch(error){results.push({id:record.id,kind:'cash_conversion',result:'error',message:errorText(error)})}
+  }
+  for(const record of await dependencies.listBridges('wallet.world-cash-withdrawal',Math.min(limit,20))){
+    if(record.action!=='wallet.world-cash-withdrawal')continue
+    try{const result=await dependencies.reconcileWorldCashWithdrawal(record);results.push({id:record.id,kind:'world_cash_withdrawal',result:['completed','failed','not_submitted'].includes(result.status)?'reconciled':'unchanged'})}
+    catch(error){results.push({id:record.id,kind:'world_cash_withdrawal',result:'error',message:errorText(error)})}
   }
   results.push(...await reconcileBankPayoutRoutes(dependencies, limit))
   for(const record of await dependencies.listBridges('wallet.bsc-bridge',Math.min(limit,20))){if(record.metadata?.source!=='bsc'&&record.metadata?.destination==='bsc'&&record.metadata.quoteToken)try{const result=await dependencies.reconcileBscInbound(record.ownerId,record.metadata.quoteToken);results.push({id:record.id,kind:'wallet_bridge',result:['completed','failed','refunded'].includes(result.status)?'reconciled':result.status==='needs_attention'?'review':'unchanged'})}catch(error){results.push({id:record.id,kind:'wallet_bridge',result:'error',message:errorText(error)})}}
