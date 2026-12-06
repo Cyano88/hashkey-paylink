@@ -27,6 +27,9 @@ export default function PocketActivityReceipt({ row, onClose, onRefund, children
     const title=predictionOrder?(row.contextLabel||'Prediction'): 'Cash withdrawal'
     const detailsRows:Array<[string,ReactNode]>=[
       ...(predictionOrder?[['Paid with','USDC on Solana'] as [string,ReactNode]]:[]),
+      ...(predictionWithdrawal?[['From','World balance'] as [string,ReactNode]]:[]),
+      ...(predictionWithdrawal&&row.receivedAmount&&row.destinationAsset?[['Received',row.receivedAmount+' '+row.destinationAsset] as [string,ReactNode]]:[]),
+      ...(predictionWithdrawal&&row.destination?[['To',row.destination] as [string,ReactNode]]:[]),
       ...(predictionWithdrawal&&row.recipient?[['To',row.recipient] as [string,ReactNode]]:[]),
       ['Status',statusLabel],['Network',row.chain==='solana'?'Solana':row.chain],['Date',new Date(row.ts).toLocaleString()],
       ...(row.txHash?[['Transaction',row.txHash] as [string,ReactNode]]:[]),

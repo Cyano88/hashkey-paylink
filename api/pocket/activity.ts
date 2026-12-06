@@ -114,7 +114,7 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     const amount=displayTokenUnits(m.amount)
     if(!amount)return undefined
     const receivedAmount=record.status==='completed'?displayTokenUnits(m.amountOut):undefined
-    return {eventId:'pocket-native-swap:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:'CASH to USDC',amount,assetSymbol:'CASH',...(receivedAmount?{receivedAmount,destinationAsset:'USDC'}:{}),feeAmount:m.feeLamports?String(Number(m.feeLamports)/1e9):undefined,feeAsset:'SOL',ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'wallet-swap',contextLabel:amount+' CASH to '+(receivedAmount?receivedAmount+' ':'')+'USDC',settlementType:'wallet_swap',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'Prediction withdrawal',direction:'out',destination:'Pocket USDC'}
+    return {eventId:'pocket-world-cash-withdrawal:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:'Cash withdrawal',amount,assetSymbol:'CASH',...(receivedAmount?{receivedAmount,destinationAsset:'USDC'}:{}),feeAmount:m.feeLamports?String(Number(m.feeLamports)/1e9):undefined,feeAsset:'SOL',ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'wallet-withdrawal',contextLabel:'Prediction cash withdrawal',settlementType:'wallet_withdrawal',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'Prediction cash withdrawal',direction:'out',destination:'Pocket Solana wallet'}
   }
   if(record.action.startsWith('gift.'))return giftActivityRow(record)
   if (record.action === 'wallet.swap' && record.metadata) return {

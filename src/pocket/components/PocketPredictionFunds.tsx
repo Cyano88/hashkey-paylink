@@ -27,7 +27,7 @@ function marketLabel(item:PredictionRow){
 }
 function marketAsset(ticker?:string){const value=String(ticker||'').toUpperCase();return value==='USDC'?'USDC':value.match(/^(?:WX)?(BTC|ETH|SOL|XRP|HYPE)/i)?.[1]?.toUpperCase()||'BTC'}
 export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,value,visible,toggle,getSolanaSession}:{onOpenPosition:(ticker:string)=>void;onExploreMarkets:()=>void;value:PredictionValue;visible:boolean;toggle:()=>void;getSolanaSession?:()=>Promise<SolanaEmailSession>}){
-  const {address,usdc,cash,positions,openPnl,resolved,positionsLoading,positionsFailed,refreshPositions}=value
+  const {address,usdc,cash,cashLoading,cashFailed,positions,openPnl,resolved,positionsLoading,positionsFailed,refreshPositions,refreshCash}=value
   const identity=usePocketIdentity()
   const displayCurrency=usePocketDisplayCurrency()
   const fx=usePocketFxQuote(1,displayCurrency!=='USDC',displayCurrency==='UGX'?'UGX':'NGN',true,'USDC')
@@ -79,7 +79,7 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
   }
   function cashToken(n:number|null|undefined){
     if(!visible)return String.fromCharCode(0x2022).repeat(4)
-    if(typeof n!=='number')return amount(n,'CASH')
+    if(typeof n!=='number')return cashLoading?<PocketAmountShimmer label="Loading World balance" className="w-20"/>:cashFailed||n==null?<span className="inline-flex items-center gap-2"><span>Balance unavailable</span><button type="button" onClick={refreshCash} className="font-semibold text-gray-900 underline underline-offset-2 dark:text-white">Retry</button></span>:'Unavailable'
     return (n>0&&n<0.01?'<0.01':n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))+' CASH'
   }
   function activityAction(item:PredictionRow){

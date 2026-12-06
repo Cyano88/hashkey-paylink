@@ -33,17 +33,28 @@ export async function readSolanaUsdcBalance(accountAddress: string, fetcher: typ
 }
 
 // World pays redeemed outcomes to the owner's settlement associated token account.
+const WORLD_CASH_MINT = new PublicKey('CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH')
+let worldCashProgram: PublicKey | undefined
+let worldCashProgramRead: Promise<PublicKey> | undefined
+async function readWorldCashProgram(connection: Connection) {
+  if (worldCashProgram) return worldCashProgram
+  worldCashProgramRead ??= connection.getAccountInfo(WORLD_CASH_MINT).then(info => {
+    const program = info?.owner
+    if (!program || !(program.equals(SOLANA_TOKEN_PROGRAM_ID) || program.toBase58() === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')) throw Error('Unknown settlement mint.')
+    worldCashProgram = program
+    return program
+  })
+  try { return await worldCashProgramRead }
+  catch (error) { worldCashProgramRead = undefined; throw error }
+}
 async function readWorldSettlementBalance(address: string) {
   const owner = new PublicKey(address)
-  const mint = new PublicKey('CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH')
   const connection = new Connection(PUBLIC_SOLANA_RPC_URL, {commitment:'confirmed', fetch:solanaReadFetch, disableRetryOnRateLimit:true})
-  const mintInfo = await connection.getAccountInfo(mint)
-  const program = mintInfo?.owner
-  if (!program || !(program.equals(SOLANA_TOKEN_PROGRAM_ID) || program.toBase58()==='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')) throw Error('Unknown settlement mint.')
-  const [ata] = PublicKey.findProgramAddressSync([owner.toBuffer(),program.toBuffer(),mint.toBuffer()],SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID)
+  const program = await readWorldCashProgram(connection)
+  const [ata] = PublicKey.findProgramAddressSync([owner.toBuffer(),program.toBuffer(),WORLD_CASH_MINT.toBuffer()],SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID)
   const account = await connection.getAccountInfo(ata)
   if(!account)return {balance:0n,ata:null}
-  if(!account.owner.equals(program)||account.data.length<72||!account.data.subarray(0,32).equals(mint.toBuffer())||!account.data.subarray(32,64).equals(owner.toBuffer())) throw Error('Invalid settlement account.')
+  if(!account.owner.equals(program)||account.data.length<72||!account.data.subarray(0,32).equals(WORLD_CASH_MINT.toBuffer())||!account.data.subarray(32,64).equals(owner.toBuffer())) throw Error('Invalid settlement account.')
   return {balance:account.data.readBigUInt64LE(64),ata:ata.toBase58()}
 }
 
