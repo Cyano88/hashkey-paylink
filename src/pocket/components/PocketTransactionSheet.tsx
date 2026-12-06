@@ -14,8 +14,9 @@ import PocketGetApp from './PocketGetApp'
 import { Check, X, Undo2 } from './PocketIcons'
 
 export type PocketTransactionState = 'successful' | 'pending' | 'failed' | 'reversed'
-export default function PocketTransactionSheet({ title, state, statusLabel, amount, amountContent, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction, footer, headerIcon, successHaptic = true }: {
+export default function PocketTransactionSheet({ title, state, statusLabel, amount, amountContent, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction, footer, headerIcon, detailsHeroIcon, successHaptic = true, detailsActionLabel = 'View details', detailsDoneLabel, detailsReceipt = false }: {
   embedded?: boolean; statusAction?: ReactNode; detailsRows?: Array<[string, ReactNode]>; statusLabel?: string; title: string; state: PocketTransactionState; amount?: string; amountContent?: ReactNode; headerIcon?: ReactNode; detail?: string; receiptPending?: boolean
+  detailsActionLabel?: string; detailsDoneLabel?: string; detailsReceipt?: boolean; detailsHeroIcon?: ReactNode
   receipt?: PaylinkReceipt | null; onDone: () => void; inline?: boolean; children?: ReactNode; footer?: ReactNode; successHaptic?: boolean
 }) {
   const [viewReceipt, setViewReceipt] = useState(false)
@@ -39,7 +40,14 @@ export default function PocketTransactionSheet({ title, state, statusLabel, amou
   const label = statusLabel || (state === 'successful' ? 'Successful' : state === 'failed' ? 'Failed' : state === 'reversed' ? 'Reversed' : 'Processing')
   const Icon = label.toLowerCase().startsWith('refund') ? Undo2 : state === 'failed' ? X : Undo2
   if (viewReceipt && receipt) return <FullScreenReceiptSurface receipt={receipt} surface="receipt" onClose={() => setViewReceipt(false)} extraActions={children} />
-  if (viewDetails) return <PocketBottomSheet title={title} onClose={() => setViewDetails(false)} dismissOnBackdrop={false}><h2 className="mb-5 text-base font-bold">{title}</h2><PocketTransactionDetails rows={detailsRows || []} />{detail && <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">{detail}</p>}{children}</PocketBottomSheet>
+  if (viewDetails) return <PocketBottomSheet title={title} onClose={() => setViewDetails(false)} showCloseButton={false} dismissOnBackdrop={false}>
+    {detailsReceipt?<div className="mb-5 flex flex-col items-center text-center">
+      {detailsHeroIcon&&<span aria-hidden="true" className="mb-3 flex h-14 w-14 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full [&>img]:h-full [&>img]:w-full">{detailsHeroIcon}</span>}
+      <h2 className="mb-2 text-base font-semibold">{title}</h2>
+      {!receiptPending&&(amountContent||amount)&&<p className="text-xl font-semibold tabular-nums">{amountContent||<MoneyText>{amount}</MoneyText>}</p>}
+    </div>:!detailsDoneLabel&&<h2 className="mb-5 text-base font-bold">{title}</h2>}
+    <PocketTransactionDetails rows={detailsRows || []}/>{detail&&<p className="mb-4 text-sm text-gray-500 dark:text-gray-400">{detail}</p>}{children}{detailsReceipt&&footer&&<div className="mt-3">{footer}</div>}{detailsDoneLabel&&<button type="button" onClick={()=>setViewDetails(false)} className="pocket-cta-primary mt-5 w-full">{detailsDoneLabel}</button>}
+  </PocketBottomSheet>
   const content = <>
     {inline && !embedded && <p className="text-right text-xs font-semibold text-gray-500 dark:text-gray-400">{title}</p>}
     <div data-pocket-status-core className="flex h-48 shrink-0 flex-col items-center pt-1 text-center" role="status" aria-live="polite">
@@ -55,7 +63,7 @@ export default function PocketTransactionSheet({ title, state, statusLabel, amou
     {footer && <div className="mt-2">{footer}</div>}
     {(!embedded || canViewReceipt || canViewDetails || hasAction) && <div data-pocket-status-actions className={`mt-4 grid h-12 items-stretch gap-3 [&>button]:h-12 [&>button]:min-w-0 [&>button]:px-2 [&>button]:py-1 ${hasAction && !inline ? 'grid-cols-3' : (canViewReceipt || canViewDetails) && !inline ? 'grid-cols-2' : 'grid-cols-1'}`}>
       {canViewReceipt && <button type="button" onClick={() => setViewReceipt(true)} className="pocket-cta-secondary">View receipt</button>}
-      {canViewDetails && <button type="button" onClick={() => setViewDetails(true)} className="pocket-cta-secondary">View details</button>}
+      {canViewDetails && <button type="button" onClick={() => setViewDetails(true)} className="pocket-cta-secondary">{detailsActionLabel}</button>}
       {hasAction && statusAction}
       {!inline && <button type="button" onClick={onDone} className="pocket-cta-primary ">Done</button>}
     </div>}
