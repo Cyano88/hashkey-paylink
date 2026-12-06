@@ -5,8 +5,9 @@ import PocketAmountKeypad,{pocketAmountKeyDown} from './PocketAmountKeypad'
 import PocketSlideAction from './PocketSlideAction'
 import PocketConfirmationDetails from './PocketConfirmationDetails'
 import PocketAmountShimmer from './PocketAmountShimmer'
-import {Banknote,Loader2} from './PocketIcons'
-import PocketPoweredByWorld from './PocketPoweredByWorld'
+import {Loader2} from './PocketIcons'
+import PocketPoweredByWorld,{PocketWorldMark} from './PocketPoweredByWorld'
+import PocketWorldCashIcon from './PocketWorldCashIcon'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
 import {executeCirclePredictionWithdrawalChallenge,type SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
@@ -18,7 +19,8 @@ type Quote={inputUnits:string;outputUnits:string;minimumOutputUnits:string;feeLa
 type Props={cashAvailable:number;getAccessToken:()=>Promise<string|null>;getSolanaSession:()=>Promise<SolanaEmailSession>;onClose:()=>void;onComplete:()=>void}
 const asUnits=(value:string)=>{if(!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$/.test(value))return null;const [whole,fraction='']=value.split('.');try{return (BigInt(whole)*1_000_000n+BigInt((fraction+'000000').slice(0,6))).toString()}catch{return null}}
 const fromUnits=(value:string)=>{const n=BigInt(value);return (n/1_000_000n).toString()+'.'+(n%1_000_000n).toString().padStart(6,'0')}
-const format=(value:string)=>Number(fromUnits(value)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
+const formatUnits=(value:string)=>Number(fromUnits(value)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
+const formatCashInput=(value:string)=>Number(value||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
 
 export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessToken,getSolanaSession,onClose,onComplete}:Props){
   const [amount,setAmount]=useState('')
@@ -63,7 +65,7 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   },[onComplete])
   const pollStatus=useCallback(async()=>{
     if(!quoteToken)return
-    setPhase('pending');setError('')
+    setPhase('processing');setError('')
     for(let i=0;i<30&&mounted.current;i++){
       if(i>0)await new Promise(resolve=>setTimeout(resolve,2000))
       let state:any
@@ -73,11 +75,6 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
     }
     if(mounted.current){setError('Withdrawal is still being checked. Follow it in Activity before starting another withdrawal.');setPhase('pending')}
   },[quoteToken,api,finish])
-  const checkStatus=useCallback(async()=>{
-    if(!quoteToken||lock.current)return
-    lock.current=true
-    try{await pollStatus()}finally{lock.current=false}
-  },[quoteToken,pollStatus])
   const confirm=useCallback(async()=>{
     if(!quote||!quoteToken||lock.current)return
     if(quote.expiresAt<=Date.now()){await refreshReviewQuote(quote);return}
@@ -89,7 +86,7 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
       const started=await api({action:'execute',quoteToken,circleUserToken:session.userToken},approval.token)
       if(!started.challengeId)throw Error('Withdrawal approval could not start.')
       challengeCreated=true
-      const signedTransaction=await executeCirclePredictionWithdrawalChallenge({session,challengeId:started.challengeId,withdrawal:{inputCash:format(quote.inputUnits),outputUsdc:format(quote.outputUnits)}})
+      const signedTransaction=await executeCirclePredictionWithdrawalChallenge({session,challengeId:started.challengeId,withdrawal:{inputCash:formatUnits(quote.inputUnits),outputUsdc:formatUnits(quote.outputUnits)}})
       signed=true;if(mounted.current)setPhase('processing')
       let submitted:any
       try{submitted=await api({action:'submit',quoteToken,signedTransaction})}catch{submitted=null}
@@ -101,14 +98,27 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   },[quote,quoteToken,getSolanaSession,api,finish,pollStatus,refreshReviewQuote])
   const retryQuote=()=>{setQuote(null);setQuoteToken('');setError('');setPhase('entry')}
   const localEquivalent=pocketPredictionMoney(Number(amount)||0,currency,fx.quote)
-  if(phase==='success'&&receipt)return <PocketTransactionSheet title="Cash withdrawal" headerIcon={<span className="grid h-5 w-5 place-items-center rounded-full bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300"><Banknote aria-hidden="true" className="h-3.5 w-3.5"/></span>} state="successful" statusLabel="Cash withdrawn" amount={pocketPredictionMoney(Number(fromUnits(receipt.amountOut)),currency,fx.quote)||format(receipt.amountOut)+' USDC'} detailsRows={[[ 'From','World balance'],['Received',format(receipt.amountOut)+' USDC'],['To','Pocket Solana wallet'],...(receipt.txHash?[['Transaction',receipt.txHash] as [string,string]]:[])]} footer={<PocketPoweredByWorld compact/>} onDone={onClose}/>
+  const worldMark=<span className="grid h-5 w-5 place-items-center text-gray-600 dark:text-gray-300"><PocketWorldMark size={16}/></span>
+  const receiptRows: Array<[string,ReactNode]> = [
+    ['From','World balance'],
+    ['Withdrawn',<span className="inline-flex items-center justify-end gap-1.5"><PocketWorldCashIcon className="h-4 w-4 text-gray-500 dark:text-gray-400"/><span>{quote?formatUnits(quote.inputUnits):amount} CASH</span></span>],
+    ['Received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{receipt?formatUnits(receipt.amountOut):quote?formatUnits(quote.outputUnits):'—'} USDC</span></span>],
+    ['To','Pocket Solana wallet'],
+    ...(quote?[['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
+    ...(receipt?.txHash?[['Transaction',receipt.txHash] as [string,string]]:[]),
+  ]
+  const withdrawnUnits=quote?Number(fromUnits(quote.inputUnits)):Number(amount)||0
+  const withdrawnEquivalent=pocketPredictionMoney(withdrawnUnits,currency,fx.quote)
+  const withdrawnAmountContent=<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><PocketWorldCashIcon className="h-5 w-5"/><span>{(quote?formatUnits(quote.inputUnits):formatCashInput(amount))+' CASH'}</span></span>{withdrawnEquivalent&&<span className="mt-1 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{withdrawnEquivalent}</span>}</span>
+  if(phase==='success'&&receipt)return <PocketTransactionSheet title="Cash withdrawal" headerIcon={worldMark} detailsHeroIcon={<PocketWorldCashIcon className="h-14 w-14"/>} state="successful" statusLabel="Cash withdrawn" amountContent={withdrawnAmountContent} detailsRows={receiptRows} detailsActionLabel="View details" detailsDoneLabel="Done" detailsReceipt footer={<PocketPoweredByWorld compact/>} onDone={onClose}/>
+  if(phase==='pending')return <PocketTransactionSheet title="Cash withdrawal" headerIcon={worldMark} state="pending" statusLabel="Withdrawal processing" detail="Your USDC is being confirmed in your Pocket Solana wallet. Activity will update when it completes." footer={<PocketPoweredByWorld compact/>} onDone={onClose} successHaptic={false}/>
   return <PocketBottomSheet title="Withdraw to Pocket" onClose={onClose} dismissible={phase!=='confirming'&&phase!=='processing'}>
     <div className="space-y-3">
-        {phase==='review'||phase==='confirming'||phase==='processing'||phase==='pending'||phase==='failed'?<>
-          <PocketConfirmationDetails amount={'USDC '+(quote?format(quote.outputUnits):'—')} amountIcon={<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/>} rows={[
-            ['From',quote?format(quote.inputUnits)+' CASH':amount+' CASH'],
+        {phase==='review'||phase==='confirming'||phase==='processing'||phase==='failed'?<>
+          <PocketConfirmationDetails amount={'USDC '+(quote?formatUnits(quote.outputUnits):'—')} amountIcon={<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/>} rows={[
+            ['From',quote?formatUnits(quote.inputUnits)+' CASH':amount+' CASH'],
             ['To','Pocket'],
-            ...(quote?[['Minimum received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{format(quote.minimumOutputUnits)}</span></span>] as [string,ReactNode],['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
+            ...(quote?[['Minimum received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{formatUnits(quote.minimumOutputUnits)}</span></span>] as [string,ReactNode],['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
           ]}/>
           {quote&&!quote.sufficientSol&&<p className="mt-3 text-center text-xs text-amber-700 dark:text-amber-300">Add SOL to cover the network fee.</p>}
         </>:<>
@@ -119,7 +129,7 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
         </>}
       <div className="space-y-3 pt-1">
         {error&&<p role="alert" className="text-center text-sm text-rose-600 dark:text-rose-300">{error}</p>}
-        {phase==='review'?quote&&quote.expiresAt<=now?<button type="button" disabled={refreshingReview} aria-busy={refreshingReview} onClick={()=>void refreshReviewQuote(quote)} className="pocket-cta-primary flex w-full items-center justify-center gap-2">{refreshingReview&&<Loader2 className="h-4 w-4 animate-spin"/>}{refreshingReview?'Updating estimate':'Update estimate'}</button>:<PocketSlideAction approvalRequired onConfirm={()=>void confirm()} onPrepare={async()=>{}} status="idle" disabled={!quote||!quote.sufficientSol} labels={{idle:'Confirm withdrawal',disabled:'Add SOL first',pending:'Confirming withdrawal'}}/>:phase==='confirming'||phase==='processing'?<button type="button" disabled aria-busy="true" className="pocket-cta-primary flex w-full items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{phase==='confirming'?'Confirming withdrawal':'Withdrawing'}</button>:phase==='pending'?<button type="button" className="pocket-cta-primary w-full" onClick={()=>void checkStatus()}>Check withdrawal status</button>:phase==='failed'?<div className="grid grid-cols-2 gap-3"><button type="button" className="pocket-cta-secondary" onClick={retryQuote}>Edit amount</button><button type="button" className="pocket-cta-primary" onClick={()=>{setError('');void getQuote()}}>Try again</button></div>:<button type="button" className="pocket-cta-primary w-full" disabled={phase==='quoting'||!asUnits(amount)||BigInt(asUnits(amount)||'0')<500000n||Number(amount)>cashAvailable} onClick={()=>void getQuote()}>{phase==='quoting'?<><Loader2 className="mr-2 inline h-4 w-4 animate-spin"/>Getting estimate</>:'Continue'}</button>}
+        {phase==='review'?quote&&quote.expiresAt<=now?<button type="button" disabled={refreshingReview} aria-busy={refreshingReview} onClick={()=>void refreshReviewQuote(quote)} className="pocket-cta-primary flex w-full items-center justify-center gap-2">{refreshingReview&&<Loader2 className="h-4 w-4 animate-spin"/>}{refreshingReview?'Updating estimate':'Update estimate'}</button>:<PocketSlideAction approvalRequired onConfirm={()=>void confirm()} onPrepare={async()=>{}} status="idle" disabled={!quote||!quote.sufficientSol} labels={{idle:'Confirm withdrawal',disabled:'Add SOL first',pending:'Confirming withdrawal'}}/>:phase==='confirming'||phase==='processing'?<button type="button" disabled aria-busy="true" className="pocket-cta-primary flex w-full items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{phase==='confirming'?'Confirming withdrawal':'Withdrawing'}</button>:phase==='failed'?<div className="grid grid-cols-2 gap-3"><button type="button" className="pocket-cta-secondary" onClick={retryQuote}>Edit amount</button><button type="button" className="pocket-cta-primary" onClick={()=>{setError('');void getQuote()}}>Try again</button></div>:<button type="button" className="pocket-cta-primary w-full" disabled={phase==='quoting'||!asUnits(amount)||BigInt(asUnits(amount)||'0')<500000n||Number(amount)>cashAvailable} onClick={()=>void getQuote()}>{phase==='quoting'?<><Loader2 className="mr-2 inline h-4 w-4 animate-spin"/>Getting estimate</>: 'Continue'}</button>}
       </div>
     </div>
   </PocketBottomSheet>
