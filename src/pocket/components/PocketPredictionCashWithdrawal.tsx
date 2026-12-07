@@ -8,7 +8,6 @@ import PocketAmountShimmer from './PocketAmountShimmer'
 import {Loader2} from './PocketIcons'
 import PocketPoweredByWorld from './PocketPoweredByWorld'
 import PocketWorldCashIcon from './PocketWorldCashIcon'
-import PocketBitcoinMonochromeIcon from './PocketBitcoinMonochromeIcon'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
 import {executeCirclePredictionWithdrawalChallenge,type SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
@@ -100,10 +99,9 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   },[quote,quoteToken,getSolanaSession,api,finish,pollStatus,refreshReviewQuote])
   const retryQuote=()=>{setQuote(null);setQuoteToken('');setError('');setPhase('entry')}
   const localEquivalent=pocketPredictionMoney(Number(amount)||0,currency,fx.quote)
-  const predictionMark=<PocketBitcoinMonochromeIcon className="h-5 w-5 text-gray-700 dark:text-gray-200"/>
   const receiptRows: Array<[string,ReactNode]> = [
     ['From','World balance'],
-    ['Withdrawn',<span className="inline-flex items-center justify-end gap-1.5"><PocketWorldCashIcon className="h-4 w-4"/><span>{quote?formatUnits(quote.inputUnits):amount}</span></span>],
+    ['Withdrawn',<span className="inline-flex items-center justify-end gap-1.5"><PocketWorldCashIcon className="h-4 w-4"/><span>{quote?formatUnits(quote.inputUnits):amount} CASH</span></span>],
     ['Received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{receipt?formatUnits(receipt.amountOut):quote?formatUnits(quote.outputUnits):'—'} USDC</span></span>],
     ['To','Pocket Solana wallet'],
     ...(quote?[['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
@@ -111,9 +109,9 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   ]
   const withdrawnUnits=quote?Number(fromUnits(quote.inputUnits)):Number(amount)||0
   const withdrawnEquivalent=pocketPredictionMoney(withdrawnUnits,currency,fx.quote)
-  const withdrawnAmountContent=<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><PocketWorldCashIcon className="h-5 w-5"/><span>{quote?formatUnits(quote.inputUnits):formatCashInput(amount)}</span></span>{withdrawnEquivalent&&<span className="mt-1 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{withdrawnEquivalent}</span>}</span>
-  if(phase==='success'&&receipt)return <PocketTransactionSheet title="Cash withdrawal" headerIcon={predictionMark} state="successful" statusLabel="Cash withdrawn" amountContent={withdrawnAmountContent} detailsRows={receiptRows} detailsActionLabel="View details" detailsDoneLabel="Done" detailsReceipt footer={<PocketPoweredByWorld compact/>} onDone={onClose}/>
-  if(phase==='pending')return <PocketTransactionSheet title="Cash withdrawal" headerIcon={predictionMark} state="pending" statusLabel="Withdrawal processing" detail="Your USDC is being confirmed in your Pocket Solana wallet. Activity will update when it completes." footer={<PocketPoweredByWorld compact/>} onDone={onClose} successHaptic={false}/>
+  const withdrawnAmountContent=<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><PocketWorldCashIcon className="h-5 w-5"/><span>{quote?formatUnits(quote.inputUnits):formatCashInput(amount)} CASH</span></span>{withdrawnEquivalent&&<span className="mt-1 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{withdrawnEquivalent}</span>}</span>
+  if(phase==='success'&&receipt)return <PocketTransactionSheet title="Cash withdrawal" headerIcon={<PocketWorldCashIcon className="h-5 w-5"/>} state="successful" statusLabel="Cash withdrawn" amountContent={withdrawnAmountContent} detailsRows={receiptRows} detailsActionLabel="View details" detailsDoneLabel="Done" detailsReceipt footer={<PocketPoweredByWorld compact/>} onDone={onClose}/>
+  if(phase==='pending')return <PocketTransactionSheet title="Cash withdrawal" headerIcon={<PocketWorldCashIcon className="h-5 w-5"/>} state="pending" statusLabel="Withdrawal processing" detail="Your USDC is being confirmed in your Pocket Solana wallet. Activity will update when it completes." footer={<PocketPoweredByWorld compact/>} onDone={onClose} successHaptic={false}/>
   return <PocketBottomSheet title="Withdraw to Pocket" onClose={onClose} dismissible={phase!=='confirming'&&phase!=='processing'}>
     <div className="space-y-3">
         {phase==='review'||phase==='confirming'||phase==='processing'||phase==='failed'?<>
