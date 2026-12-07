@@ -24,11 +24,11 @@ type Review = {
 
 type OrderStatus = 'completed'|'failed'|'cancelled'|'not_submitted'|'pending'|'awaiting_approval'
 
-function orderFailureMessage(reason:unknown){
-  if(reason==='price_moved')return 'Price moved beyond the reviewed limit. No prediction was placed; a Solana network fee was charged. Refresh the price to try again.'
-  if(reason==='transaction_failed')return 'The order failed on Solana. Your USDC was not spent, but a network fee was charged.'
+function orderFailureMessage(reason:unknown,direction:'buy'|'sell'='buy'){
+  if(reason==='price_moved')return direction==='sell'?'Price moved beyond the reviewed limit. Your position was not sold; refresh the price to try again.':'Price moved beyond the reviewed limit. No prediction was placed; a Solana network fee was charged. Refresh the price to try again.'
+  if(reason==='transaction_failed')return direction==='sell'?'The sale failed on Solana. Your position remains open; a network fee was charged.':'The order failed on Solana. Your USDC was not spent, but a network fee was charged.'
   if(reason==='order_expired')return 'The sale did not complete. Your position remains open.'
-  return 'The order did not complete. Check Activity for its status.'
+  return direction==='sell'?'The sale did not complete. Check Activity for its status.':'The order did not complete. Check Activity for its status.'
 }
 
 type Props = {
@@ -125,7 +125,7 @@ export default function PocketPredictionOrderAction(p: Props) {
         const s = data.status as OrderStatus
         if (s === 'completed') { p.onCompleted({txHash: data.txHash, outcomeUnits: data.amountOut,filledInputUnits:data.filledInputUnits,partialFill:Boolean(data.partialFill)}); return }
         if (s === 'failed' || s === 'not_submitted' || s === 'cancelled') {
-          p.onFailed(s === 'failed' ? orderFailureMessage(data.failureReason) : 'This order did not reach Solana.')
+          p.onFailed(s === 'failed' ? orderFailureMessage(data.failureReason,p.direction||'buy') : 'This order did not reach Solana.')
           return
         }
       } catch (reason) {
@@ -168,7 +168,7 @@ export default function PocketPredictionOrderAction(p: Props) {
       if (!mounted.current) return
       if (submitted.status === 'completed') { p.onCompleted({txHash: submitted.txHash, outcomeUnits: submitted.amountOut,filledInputUnits:submitted.filledInputUnits,partialFill:Boolean(submitted.partialFill)}); return }
       if (submitted.status === 'failed' || submitted.status === 'not_submitted') {
-        p.onFailed(submitted.reason === 'cancelled' ? 'Order was cancelled before it reached Solana.' : submitted.status==='failed'?orderFailureMessage(submitted.failureReason):'This order did not reach Solana.')
+        p.onFailed(submitted.reason === 'cancelled' ? 'Order was cancelled before it reached Solana.' : submitted.status==='failed'?orderFailureMessage(submitted.failureReason,p.direction||'buy'):'This order did not reach Solana.')
         return
       }
       setStatus('polling')
