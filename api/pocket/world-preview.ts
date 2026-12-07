@@ -104,8 +104,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
           if(now-last>=20_000){
             worldWithdrawalReconcileAt.set(pending.id,now)
             if(worldWithdrawalReconcileAt.size>256)worldWithdrawalReconcileAt.delete(worldWithdrawalReconcileAt.keys().next().value!)
-            await reconcileWorldCashWithdrawalRecord(pending).catch(()=>undefined)
-            withdrawals=await listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')
+            void reconcileWorldCashWithdrawalRecord(pending).catch(()=>undefined)
           }
         }
         const cashRows=withdrawals.filter(record=>record.metadata?.walletAddress===wallet&&!['cancelled','not_submitted'].includes(record.status)&&(Boolean(record.metadata?.txHash)||Boolean(record.metadata?.signedTransaction))).map(record=>{
