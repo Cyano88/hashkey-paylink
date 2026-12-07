@@ -23,12 +23,22 @@ import { prefetchPocketActivity } from './hooks/usePocketActivity'
 import { readPocketBankWithdrawStatus, registerPocketBankWithdrawTransfer, confirmPocketBankWithdraw } from './api/pocketBankWithdrawClient'
 import { readPendingBankPayouts, saveActivePocketBankPayout, detachActivePocketBankPayout, clearActivePocketBankPayout, readActivePocketBankPayout, readActivePocketBankPayoutAcceptance, readActivePocketBankPayoutTransfer } from './lib/pocketBankPayoutState'
 import { registerPocketRefreshHandler } from './lib/pocketRefresh'
-import { preparePocketWalletsAfterSignIn, reconnectPocketBaseWallet, restorePocketWalletSession } from './controllers/usePocketWalletController'
+import { unlockPocketBaseWallet } from './controllers/usePocketWalletController'
 import { Lock } from './components/PocketIcons'
 import PocketPaymentSecurityGate from './components/PocketPaymentSecurityGate'
 import PocketProgressDots from './components/PocketProgressDots'
 
 const PocketActivityPage = lazy(() => import('./pages/PocketActivityPage'))
+
+function pocketWalletUnlockError(reason: unknown, suppliedMessage?: string) {
+  const message = suppliedMessage ?? (reason instanceof Error ? reason.message : '')
+  if (/cancel/i.test(message)) return 'Circle wallet sign-in was cancelled.'
+  if (/does not match|mismatch/i.test(message)) return 'This Circle wallet does not match your Pocket account.'
+  if (/expired|unauthori[sz]ed|invalid.*session|\b401\b/i.test(message)) return 'Your Circle sign-in has expired. Sign in again to continue.'
+  if (/network|fetch|could not reach|timed? ?out/i.test(message)) return 'Pocket could not reach Circle securely. Check your connection and try again.'
+  if (/still being prepared|not ready yet/i.test(message)) return 'Your Circle wallet is still being prepared. Try again in a moment.'
+  return 'Wallet setup did not finish. Try again to continue.'
+}
 const PocketAssistantPage = lazy(() => import('./pages/PocketAssistantPage'))
 const PocketBillsPage = lazy(() => import('./pages/PocketBillsPage'))
 const PocketPredictionsPage = lazy(() => import('./pages/PocketPredictionsPage'))
@@ -144,23 +154,16 @@ export default function CirclePocketApp() {
     let active = true
     setWalletUnlockState('checking')
     setWalletUnlockError('')
-    void restorePocketWalletSession(email)
-      .then(async session => {
-        if (!active) return
-        if (!session) {
-          setWalletUnlockError('Connect your Circle wallet once on this phone. Pocket will keep the secure session for future visits.')
-          setWalletUnlockState('reconnect')
-          return
-        }
-        automaticWalletSignInEmail.current = email
-        await preparePocketWalletsAfterSignIn({ email, getAccessToken, session, shouldContinue: () => active })
+    automaticWalletSignInEmail.current = email
+    void unlockPocketBaseWallet({ authenticated, email, getAccessToken, shouldContinue: () => active })
+      .then(() => {
         if (!active) return
         unlockedEmail.current = email
         setWalletUnlockState('ready')
       })
-      .catch(() => {
+      .catch(reason => {
         if (!active) return
-        setWalletUnlockError('Wallet setup did not finish. Try again to continue.')
+        setWalletUnlockError(pocketWalletUnlockError(reason))
         setWalletUnlockState('reconnect')
       })
     return () => { active = false }
@@ -175,16 +178,14 @@ export default function CirclePocketApp() {
     setWalletUnlockBusy(true)
     setWalletUnlockError('')
     try {
-      await reconnectPocketBaseWallet({ authenticated, email, getAccessToken, shouldContinue: () => activeIdentity.current === email })
+      await unlockPocketBaseWallet({ authenticated, email, getAccessToken, shouldContinue: () => activeIdentity.current === email })
       if (activeIdentity.current !== email) return
       unlockedEmail.current = email
       setWalletUnlockState('ready')
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : ''
       if (activeIdentity.current !== email) return
-      setWalletUnlockError(/cancel/i.test(message)
-        ? 'Circle wallet sign-in was cancelled.'
-        : 'Wallet setup did not finish. Try again to continue.')
+      setWalletUnlockError(pocketWalletUnlockError(reason, message))
       setWalletUnlockState('reconnect')
     } finally {
       setWalletUnlockBusy(false)

@@ -303,6 +303,7 @@ export async function unlockPocketBaseWallet(params: {
   authenticated: boolean
   email: string
   getAccessToken: PocketAccessTokenReader
+  shouldContinue?: () => boolean
 }) {
   const key = params.email.trim().toLowerCase()
   const pending = sharedPocketUnlocks.get(key)
