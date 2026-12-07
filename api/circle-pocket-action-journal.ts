@@ -244,7 +244,18 @@ export async function recordCirclePocketAction(input: {
       for (const key of ['quoteToken', 'source', 'destination', 'amount']) {
         if (existing.metadata?.[key] !== input.metadata?.[key]) throw new Error('Bridge details do not match the saved transfer.')
       }
-      if (existing.status === 'completed' || existing.status === 'failed') return existing
+      if (existing.status === 'completed' || existing.status === 'failed') {
+        // Reconciliation may add chain-confirmed diagnostics to an already
+        // terminal World order, but must never change its outcome or signature.
+        if(input.action==='wallet.world-order'&&existing.status==='failed'&&input.status==='failed'){
+          const metadata={...existing.metadata}
+          let changed=false
+          for(const key of ['failureReason','actualFeeLamports'])if(!metadata[key]&&input.metadata?.[key]){metadata[key]=input.metadata[key];changed=true}
+          if(input.metadata?.failureDetailsCheckedAt&&input.metadata.failureDetailsCheckedAt!==metadata.failureDetailsCheckedAt){metadata.failureDetailsCheckedAt=input.metadata.failureDetailsCheckedAt;changed=true}
+          if(changed){existing.metadata=metadata;existing.updatedAt=Date.now()}
+        }
+        return existing
+      }
       // Close/status/submit may race. Only transaction evidence may revive a
       // cancelled approval; a new local submission must lose to cancellation.
       const expiredWorldWithdrawalWithNoChainSignature = input.action === 'wallet.world-cash-withdrawal'

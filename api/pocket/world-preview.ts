@@ -3,6 +3,7 @@ import type {Request, Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
 import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
+import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
 import {cryptoMarketCards, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 const worldWithdrawalReconcileAt=new Map<string,number>()
@@ -99,6 +100,11 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
         const [history,initialWithdrawals]=await Promise.all([worldRecentActivity(wallet,orders),listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')])
         const walletKey=new PublicKey(wallet).toBase58()
         const knownHashes=new Set(history.items.map((item:any)=>String(item.txHash||'').toLowerCase()).filter(Boolean))
+        // Backfill only the newest legacy failure, with a five-minute retry floor.
+        // Successful enrichment persists, so normal activity refreshes do no RPC read.
+        const legacyFailure=orders.filter(record=>record.action==='wallet.world-order'&&record.status==='failed'&&record.metadata?.network==='solana'&&record.metadata.walletAddress===walletKey&&record.metadata.txHash&&(!record.metadata.failureReason||!record.metadata.actualFeeLamports)&&(!Number(record.metadata.failureDetailsCheckedAt)||Date.now()-Number(record.metadata.failureDetailsCheckedAt)>=300_000)).sort((a,b)=>b.createdAt-a.createdAt)[0]
+        let legacyFailureDetails:{failureReason?:string;actualFeeLamports?:string}|undefined
+        if(legacyFailure){try{legacyFailureDetails=await reconcileWorldOrder(legacyFailure)}catch{ /* Activity remains available if fee enrichment is temporarily unavailable. */ }}
         // World does not index reverted swaps as market activity. Keep signed,
         // on-chain failed attempts visible in Pocket without counting them as volume.
         const failedOrders=orders.filter(record=>record.action==='wallet.world-order'&&record.status==='failed'&&record.metadata?.network==='solana'&&record.metadata.walletAddress===walletKey&&Boolean(record.metadata.txHash))
@@ -109,8 +115,9 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
             const inputUnits=/^\d+$/.test(m.amount||'')?BigInt(m.amount):0n
             // Only show a fee confirmed from the failed transaction. feeLamports is
             // the quote estimate and must not be presented as the amount charged.
-            const feeLamports=Number(m.actualFeeLamports||0)
-            return {id:'failed-order:'+record.id,title:names[assetCode]+' '+(m.side==='up'?'Up':'Down'),ticker,side:(m.direction==='sell'?'sell':'buy')+'_'+(m.side==='up'?'yes':'no'),outcome:m.side==='up'?'up':'down',kind:m.direction==='sell'?'sell':'buy',status:'failed',usd:null,amount:inputUnits>0n?String(Number(inputUnits)/1e6):undefined,time:Math.floor(record.createdAt/1000),chain:'solana',txHash:m.txHash,feeAmount:Number.isSafeInteger(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(9):undefined,feeAsset:'SOL',failureReason:m.failureReason||'unknown_failure'}
+            const isEnriched=legacyFailure?.id===record.id
+            const feeLamports=Number(m.actualFeeLamports||(isEnriched?legacyFailureDetails?.actualFeeLamports:undefined)||0)
+            return {id:'failed-order:'+record.id,title:names[assetCode]+' '+(m.side==='up'?'Up':'Down'),ticker,side:(m.direction==='sell'?'sell':'buy')+'_'+(m.side==='up'?'yes':'no'),outcome:m.side==='up'?'up':'down',kind:m.direction==='sell'?'sell':'buy',status:'failed',usd:null,amount:inputUnits>0n?String(Number(inputUnits)/1e6):undefined,time:Math.floor(record.createdAt/1000),chain:'solana',txHash:m.txHash,feeAmount:Number.isSafeInteger(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(9):undefined,feeAsset:'SOL',failureReason:m.failureReason||(isEnriched?legacyFailureDetails?.failureReason:undefined)||'unknown_failure'}
           })
         let withdrawals=initialWithdrawals
         const pending=withdrawals.find(record=>record.metadata?.walletAddress===wallet&&record.status==='submitted'&&typeof record.metadata?.txHash==='string')

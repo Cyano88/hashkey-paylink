@@ -13,7 +13,25 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
   const d = {...defaults, ...overrides}
   if (record.action !== 'wallet.world-order' || record.metadata?.network !== 'solana') throw Error('Invalid World order record.')
   if (['completed','failed','cancelled','not_submitted'].includes(record.status)) {
-    return {status: record.status, txHash: record.metadata?.txHash, amountOut: record.metadata?.amountOut, filledInputUnits:record.metadata?.filledInputUnits, partialFill:record.metadata?.partialFill==='true', failureReason:record.metadata?.failureReason}
+    const diagnosticsCheckedAt=Number(record.metadata?.failureDetailsCheckedAt||0)
+    if(record.status==='failed'&&record.metadata?.txHash&&(!record.metadata.failureReason||!record.metadata.actualFeeLamports)&&(!diagnosticsCheckedAt||d.now()-diagnosticsCheckedAt>=300_000)){
+      const failureDetailsCheckedAt=String(d.now())
+      try{
+        const failedTx=await d.rpc().getTransaction(record.metadata.txHash,{commitment:'confirmed',maxSupportedTransactionVersion:0})
+        if(failedTx?.meta){
+          const failureReason=record.metadata.failureReason||(failedTx.meta.err
+            ?failedTx.meta.logMessages?.some(line=>/SlippageLimitExceeded|Slippage limit exceeded/i.test(line))?'price_moved':'transaction_failed'
+            :record.metadata.direction==='sell'?'order_expired':'unknown_failure')
+          const actualFeeLamports=failedTx.meta.fee
+          const enriched=await d.record({...record,status:'failed',metadata:{...record.metadata,failureReason,failureDetailsCheckedAt,...(Number.isSafeInteger(actualFeeLamports)&&actualFeeLamports>=0?{actualFeeLamports:String(actualFeeLamports)}:{})}})
+          return {status:enriched.status,txHash:enriched.metadata?.txHash,amountOut:enriched.metadata?.amountOut,filledInputUnits:enriched.metadata?.filledInputUnits,partialFill:enriched.metadata?.partialFill==='true',failureReason:enriched.metadata?.failureReason,actualFeeLamports:enriched.metadata?.actualFeeLamports}
+        }
+        await d.record({...record,status:'failed',metadata:{...record.metadata,failureDetailsCheckedAt}})
+      }catch{
+        try{await d.record({...record,status:'failed',metadata:{...record.metadata,failureDetailsCheckedAt}})}catch{ /* Preserve the terminal status if diagnostics cannot be saved. */ }
+      }
+    }
+    return {status: record.status, txHash: record.metadata?.txHash, amountOut: record.metadata?.amountOut, filledInputUnits:record.metadata?.filledInputUnits, partialFill:record.metadata?.partialFill==='true', failureReason:record.metadata?.failureReason,actualFeeLamports:record.metadata?.actualFeeLamports}
   }
   const q = openWorldOrder(record.metadata.quoteToken || '', record.ownerId, d.now(), true)
   if (record.idempotencyKey !== 'pocket:world-order:' + q.id || record.metadata.walletAddress !== q.walletAddress) {
@@ -26,7 +44,7 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
   const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string, filledInputUnits?:string, failureReason?:string, actualFeeLamports?:number) => {
     const partialFill=Boolean(filledInputUnits&&q.inputUnits&&BigInt(filledInputUnits)<BigInt(q.inputUnits))
     const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{}),...(partialFill?{partialFill:'true'}:{}),...(failureReason?{failureReason}:{}),...(Number.isSafeInteger(actualFeeLamports)&&actualFeeLamports!>=0?{actualFeeLamports:String(actualFeeLamports)}:{})}})
-    return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true', failureReason:saved.metadata?.failureReason}
+    return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true', failureReason:saved.metadata?.failureReason,actualFeeLamports:saved.metadata?.actualFeeLamports}
   }
   const reconcileAsyncSale = async () => {
     let order: Awaited<ReturnType<typeof worldOrderStatus>>
