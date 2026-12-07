@@ -289,8 +289,9 @@ export async function worldOpenPositionValue(wallet: string, orders:WorldOrderBa
       basis.set(k,{spent:previous.spent-removed,outcome:previous.outcome-BigInt(sold),valid:previous.valid})
       continue
     }
-    if(!m.outcomeUnits||!/^\d+$/.test(m.outcomeUnits))continue
-    basis.set(k,{spent:previous.spent+BigInt(m.amount),outcome:previous.outcome+BigInt(m.outcomeUnits),valid:previous.valid})
+    const receivedUnits=m.amountOut||m.outcomeUnits
+    if(!receivedUnits||!/^\d+$/.test(receivedUnits))continue
+    basis.set(k,{spent:previous.spent+BigInt(m.amount),outcome:previous.outcome+BigInt(receivedUnits),valid:previous.valid})
   }
   const items=positions.map(position=>{
     const side=String(position.outcome||'').toLowerCase()
