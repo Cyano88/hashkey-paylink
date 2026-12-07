@@ -204,6 +204,7 @@ export type PocketActivityRow = {
   payer: string
   memo: string
   feeAsset?: string
+  failureReason?: string
   serviceFeeAmount?: string
   serviceFeeAsset?: string
   feeAmount?: string
@@ -677,6 +678,7 @@ export function isPocketActivityRow(value: unknown): value is PocketActivityRow 
     && isOptionalBoundedString(value.bankSettlementStatus, 80)
     && isOptionalBoundedString(value.xpayCheckoutId, 40)
     && isOptionalBoundedString(value.feeAsset, 40)
+    && isOptionalBoundedString(value.failureReason, 80)
     && isOptionalBoundedString(value.assetSymbol, 40)
     && isOptionalBoundedString(value.destinationAsset, 40)
     && isOptionalBoundedString(value.receivedAmount, 80)

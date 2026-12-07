@@ -326,7 +326,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
 
       if (!existing) return res.json({ok: true, status: 'not_submitted'})
       if (['completed', 'failed'].includes(existing.status)) {
-        return res.json({ok: true, status: existing.status, txHash: existing.metadata?.txHash, amountOut: existing.metadata?.amountOut, filledInputUnits:existing.metadata?.filledInputUnits, partialFill:existing.metadata?.partialFill==='true'})
+        return res.json({ok: true, status: existing.status, txHash: existing.metadata?.txHash, amountOut: existing.metadata?.amountOut, filledInputUnits:existing.metadata?.filledInputUnits, partialFill:existing.metadata?.partialFill==='true', failureReason:existing.metadata?.failureReason})
       }
 
       if (action === 'submit') {
@@ -349,7 +349,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
           return res.json({ok: true, status: 'not_submitted', reason: 'cancelled'})
         }
         if (['completed', 'failed'].includes(saved.status)) {
-          return res.json({ok: true, status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true'})
+          return res.json({ok: true, status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true', failureReason:saved.metadata?.failureReason})
         }
 
         await d.broadcast(saved, raw, hash, q)

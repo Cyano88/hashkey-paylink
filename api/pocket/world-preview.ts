@@ -97,6 +97,21 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
       const orders=await listCirclePocketActions(owner.userId,500,'wallet.world-order')
       if(req.query.view==='activity'){
         const [history,initialWithdrawals]=await Promise.all([worldRecentActivity(wallet,orders),listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')])
+        const walletKey=new PublicKey(wallet).toBase58()
+        const knownHashes=new Set(history.items.map((item:any)=>String(item.txHash||'').toLowerCase()).filter(Boolean))
+        // World does not index reverted swaps as market activity. Keep signed,
+        // on-chain failed attempts visible in Pocket without counting them as volume.
+        const failedOrders=orders.filter(record=>record.action==='wallet.world-order'&&record.status==='failed'&&record.metadata?.network==='solana'&&record.metadata.walletAddress===walletKey&&Boolean(record.metadata.txHash))
+          .filter(record=>!knownHashes.has(String(record.metadata?.txHash||'').toLowerCase()))
+          .map(record=>{
+            const m=record.metadata||{},ticker=m.ticker||'',assetCode=/^WX(BTC|ETH|SOL|XRP|HYPE)/.exec(ticker)?.[1]||'BTC'
+            const names:Record<string,string>={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',HYPE:'Hyperliquid'}
+            const inputUnits=/^\d+$/.test(m.amount||'')?BigInt(m.amount):0n
+            // Only show a fee confirmed from the failed transaction. feeLamports is
+            // the quote estimate and must not be presented as the amount charged.
+            const feeLamports=Number(m.actualFeeLamports||0)
+            return {id:'failed-order:'+record.id,title:names[assetCode]+' '+(m.side==='up'?'Up':'Down'),ticker,side:(m.direction==='sell'?'sell':'buy')+'_'+(m.side==='up'?'yes':'no'),outcome:m.side==='up'?'up':'down',kind:m.direction==='sell'?'sell':'buy',status:'failed',usd:null,amount:inputUnits>0n?String(Number(inputUnits)/1e6):undefined,time:Math.floor(record.createdAt/1000),chain:'solana',txHash:m.txHash,feeAmount:Number.isSafeInteger(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(9):undefined,feeAsset:'SOL',failureReason:m.failureReason||'unknown_failure'}
+          })
         let withdrawals=initialWithdrawals
         const pending=withdrawals.find(record=>record.metadata?.walletAddress===wallet&&record.status==='submitted'&&typeof record.metadata?.txHash==='string')
         if(pending){
@@ -117,7 +132,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
           const feeLamports=Number(record.metadata?.feeLamports||0)+Number(record.metadata?.fundingLamports||0)
           return {id:'withdrawal:'+record.id,title:'Cash withdrawal',ticker:'USDC',side:'withdraw',kind:'withdraw' as const,status:record.status,usd:receivedAmount?Number(receivedAmount):null,time:Math.floor(record.createdAt/1000),amount:inputAmount,receivedAmount,destinationAsset:'USDC',destination:'Pocket Solana wallet',chain:'solana',txHash:typeof record.metadata?.txHash==='string'?record.metadata.txHash:undefined,feeAmount:Number.isFinite(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(8):undefined,feeAsset:'SOL',contextLabel:'Prediction cash withdrawal',activityLabel:'Prediction cash withdrawal'}
         })
-        return res.json({...history,items:[...cashRows,...history.items].sort((a,b)=>(b.time||0)-(a.time||0))})
+        return res.json({...history,items:[...cashRows,...failedOrders,...history.items].sort((a,b)=>(b.time||0)-(a.time||0))})
       }
       return res.json(await worldOpenPositionValue(wallet,orders))
     }

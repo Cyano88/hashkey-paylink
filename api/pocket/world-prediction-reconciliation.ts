@@ -13,7 +13,7 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
   const d = {...defaults, ...overrides}
   if (record.action !== 'wallet.world-order' || record.metadata?.network !== 'solana') throw Error('Invalid World order record.')
   if (['completed','failed','cancelled','not_submitted'].includes(record.status)) {
-    return {status: record.status, txHash: record.metadata?.txHash, amountOut: record.metadata?.amountOut, filledInputUnits:record.metadata?.filledInputUnits, partialFill:record.metadata?.partialFill==='true'}
+    return {status: record.status, txHash: record.metadata?.txHash, amountOut: record.metadata?.amountOut, filledInputUnits:record.metadata?.filledInputUnits, partialFill:record.metadata?.partialFill==='true', failureReason:record.metadata?.failureReason}
   }
   const q = openWorldOrder(record.metadata.quoteToken || '', record.ownerId, d.now(), true)
   if (record.idempotencyKey !== 'pocket:world-order:' + q.id || record.metadata.walletAddress !== q.walletAddress) {
@@ -23,16 +23,16 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
   if (await rpc.getGenesisHash() !== '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d') throw Error('Wrong Solana network.')
 
   const raw = record.metadata.signedTransaction, hash = record.metadata.txHash
-  const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string, filledInputUnits?:string) => {
+  const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string, filledInputUnits?:string, failureReason?:string, actualFeeLamports?:number) => {
     const partialFill=Boolean(filledInputUnits&&q.inputUnits&&BigInt(filledInputUnits)<BigInt(q.inputUnits))
-    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{}),...(partialFill?{partialFill:'true'}:{})}})
-    return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true'}
+    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{}),...(partialFill?{partialFill:'true'}:{}),...(failureReason?{failureReason}:{}),...(Number.isSafeInteger(actualFeeLamports)&&actualFeeLamports!>=0?{actualFeeLamports:String(actualFeeLamports)}:{})}})
+    return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true', failureReason:saved.metadata?.failureReason}
   }
   const reconcileAsyncSale = async () => {
     let order: Awaited<ReturnType<typeof worldOrderStatus>>
     try { order = await d.orderStatus(hash!) }
     catch { return {status:'pending',txHash:hash} }
-    if (order.status === 'failed' || order.status === 'expired') return finish('failed')
+    if (order.status === 'failed' || order.status === 'expired') return finish('failed',undefined,undefined,'order_expired')
     if (order.status !== 'closed') return {status:'pending',txHash:hash}
     if (!order.fills.length || !q.inputUnits || !(q.minimumOutputUnits || q.minimumOutcomeUnits)) return {status:'pending',txHash:hash}
     const fills=order.fills as Array<{inputUnits:string;outputUnits:string}>
@@ -58,7 +58,15 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
     const statuses = (await rpc.getSignatureStatuses([hash], {searchTransactionHistory: true})).value
     const state = statuses[0]
     if (state) {
-      if (state.err) return finish('failed')
+      if (state.err) {
+        let failureReason='transaction_failed', actualFeeLamports:number|undefined
+        try {
+          const failedTx=await rpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0})
+          actualFeeLamports=failedTx?.meta?.fee
+          if(failedTx?.meta?.logMessages?.some(line=>/SlippageLimitExceeded|Slippage limit exceeded/i.test(line)))failureReason='price_moved'
+        } catch { /* The confirmed signature error remains authoritative if logs are unavailable. */ }
+        return finish('failed',undefined,undefined,failureReason,actualFeeLamports)
+      }
       if (state.confirmationStatus === 'confirmed' || state.confirmationStatus === 'finalized') {
         if ((q.direction || 'buy') === 'sell' && q.executionMode === 'async') {
           return reconcileAsyncSale()

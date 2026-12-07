@@ -43,6 +43,8 @@ export default function PocketActivityReceipt({ row, onClose, onRefund, children
       ...(predictionWithdrawal&&row.receivedAmount&&row.destinationAsset?[['Received',<span className="inline-flex items-center justify-end gap-1.5">{row.destinationAsset.toUpperCase()==='USDC'&&<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/>}{row.receivedAmount+' '+row.destinationAsset}</span>] as [string,ReactNode]]:[]),
       ...(predictionWithdrawal?[['To',row.destination||row.recipient||'Pocket Solana wallet'] as [string,ReactNode]]:[]),
       ...(predictionWithdrawal&&row.feeAmount?[[ 'Network cost',row.feeAmount+' '+(row.feeAsset||'SOL')] as [string,ReactNode]]:[]),
+      ...(predictionOrder&&failed?[['Reason',row.failureReason==='price_moved'?'Price moved beyond the reviewed limit. Your USDC was not spent.':row.failureReason==='transaction_failed'?'The order failed on Solana. Your USDC was not spent; a network fee was charged.':row.failureReason==='order_expired'?'The sale did not complete. Your position remains open.':'The order did not complete.'] as [string,ReactNode]]:[]),
+      ...(predictionOrder&&failed&&row.feeAmount?[['Network cost',row.feeAmount+' '+(row.feeAsset||'SOL')] as [string,ReactNode]]:[]),
       ['Network',row.chain==='solana'?'Solana':row.chain],['Date',new Date(row.ts).toLocaleString()],
       ...(row.txHash?[['Transaction',row.txHash] as [string,ReactNode]]:[]),
     ]

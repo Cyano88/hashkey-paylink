@@ -29,6 +29,7 @@ export type PocketActivityRow = {
   payer: string
   memo: string
   feeAsset?: string
+  failureReason?: string
   serviceFeeAmount?: string
   serviceFeeAsset?: string
   feeAmount?: string

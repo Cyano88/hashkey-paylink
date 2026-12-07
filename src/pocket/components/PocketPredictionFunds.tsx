@@ -97,12 +97,14 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
   function activityAction(item:PredictionRow){
     if(item.result)return 'Settled · '+(item.result==='won'?'Won':'Lost')
     const kind=item.kind||String(item.side||'').split('_')[0]
+    if(kind==='buy'&&item.status==='failed')return 'Not placed'
     return kind==='withdraw'?item.status==='completed'?'Withdrawn to Pocket':item.status==='not_submitted'?'Withdrawal not sent':item.status==='cancelled'?'Withdrawal cancelled':item.status==='failed'?'Withdrawal failed':['submitted','pending','processing','started'].includes(item.status||'')?'Withdrawing':'Withdrawal status unavailable':kind==='sell'?'Sold':kind==='buy'?'Placed':'Prediction'
   }
   function signedActivityAmount(item:PredictionRow){
     if(item.result)return typeof item.pnlUsd==='number'?(item.pnlUsd<0?'−':'+')+money(Math.abs(item.pnlUsd)):'P&L unavailable'
     const kind=item.kind||String(item.side||'').split('_')[0]
     if(kind==='withdraw'){if(item.status==='completed'&&typeof item.usd==='number')return '+'+money(Math.abs(item.usd));if(['failed','not_submitted','cancelled'].includes(item.status||''))return 'Not sent';const cashAmount=Number(item.amount);return Number.isFinite(cashAmount)&&cashAmount>0?money(cashAmount):'Checking'}
+    if(kind==='buy'&&item.status==='failed'){const attempted=Number(item.amount);return Number.isFinite(attempted)&&attempted>0?money(attempted):'Not placed'}
     if(typeof item.usd!=='number')return amount(item.usd)
     if(kind==='buy')return '−'+money(Math.abs(item.usd))
     if(kind==='sell'||kind==='withdraw')return '+'+money(Math.abs(item.usd))
@@ -117,7 +119,7 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
       source:withdrawal?'wallet-withdrawal':'prediction-order',contextLabel:withdrawal?'Prediction cash withdrawal':marketLabel(item),
       activityLabel:withdrawal?'Prediction cash withdrawal':kind==='sell'?'Prediction sale':marketLabel(item),paycrestStatus:item.status||(withdrawal?'pending':'completed'),direction:'out',predictionTicker:withdrawal?'WXBTC60M':item.ticker,
       receivedAmount:item.receivedAmount,destinationAsset:item.destinationAsset,destination:item.destination||'Pocket Solana wallet',
-      feeAmount:item.feeAmount,feeAsset:item.feeAsset,
+      feeAmount:item.feeAmount,feeAsset:item.feeAsset,failureReason:item.failureReason,
     }
   }
   async function copy(){if(address)try{await navigator.clipboard.writeText(address);setCopyState('Copied')}catch{setCopyState('Could not copy address')}}
@@ -140,7 +142,8 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
       const value=activity?signedActivityAmount(item):<span className="flex flex-col items-end"><span className="text-gray-950 dark:text-white">{amount(item.usd)}</span><span className="mt-0.5 text-xs">{pnl(item.pnlUsd)}</span></span>
       const pnlTone=typeof item.pnlUsd==='number'&&item.pnlUsd>0?'text-[#008858] dark:text-[#00df91]':typeof item.pnlUsd==='number'&&item.pnlUsd<0?'text-[#c6324c] dark:text-[#ff6680]':''
       const withdrawalTone=item.status==='completed'?'text-emerald-700 dark:text-emerald-300':['failed','not_submitted','cancelled'].includes(item.status||'')?'text-rose-700 dark:text-rose-300':'text-gray-500 dark:text-gray-400'
-      const activityTone=item.result?resultTone:item.kind==='withdraw'?withdrawalTone:(item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone)
+      const failedAttempt=activity&&item.status==='failed'
+      const activityTone=failedAttempt?'text-rose-700 dark:text-rose-300':item.result?resultTone:item.kind==='withdraw'?withdrawalTone:(item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone)
       return <li key={item.id} className="flex min-h-[76px] items-center justify-between gap-3 py-3" role={activity?'button':undefined} tabIndex={activity?0:undefined} aria-label={activity?'View receipt for '+marketLabel(item):undefined} onClick={activity?()=>setSelectedReceipt(receiptRow(item)):undefined} onKeyDown={activity?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedReceipt(receiptRow(item))}}:undefined}><div className="flex min-w-0 items-center gap-3">{activity&&(item.kind==='withdraw'||item.side.startsWith('withdraw'))?<PocketWorldCashIcon className="h-9 w-9 shrink-0"/>:<PocketPredictionAssetIcon asset={marketAsset(item.ticker)} size={36}/>}<div className="min-w-0"><p className="truncate text-sm font-semibold">{marketLabel(item)}</p><p className={'text-xs '+(activityTone||'text-gray-500 dark:text-gray-400')}>{action}{activity&&item.time?' · '+new Date(item.time*1000).toLocaleDateString():''}</p>{!activity&&item.sellable&&item.ticker&&<button type="button" className="mt-1 min-h-9 text-xs font-semibold text-blue-700 dark:text-blue-300" onClick={()=>onOpenPosition(item.ticker!)}>Open market</button>}</div></div><span className={'shrink-0 text-right text-sm font-semibold tabular-nums '+(activity?(item.result?resultTone:item.kind==='withdraw'?withdrawalTone:item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone):pnlTone||'text-gray-950 dark:text-white')}>{value}</span></li>
     })}</ul>:list?.length===0?<div className="py-6 text-center text-sm text-gray-500">{activity?'No recent activity':<><p>No open positions</p><button type="button" className="pocket-cta-secondary mt-4 w-full" onClick={onExploreMarkets}>Explore markets</button></>}</div>:missing?<div role="status" className="py-6 text-center text-sm text-gray-500">Couldn't load {activity?'activity.':'positions.'}<button type="button" className="ml-2 font-semibold text-gray-900 underline underline-offset-2 dark:text-white" onClick={()=>activity?window.dispatchEvent(new Event('pocket:prediction-refresh')):refreshPositions()}>Try again</button></div>:<PocketPredictionListSkeleton label={activity?'Loading activity':'Loading positions'}/>}
     {selectedReceipt&&<PocketActivityReceipt row={selectedReceipt} onClose={()=>setSelectedReceipt(null)}/>}
