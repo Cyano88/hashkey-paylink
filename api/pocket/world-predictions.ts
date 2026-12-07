@@ -20,7 +20,23 @@ async function readWorld(url: URL) {
     headers: {'x-api-key': key, 'user-agent': 'HashPayLink/1.0', accept: 'application/json'},
     redirect: 'error', signal: AbortSignal.timeout(12000), cache: 'no-store',
   })
-  if (!response.ok) throw Error('World '+url.pathname+' returned HTTP '+response.status+'.')
+  if (!response.ok) {
+    let reason = ''
+    try {
+      const body = await response.json()
+      if (body && typeof body === 'object') {
+        const candidate = [body.code, body.errorCode, body.message, body.msg, body.error,
+          body.data?.code, body.data?.message, body.data?.msg]
+          .find(value => typeof value === 'string' && value.trim())
+        if (typeof candidate === 'string') reason = candidate.trim()
+      }
+    } catch { /* Keep provider diagnostics optional and never expose raw bodies. */ }
+    reason = reason
+      .replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g, '[redacted]')
+      .replace(/(?:api[_-]?key|token|authorization)\s*[:=]\s*\S+/gi, '[redacted]')
+      .slice(0, 180)
+    throw Error('World '+url.pathname+' returned HTTP '+response.status+(reason?' ('+reason+')':'')+'.')
+  }
   return response.json()
 }
 
