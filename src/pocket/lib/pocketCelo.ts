@@ -10,4 +10,7 @@ export const POCKET_CELO = {
   },
 } as const
 
+/** Textile FX LimitOrderReactor deployed on Celo mainnet. */
+export const TEXTILE_CELO_REACTOR = '0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3' as const
+
 export type PocketCeloAsset = keyof typeof POCKET_CELO.assets
