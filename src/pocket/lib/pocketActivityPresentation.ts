@@ -60,6 +60,7 @@ export function pocketActivityAction(row: PocketActivityRow): string {
 export function pocketActivitySignedAmount(row: PocketActivityRow): string {
   const amount = pocketActivityAmount(row)
   if (row.source === 'wallet-bridge' || row.source === 'wallet-swap') return amount
+  if(row.source==='prediction-order'&&['failed','cancelled','rejected','expired','not_submitted'].includes(pocketActivityStatus(row)))return row.activityLabel==='Prediction sale'?'Not sold':amount
   const incoming = row.direction === 'in' || ['refunded','reversed'].includes(pocketActivityStatus(row))
   return (incoming ? '+' : '\u2212') + amount
 }
