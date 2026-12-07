@@ -65,9 +65,11 @@ export default function usePocketPredictionValue({enabled=true,includeCash=true,
       }
       const positionValue=await positions().catch(()=>null)
       if(controller.signal.aborted)return
-      setValues(prev=>({address:owner,items:positionValue?.items,positions:positionValue?.usd??null,openPnl:positionValue?.openPnl??null,cash:prev?.address===owner?prev.cash:cashRead.balance??null,cashLoading:prev?.address===owner?prev.cashLoading:undefined,cashFailed:prev?.address===owner?prev.cashFailed:false,positionsLoading:false,positionsFailed:positionValue===null}))
+      setValues(prev=>{const last=prev?.address===owner?prev:undefined;return {address:owner,items:positionValue?positionValue.items:last?.items,positions:positionValue?positionValue.usd:last?.positions,openPnl:positionValue?positionValue.openPnl:last?.openPnl,cash:prev?.address===owner?prev.cash:cashRead.balance??null,cashLoading:prev?.address===owner?prev.cashLoading:undefined,cashFailed:prev?.address===owner?prev.cashFailed:false,positionsLoading:false,positionsFailed:positionValue===null}})
       busy=false
-      if(!document.hidden)timer=setTimeout(()=>refresh(true),refreshMs)
+      const hasOpenPosition=Boolean(positionValue?.items.some(item=>Number(item.size)>0))
+      const nextRefresh=hasOpenPosition?Math.min(refreshMs,5000):refreshMs
+      if(!document.hidden)timer=setTimeout(()=>refresh(true),nextRefresh)
     }
     refreshPositions.current=()=>{void refresh(false)}
     refreshCash.current=()=>{cashRead.lastAttempt=0;if(busy||cashBusy){clearTimeout(timer);timer=setTimeout(()=>void refresh(true,true),750)}else void refresh(true,true)}

@@ -24,7 +24,8 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
 
   const raw = record.metadata.signedTransaction, hash = record.metadata.txHash
   const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string, filledInputUnits?:string) => {
-    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{})}})
+    const partialFill=Boolean(filledInputUnits&&q.inputUnits&&BigInt(filledInputUnits)<BigInt(q.inputUnits))
+    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{}),...(partialFill?{partialFill:'true'}:{})}})
     return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true'}
   }
   const reconcileAsyncSale = async () => {
@@ -62,25 +63,24 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
         if ((q.direction || 'buy') === 'sell' && q.executionMode === 'async') {
           return reconcileAsyncSale()
         }
-        if ((q.direction||'buy') === 'sell' && q.executionMode === 'sync') {
-          const tx=await rpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null)
-          if(!tx?.meta||!q.inputMint||!q.outputMint||!q.inputUnits||!(q.minimumOutputUnits||q.minimumOutcomeUnits))return {status:'pending',txHash:hash}
-          const ownedAmount=(entries:typeof tx.meta.preTokenBalances,mint:string):bigint|null=>{
-            if(!entries)return null
-            const matching=entries.filter(entry=>entry.mint===mint&&entry.owner===wallet.toBase58())
-            if(!matching.length)return 0n
-            try{let total=0n;for(const entry of matching)total+=BigInt(entry.uiTokenAmount.amount);return total}catch{return null}
-          }
-          const inputBefore=ownedAmount(tx.meta.preTokenBalances,q.inputMint)
-          const inputAfter=ownedAmount(tx.meta.postTokenBalances,q.inputMint)
-          const outputBefore=ownedAmount(tx.meta.preTokenBalances,q.outputMint)
-          const outputAfter=ownedAmount(tx.meta.postTokenBalances,q.outputMint)
-          if(inputBefore===null||inputAfter===null||outputBefore===null||outputAfter===null)return {status:'pending',txHash:hash}
-          const sold=inputBefore-inputAfter,received=outputAfter-outputBefore
-          if(sold!==BigInt(q.inputUnits)||received<BigInt(q.minimumOutputUnits||q.minimumOutcomeUnits))return {status:'pending',txHash:hash}
-          return finish('completed',received.toString(),sold.toString())
+        const tx=await rpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null)
+        if(!tx?.meta||!q.inputMint||!q.outputMint||!q.inputUnits||!(q.minimumOutputUnits||q.minimumOutcomeUnits))return {status:'pending',txHash:hash}
+        const ownedAmount=(entries:typeof tx.meta.preTokenBalances,mint:string):bigint|null=>{
+          if(!entries)return null
+          const matching=entries.filter(entry=>entry.mint===mint&&entry.owner===wallet.toBase58())
+          if(!matching.length)return 0n
+          try{let total=0n;for(const entry of matching)total+=BigInt(entry.uiTokenAmount.amount);return total}catch{return null}
         }
-        return finish('completed', q.outputUnits || q.outcomeUnits)
+        const inputBefore=ownedAmount(tx.meta.preTokenBalances,q.inputMint)
+        const inputAfter=ownedAmount(tx.meta.postTokenBalances,q.inputMint)
+        const outputBefore=ownedAmount(tx.meta.preTokenBalances,q.outputMint)
+        const outputAfter=ownedAmount(tx.meta.postTokenBalances,q.outputMint)
+        if(inputBefore===null||inputAfter===null||outputBefore===null||outputAfter===null)return {status:'pending',txHash:hash}
+        const filledInput=inputBefore-inputAfter,received=outputAfter-outputBefore
+        const requestedInput=BigInt(q.inputUnits)
+        const minimumOutput=BigInt(q.minimumOutputUnits||q.minimumOutcomeUnits)
+        if(filledInput<=0n||filledInput>requestedInput||received<=0n||received*requestedInput<minimumOutput*filledInput)return {status:'pending',txHash:hash}
+        return finish('completed',received.toString(),filledInput.toString())
       }
       return {status: 'pending', txHash: hash}
     }

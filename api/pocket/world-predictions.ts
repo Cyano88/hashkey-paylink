@@ -275,33 +275,45 @@ export async function worldOpenPositionValue(wallet: string, orders:WorldOrderBa
   // Portfolio rows should not wait for a separate paginated market-catalog read.
   // Use only the short-lived catalog cache for the optional "Open market" action.
   const activeTickers=activeMarketTickersFromCache()
-  const basis=new Map<string,{spent:bigint;outcome:bigint;valid:boolean}>()
-  for(const order of [...orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))){
+  type Basis={spent:bigint;outcome:bigint;valid:boolean}
+  const confirmedBasis=new Map<string,Basis>()
+  const candidateBasis=new Map<string,Basis>()
+  const applyOrder=(basis:Map<string,Basis>,order:WorldOrderBasis)=>{
     const m=order.metadata
-    if(order.status!=='completed'||m?.network!=='solana'||m.walletAddress!==key.toBase58()||!m.ticker||!m.side||!m.amount||!/^\d+$/.test(m.amount))continue
+    if(m?.network!=='solana'||m.walletAddress!==key.toBase58()||!m.ticker||!m.side||!m.amount||!/^\d+$/.test(m.amount))return
     const side=m.side==='up'?'yes':m.side==='down'?'no':m.side
-    if(side!=='yes'&&side!=='no')continue
+    if(side!=='yes'&&side!=='no')return
     const k=m.ticker+':'+side,previous=basis.get(k)||{spent:0n,outcome:0n,valid:true}
     if(m.direction==='sell'){
       const sold=String(m.filledInputUnits||m.amount)
-      if(!/^\d+$/.test(sold)||BigInt(sold)>previous.outcome){basis.set(k,{spent:0n,outcome:0n,valid:false});continue}
+      if(!/^\d+$/.test(sold)||BigInt(sold)>previous.outcome){basis.set(k,{spent:0n,outcome:0n,valid:false});return}
       const removed=previous.outcome===0n?0n:previous.spent*BigInt(sold)/previous.outcome
       basis.set(k,{spent:previous.spent-removed,outcome:previous.outcome-BigInt(sold),valid:previous.valid})
-      continue
+      return
     }
-    const receivedUnits=m.amountOut||m.outcomeUnits
-    if(!receivedUnits||!/^\d+$/.test(receivedUnits))continue
-    basis.set(k,{spent:previous.spent+BigInt(m.amount),outcome:previous.outcome+BigInt(receivedUnits),valid:previous.valid})
+    const receivedUnits=m.amountOut||m.outcomeUnits||m.outputUnits
+    const spentUnits=m.filledInputUnits||m.amount
+    if(!receivedUnits||!/^\d+$/.test(receivedUnits)||!/^\d+$/.test(spentUnits))return
+    basis.set(k,{spent:previous.spent+BigInt(spentUnits),outcome:previous.outcome+BigInt(receivedUnits),valid:previous.valid})
+  }
+  const ordered=[...orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))
+  for(const order of ordered){
+    if(order.status==='completed')applyOrder(confirmedBasis,order)
+    if(order.status==='completed'||(order.status==='submitted'&&order.metadata?.txHash&&order.metadata?.signedTransaction))applyOrder(candidateBasis,order)
+  }
+  const matchingCost=(basis:Map<string,Basis>,bucket:string,held:bigint[])=>{
+    const tracked=basis.get(bucket)
+    return tracked?.valid&&held.includes(tracked.outcome)?tracked.spent:null
   }
   const items=positions.map(position=>{
     const side=String(position.outcome||'').toLowerCase()
     const key=String(position.marketTicker||'')+':'+side
-    const tracked=basis.get(key)
     const held=unitCandidates(position.size)
-    const basisMatches=Boolean(tracked?.valid&&held.includes(tracked.outcome))
+    const costUnits=matchingCost(confirmedBasis,key,held)??matchingCost(candidateBasis,key,held)
     const usd=position.settlementMint===settlementMint?worldDollars(position.marketValueUsd):null
-    const costUsd=basisMatches&&tracked?Number(tracked.spent)/1e6:null
-    return {id:position.outcomeMint,ticker:position.marketTicker,size:position.size,title:position.marketTitle,side,usd,costUsd,pnlUsd:usd!==null&&costUsd!==null?usd-costUsd:null,sellable:activeTickers.has(String(position.marketTicker||''))}
+    const costUsd=costUnits!==null?Number(costUnits)/1e6:null
+    const pnlUsd=usd!==null&&costUsd!==null?Math.round((usd-costUsd)*1e6)/1e6:null
+    return {id:position.outcomeMint,ticker:position.marketTicker,size:position.size,title:position.marketTitle,side,usd,costUsd,pnlUsd,sellable:activeTickers.has(String(position.marketTicker||''))}
   })
   const valueUsd=items.every(p=>p.usd!==null)?items.reduce((sum,p)=>sum+p.usd!,0):null
   const pnlUsd=items.every(p=>p.pnlUsd!==null)?items.reduce((sum,p)=>sum+p.pnlUsd!,0):null
