@@ -103,10 +103,12 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     const marketName=assetCode?predictionAssetNames[assetCode]:'Market'
     const marketDuration=predictionDurationLabel(m.series,m.ticker)
     const marketLabel=marketName+' '+sideLabel+(marketDuration?' · '+marketDuration:'')
-    const amount=displayTokenUnits(selling?(m.filledInputUnits||m.amount):m.amount)
+    const buyPartial=record.status==='completed'&&!selling&&m.partialFill==='true'&&Boolean(m.filledInputUnits)
+    const amount=displayTokenUnits(selling?(m.filledInputUnits||m.amount):(buyPartial?m.filledInputUnits:m.amount))
     if(!amount)return undefined
-    const receivedAmount=displayTokenUnits(selling?m.amountOut:m.outcomeUnits)
-    return {eventId:'pocket-world-order:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:(selling?'Position sold · ':'')+marketLabel,amount,assetSymbol:selling?marketName+' '+sideLabel:'USDC',predictionTicker:m.ticker,predictionSide:m.side==='up'?'up':'down',...(record.status==='completed'&&selling&&receivedAmount?{receivedAmount,destinationAsset:'CASH'}:{}),...(record.status==='completed'&&!selling&&receivedAmount?{receivedAmount,destinationAsset:marketName+' '+sideLabel}:{}),ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'prediction-order',contextLabel:marketLabel,settlementType:'prediction_order',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:selling?'Prediction sale':'Prediction placed',direction:'out',destination:selling?'Pocket CASH':'World'}
+    const requestedAmount=buyPartial?displayTokenUnits(m.amount):undefined
+    const receivedAmount=displayTokenUnits(selling?m.amountOut:(m.amountOut||m.outcomeUnits))
+    return {eventId:'pocket-world-order:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:(selling?'Position sold · ':'')+marketLabel,amount,...(requestedAmount?{requestedAmount}:{}),assetSymbol:selling?marketName+' '+sideLabel:'USDC',predictionTicker:m.ticker,predictionSide:m.side==='up'?'up':'down',...(m.failureReason?{failureReason:m.failureReason}:{}),...(record.status==='completed'&&selling&&receivedAmount?{receivedAmount,destinationAsset:'CASH'}:{}),...(record.status==='completed'&&!selling&&receivedAmount?{receivedAmount,destinationAsset:marketName+' '+sideLabel}:{}),ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'prediction-order',contextLabel:marketLabel,settlementType:'prediction_order',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:selling?'Prediction sale':'Prediction placed',direction:'out',destination:selling?'Pocket CASH':'World'}
   }
   if(record.action==='wallet.world-cash-withdrawal'&&record.metadata){
     const m=record.metadata

@@ -209,6 +209,7 @@ export type PocketActivityRow = {
   serviceFeeAsset?: string
   feeAmount?: string
   amount: string
+  requestedAmount?: string
   ts: number
   statusUpdatedAt?: number
   source?: string
@@ -673,6 +674,7 @@ export function isPocketActivityRow(value: unknown): value is PocketActivityRow 
     && (value.marketplaceDebitAmount === undefined || typeof value.marketplaceDebitAmount === 'string' && /^\d{1,18}(?:\.\d{1,6})?$/.test(value.marketplaceDebitAmount))
     && (value.marketplaceBankFees === undefined || validMarketplaceBankFees(value.marketplaceBankFees))
     && (value.feeAmount === undefined || typeof value.feeAmount === 'string' && /^\d{1,78}(?:\.\d{1,18})?$/.test(value.feeAmount))
+    && (value.requestedAmount === undefined || typeof value.requestedAmount === 'string' && /^\d{1,78}(?:\.\d{1,18})?$/.test(value.requestedAmount))
     && (value.bridgeSettlementPending === undefined || typeof value.bridgeSettlementPending === 'boolean')
     && (value.handoffVerified === undefined || typeof value.handoffVerified === 'boolean')
     && isOptionalBoundedString(value.bankSettlementStatus, 80)
