@@ -5,6 +5,7 @@ import type { PocketActivityRow } from '../models/pocketActivity'
 import { isOutgoingPosPurchase, isIncomingPosPayment } from '../lib/pocketPurchaseKind'
 import { pocketActivityStatus } from '../lib/pocketReceipt'
 import PocketPredictionAssetIcon from './PocketPredictionAssetIcon'
+import PocketBitcoinMonochromeIcon from './PocketBitcoinMonochromeIcon'
 
 // Match the filled receipt artwork and monochrome treatment.
 function UsdcActivityLogo({ className }: { className?: string }) {
@@ -27,6 +28,7 @@ export function pocketActivityIcon(row: PocketActivityRow) {
       return createElement(PocketPredictionAssetIcon, {asset, size: 36, className})
     }
   }
+  if(source==='wallet-withdrawal'&&/prediction/i.test((row.contextLabel||'')+' '+(row.activityLabel||'')))return PocketBitcoinMonochromeIcon
   if (source === 'esim') return Wifi
   if (isOutgoingPosPurchase(row)) return Store
   if (source === 'bills') return ({ airtime: Phone, data: Wifi, tv: Tv, electricity: Lightbulb })[row.billCategory!] || Receipt

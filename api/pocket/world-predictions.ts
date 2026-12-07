@@ -316,7 +316,7 @@ export async function worldRecentActivity(wallet:string,orders:WorldOrderBasis[]
   const normalized=activity.map((row:any)=>{
     const side=String(row.side||'')
     const match=side.match(/^(buy|sell|redeem|burn)_(yes|no)$/)
-    return {id:String(row.signature||'')+':'+String(row.eventIndex??''),title:String(row.marketTitle||'Prediction market'),ticker:String(row.marketTicker||row.ticker||''),side,time:Number(row.blockTimestamp)||undefined,usd:row.settlementMint===settlementMint?worldDollars(row.totalUsd):null,result:match?.[1]==='redeem'?'won' as const:match?.[1]==='burn'?'lost' as const:undefined,outcome:match?.[2]||'',kind:match?.[1]||''}
+    return {id:String(row.signature||'')+':'+String(row.eventIndex??''),txHash:String(row.signature||''),title:String(row.marketTitle||'Prediction market'),ticker:String(row.marketTicker||row.ticker||''),side,time:Number(row.blockTimestamp)||undefined,usd:row.settlementMint===settlementMint?worldDollars(row.totalUsd):null,result:match?.[1]==='redeem'?'won' as const:match?.[1]==='burn'?'lost' as const:undefined,outcome:match?.[2]||'',kind:match?.[1]||'',status:match?.[1]==='redeem'||match?.[1]==='burn'?'settled':'completed'}
   })
   const settlements=new Map<string,{result:'won'|'lost';payout:number;proceeds:number;time?:number;row:typeof normalized[number]}>()
   for(const item of normalized){
@@ -341,7 +341,7 @@ export async function worldRecentActivity(wallet:string,orders:WorldOrderBasis[]
     emitted.add(bucket)
     const summary=settlements.get(bucket)!
     const cost=basis.get(bucket)
-    return [{id:summary.row.id,title:summary.row.title,side:summary.result,ticker:item.ticker,time:summary.time,usd:summary.payout||null,result:summary.result,pnlUsd:completeHistory&&typeof cost==='number'?Math.round((summary.payout+summary.proceeds-cost)*100)/100:null}]
+    return [{id:summary.row.id,txHash:summary.row.txHash,title:summary.row.title,side:summary.result,ticker:item.ticker,time:summary.time,usd:summary.payout||null,result:summary.result,status:'settled',pnlUsd:completeHistory&&typeof cost==='number'?Math.round((summary.payout+summary.proceeds-cost)*100)/100:null}]
   })
   const trades=normalized.filter(item=>(item.kind==='buy'||item.kind==='sell')&&item.ticker)
   const volumeUsd=completeHistory&&trades.every(item=>typeof item.usd==='number')?Math.round(trades.reduce((sum,item)=>sum+(item.usd||0),0)*100)/100:null

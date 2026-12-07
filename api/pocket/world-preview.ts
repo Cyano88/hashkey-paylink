@@ -104,10 +104,13 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
           if(now-last>=20_000){
             worldWithdrawalReconcileAt.set(pending.id,now)
             if(worldWithdrawalReconcileAt.size>256)worldWithdrawalReconcileAt.delete(worldWithdrawalReconcileAt.keys().next().value!)
-            void reconcileWorldCashWithdrawalRecord(pending).catch(()=>undefined)
+            try{
+              await reconcileWorldCashWithdrawalRecord(pending)
+              withdrawals=await listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')
+            }catch(error){console.warn('[world-cash-withdrawal] activity reconciliation failed',{recordId:pending.id,reason:error instanceof Error?error.message:'unknown'})}
           }
         }
-        const cashRows=withdrawals.filter(record=>record.metadata?.walletAddress===wallet&&!['cancelled','not_submitted'].includes(record.status)&&(Boolean(record.metadata?.txHash)||Boolean(record.metadata?.signedTransaction))).map(record=>{
+        const cashRows=withdrawals.filter(record=>record.metadata?.walletAddress===wallet&&record.status!=='cancelled'&&(Boolean(record.metadata?.txHash)||Boolean(record.metadata?.signedTransaction))).map(record=>{
           const amountUnits=String(record.metadata?.amount||''),outputUnits=String(record.metadata?.amountOut||'')
           const inputAmount=/^\d+$/.test(amountUnits)?String(Number(amountUnits)/1e6):undefined
           const receivedAmount=record.status==='completed'&&/^\d+$/.test(outputUnits)?String(Number(outputUnits)/1e6):undefined

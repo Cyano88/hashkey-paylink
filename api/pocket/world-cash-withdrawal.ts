@@ -22,6 +22,7 @@ const minAmount=500000n
 const ttl=25_000
 let mainnetCheckedAt=0
 let mainnetCheck:Promise<void>|undefined
+let publicStatusRpc:Connection|undefined
 
 type CashWithdrawalQuote={id:string;ownerId:string;walletId:string;walletAddress:string;inputUnits:string;outputUnits:string;minimumOutputUnits:string;reviewedTransaction:string;blockhash:string;lastValidBlockHeight:number;feeLamports:number;fundingLamports:number;availableSolLamports:number;issuedAt:number;expiresAt:number}
 function seal(q:CashWithdrawalQuote){const secret=process.env.POCKET_WORLD_QUOTE_SECRET||'';if(secret.length<32)throw Error('Withdrawal quote signing unavailable.');const payload=Buffer.from(JSON.stringify(q)).toString('base64url');return payload+'.'+createHmac('sha256',secret).update('pocket:world-cash-withdrawal:v1:'+payload).digest('base64url')}
@@ -186,10 +187,14 @@ async function reconcile(rpc:Connection,record:import('../circle-pocket-action-j
   }
   const tx=verifyNativeSolanaSwapSignature(q.reviewedTransaction,raw,q.walletAddress)
   if(bs58.encode(tx.signatures[0])!==hash)throw Error('Withdrawal signature mismatch.')
-  const status=(await rpc.getSignatureStatuses([hash],{searchTransactionHistory:true})).value[0]
+  let statusRpc=rpc,status:Awaited<ReturnType<Connection['getSignatureStatuses']>>['value'][number]|null=null,statusLookupSucceeded=false
+  try{status=(await rpc.getSignatureStatuses([hash],{searchTransactionHistory:true})).value[0]??null;statusLookupSucceeded=true}catch{}
+  if(!status){
+    try{publicStatusRpc??=new Connection('https://api.mainnet-beta.solana.com','confirmed');statusRpc=publicStatusRpc;status=(await statusRpc.getSignatureStatuses([hash],{searchTransactionHistory:true})).value[0]??null;statusLookupSucceeded=true}catch{}
+  }
   if(status?.err){const saved=await recordCirclePocketAction({...record,status:'failed'});return {status:saved.status,txHash:hash}}
   if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized'){
-    const receipt=await rpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null)
+    const receipt=await statusRpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null)||await (statusRpc===rpc?publicStatusRpc?.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null):rpc.getTransaction(hash,{commitment:'confirmed',maxSupportedTransactionVersion:0}).catch(()=>null))
     if(!receipt?.meta) return {status:'pending',txHash:hash}
     const owned=(rows:typeof receipt.meta.preTokenBalances,mint:string)=>{if(!rows)return 0n;return rows.filter(row=>row.mint===mint&&row.owner===q.walletAddress).reduce((sum,row)=>sum+BigInt(row.uiTokenAmount.amount),0n)}
     const cashSpent=owned(receipt.meta.preTokenBalances,cashMint)-owned(receipt.meta.postTokenBalances,cashMint)
@@ -198,8 +203,9 @@ async function reconcile(rpc:Connection,record:import('../circle-pocket-action-j
     const saved=await recordCirclePocketAction({...record,status:'completed',metadata:{...record.metadata,amountOut:received.toString()}})
     return {status:saved.status,txHash:hash,amountOut:received.toString()}
   }
-  const height=await rpc.getBlockHeight('confirmed').catch(()=>0)
-  if(height>q.lastValidBlockHeight&&Date.now()-record.updatedAt>60_000){const saved=await recordCirclePocketAction({...record,status:'not_submitted'});return {status:saved.status,txHash:hash}}
+  let height=await rpc.getBlockHeight('confirmed').catch(()=>-1)
+  if(height<=q.lastValidBlockHeight)height=await (publicStatusRpc??=new Connection('https://api.mainnet-beta.solana.com','confirmed')).getBlockHeight('confirmed').catch(()=>-1)
+  if(statusLookupSucceeded&&height>q.lastValidBlockHeight&&Date.now()-record.updatedAt>60_000){const saved=await recordCirclePocketAction({...record,status:'not_submitted',metadata:{...record.metadata,approvalOutcome:'signature_not_found_after_blockhash_expiry'}});return {status:saved.status,txHash:hash}}
   return {status:'pending',txHash:hash}
 }
 
