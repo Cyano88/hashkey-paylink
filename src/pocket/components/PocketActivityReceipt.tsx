@@ -7,6 +7,10 @@ import PocketBottomSheet from './PocketBottomSheet'
 import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketTransactionSheet from './PocketTransactionSheet'
 import PocketPoweredByWorld from './PocketPoweredByWorld'
+import PocketPredictionAssetIcon from './PocketPredictionAssetIcon'
+import PocketWorldCashIcon from './PocketWorldCashIcon'
+import PocketLocalEquivalent from './PocketLocalEquivalent'
+import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
 import type { PocketActivityRow } from '../models/pocketActivity'
 import { pocketActivityReceipt, pocketActivityStatus, pocketMovementTitle } from '../lib/pocketReceipt'
 
@@ -14,6 +18,7 @@ export default function PocketActivityReceipt({ row, onClose, onRefund, children
   const navigate=useNavigate(),location=useLocation()
   const [busy,setBusy] = useState(false)
   const [message,setMessage] = useState('')
+  const displayCurrency=usePocketDisplayCurrency()
   const receipt = pocketActivityReceipt(row, { allowPending: true })
   const refundId = row.source === 'bills' ? row.merchantId : undefined
   const statusValue=pocketActivityStatus(row)
@@ -25,16 +30,23 @@ export default function PocketActivityReceipt({ row, onClose, onRefund, children
     const transactionState=completed?'successful':failed?'failed':'pending'
     const statusLabel=predictionWithdrawal?(completed?'Cash withdrawn':failed?'Withdrawal failed':'Withdrawing'):(['settled','won','lost'].includes(statusValue)?'Settled':completed?'Prediction placed':failed?'Prediction not placed':'Processing')
     const title=predictionOrder?(row.contextLabel||'Prediction'): 'Cash withdrawal'
+    const amountNumber=Number(row.amount)
+    const amountLabel=Number.isFinite(amountNumber)?new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}).format(amountNumber):row.amount
+    const assetSource=row.predictionTicker||row.memo||row.contextLabel||''
+    const assetMatch=/(?:WX)?(BTC|ETH|SOL|XRP|HYPE)/i.exec(assetSource)
+    const predictionAsset=assetMatch?.[1]?.toUpperCase()||(/\bethereum\b/i.test(assetSource)?'ETH':/\bsolana\b/i.test(assetSource)?'SOL':/\bxrp|ripple\b/i.test(assetSource)?'XRP':/\bhyperliquid\b/i.test(assetSource)?'HYPE':'BTC')
+    const detailsHeroIcon=predictionOrder?<PocketPredictionAssetIcon asset={predictionAsset} size={56}/>:<PocketWorldCashIcon className="h-14 w-14"/>
+    const localEquivalent=Number.isFinite(amountNumber)?displayCurrency==='USDC'?<span className="mt-1 block min-h-4 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2}).format(amountNumber)}</span>:<PocketLocalEquivalent amount={amountNumber} asset="USDC" className="mt-1 min-h-4 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400"/>:null
+    const amountContent=predictionOrder?<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{amountLabel} USDC</span></span>{localEquivalent}</span>:<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><PocketWorldCashIcon className="h-5 w-5"/><span>{amountLabel} CASH</span></span>{localEquivalent}</span>
     const detailsRows:Array<[string,ReactNode]>=[
-      ...(predictionOrder?[['Paid with','USDC on Solana'] as [string,ReactNode]]:[]),
       ...(predictionWithdrawal?[['From','World balance'] as [string,ReactNode]]:[]),
-      ...(predictionWithdrawal&&row.receivedAmount&&row.destinationAsset?[['Received',row.receivedAmount+' '+row.destinationAsset] as [string,ReactNode]]:[]),
-      ...(predictionWithdrawal&&row.destination?[['To',row.destination] as [string,ReactNode]]:[]),
-      ...(predictionWithdrawal&&row.recipient?[['To',row.recipient] as [string,ReactNode]]:[]),
-      ['Status',statusLabel],['Network',row.chain==='solana'?'Solana':row.chain],['Date',new Date(row.ts).toLocaleString()],
+      ...(predictionWithdrawal&&row.receivedAmount&&row.destinationAsset?[['Received',<span className="inline-flex items-center justify-end gap-1.5">{row.destinationAsset.toUpperCase()==='USDC'&&<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/>}{row.receivedAmount+' '+row.destinationAsset}</span>] as [string,ReactNode]]:[]),
+      ...(predictionWithdrawal?[['To',row.destination||row.recipient||'Pocket Solana wallet'] as [string,ReactNode]]:[]),
+      ...(predictionWithdrawal&&row.feeAmount?[[ 'Network cost',row.feeAmount+' '+(row.feeAsset||'SOL')] as [string,ReactNode]]:[]),
+      ['Network',row.chain==='solana'?'Solana':row.chain],['Date',new Date(row.ts).toLocaleString()],
       ...(row.txHash?[['Transaction',row.txHash] as [string,ReactNode]]:[]),
     ]
-    return <PocketTransactionSheet title={title} state={transactionState} statusLabel={statusLabel} amount={pocketActivityAmount(row)} detailsRows={detailsRows} footer={<PocketPoweredByWorld compact/>} successHaptic={false} onDone={onClose}/>
+    return <PocketTransactionSheet title={title} detailsHeroIcon={detailsHeroIcon} state={transactionState} statusLabel={statusLabel} amountContent={amountContent} detailsRows={detailsRows} detailsReceipt detailsDoneLabel="Done" footer={<PocketPoweredByWorld compact/>} successHaptic={false} onDone={onClose}/>
   }
   const actions = <>{children}{row.source === 'esim' && <button type="button" className="pocket-cta-primary mt-4 w-full" onClick={() => { onClose(); navigate(POCKET_BASE_PATH + POCKET_ROUTES.esim + '?order=' + encodeURIComponent(row.eventId)) }}>View eSIM</button>}{row.source==='xpay'&&row.xpayCheckoutId&&/^xp_[0-9a-f-]{36}$/.test(row.xpayCheckoutId)&&['pending','failed'].includes(pocketActivityStatus(row))&&<button type="button" className="pocket-cta-primary mt-4 w-full" onClick={()=>{onClose();navigate('/xpay/checkout/'+row.xpayCheckoutId+'?bank='+encodeURIComponent(row.merchantId||'')+'&resume='+encodeURIComponent(row.eventId),{state:{xpayOrigin:location.pathname.includes('/xstocks/')?'xstocks':'stablecoins',xpayReturnTo:location.pathname}})}}>Continue payment</button>}{row.refundAction && refundId && <div className="py-3 text-center">
     <button type="button" disabled={busy} onClick={async () => {if (!onRefund) {onClose();navigate(POCKET_BASE_PATH + POCKET_ROUTES.billsActivity);return}setBusy(true);setMessage('');try{await onRefund(refundId)}catch(error){setMessage(error instanceof Error ? error.message : 'Refund status is unavailable.')}finally{setBusy(false)}}} className="pocket-cta-primary px-5">{busy ? 'Checking refund' : !onRefund ? 'Manage refund' : row.refundAction === 'claim' ? 'Claim refund' : 'Check refund'}</button>

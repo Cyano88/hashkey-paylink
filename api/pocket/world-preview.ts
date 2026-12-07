@@ -2,7 +2,10 @@ import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTrans
 import type {Request, Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
+import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
 import {cryptoMarketCards, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+
+const worldWithdrawalReconcileAt=new Map<string,number>()
 
 export async function worldPreview(query: Request['query']) {
   const series=query.series??'WXBTC60M'
@@ -93,8 +96,25 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
       if(typeof wallet!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet))return res.sendStatus(400)
       const orders=await listCirclePocketActions(owner.userId,500,'wallet.world-order')
       if(req.query.view==='activity'){
-        const [history,withdrawals]=await Promise.all([worldRecentActivity(wallet,orders),listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')])
-        const cashRows=withdrawals.filter(record=>record.metadata?.walletAddress===wallet&&!['cancelled','not_submitted'].includes(record.status)&&(Boolean(record.metadata?.txHash)||Boolean(record.metadata?.signedTransaction))).map(record=>({id:'withdrawal:'+record.id,title:'Cash withdrawal',ticker:'USDC',side:'withdraw',kind:'withdraw' as const,status:record.status,usd:record.status==='completed'&&record.metadata?.amountOut?Number(record.metadata.amountOut)/1e6:null,time:Math.floor(record.createdAt/1000)}))
+        const [history,initialWithdrawals]=await Promise.all([worldRecentActivity(wallet,orders),listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')])
+        let withdrawals=initialWithdrawals
+        const pending=withdrawals.find(record=>record.metadata?.walletAddress===wallet&&record.status==='submitted'&&typeof record.metadata?.txHash==='string')
+        if(pending){
+          const now=Date.now(),last=worldWithdrawalReconcileAt.get(pending.id)||0
+          if(now-last>=20_000){
+            worldWithdrawalReconcileAt.set(pending.id,now)
+            if(worldWithdrawalReconcileAt.size>256)worldWithdrawalReconcileAt.delete(worldWithdrawalReconcileAt.keys().next().value!)
+            await reconcileWorldCashWithdrawalRecord(pending).catch(()=>undefined)
+            withdrawals=await listCirclePocketActions(owner.userId,100,'wallet.world-cash-withdrawal')
+          }
+        }
+        const cashRows=withdrawals.filter(record=>record.metadata?.walletAddress===wallet&&!['cancelled','not_submitted'].includes(record.status)&&(Boolean(record.metadata?.txHash)||Boolean(record.metadata?.signedTransaction))).map(record=>{
+          const amountUnits=String(record.metadata?.amount||''),outputUnits=String(record.metadata?.amountOut||'')
+          const inputAmount=/^\d+$/.test(amountUnits)?String(Number(amountUnits)/1e6):undefined
+          const receivedAmount=record.status==='completed'&&/^\d+$/.test(outputUnits)?String(Number(outputUnits)/1e6):undefined
+          const feeLamports=Number(record.metadata?.feeLamports||0)+Number(record.metadata?.fundingLamports||0)
+          return {id:'withdrawal:'+record.id,title:'Cash withdrawal',ticker:'USDC',side:'withdraw',kind:'withdraw' as const,status:record.status,usd:receivedAmount?Number(receivedAmount):null,time:Math.floor(record.createdAt/1000),amount:inputAmount,receivedAmount,destinationAsset:'USDC',destination:'Pocket Solana wallet',chain:'solana',txHash:typeof record.metadata?.txHash==='string'?record.metadata.txHash:undefined,feeAmount:Number.isFinite(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(8):undefined,feeAsset:'SOL',contextLabel:'Prediction cash withdrawal',activityLabel:'Prediction cash withdrawal'}
+        })
         return res.json({...history,items:[...cashRows,...history.items].sort((a,b)=>(b.time||0)-(a.time||0))})
       }
       return res.json(await worldOpenPositionValue(wallet,orders))

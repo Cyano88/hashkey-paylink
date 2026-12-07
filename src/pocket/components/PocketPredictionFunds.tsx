@@ -12,6 +12,9 @@ import PocketAmountShimmer from './PocketAmountShimmer'
 import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketPredictionCashWithdrawal from './PocketPredictionCashWithdrawal'
 import PocketPredictionAssetIcon from './PocketPredictionAssetIcon'
+import PocketActivityReceipt from './PocketActivityReceipt'
+import PocketWorldCashIcon from './PocketWorldCashIcon'
+import type {PocketActivityRow} from '../models/pocketActivity'
 import {PocketPredictionListSkeleton} from './PocketPredictionLoading'
 import {PocketSkeletonBar} from './PocketContentSkeletons'
 import {assetNames,durationLabel} from './PocketMarketCards'
@@ -37,6 +40,7 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
   const [result,setResult]=useState<{owner:string;items:PredictionRow[]|null;status:'loading'|'loaded'|'error';completeHistory?:boolean;volumeUsd?:number|null;marketsTraded?:number|null;realizedPnlUsd?:number|null}>()
   const [receive,setReceive]=useState(false)
   const [withdraw,setWithdraw]=useState(false)
+  const [selectedReceipt,setSelectedReceipt]=useState<PocketActivityRow|null>(null)
   const [copyState,setCopyState]=useState('')
   useEffect(()=>{
     if(!address)return
@@ -96,6 +100,18 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
     if(kind==='sell'||kind==='withdraw')return '+'+money(Math.abs(item.usd))
     return money(item.usd)
   }
+  function receiptRow(item:PredictionRow):PocketActivityRow{
+    const kind=item.kind||String(item.side||'').split('_')[0]
+    const withdrawal=kind==='withdraw'
+    return {
+      eventId:item.id,txHash:item.txHash||'',chain:item.chain||'solana',payer:'',memo:item.ticker||item.title||'',
+      amount:item.amount??(typeof item.usd==='number'?String(item.usd):'0'),ts:(item.time||Math.floor(Date.now()/1000))*1000,
+      source:withdrawal?'wallet-withdrawal':'prediction-order',contextLabel:withdrawal?'Prediction cash withdrawal':marketLabel(item),
+      activityLabel:withdrawal?'Prediction cash withdrawal':marketLabel(item),paycrestStatus:item.status||'pending',direction:'out',
+      receivedAmount:item.receivedAmount,destinationAsset:item.destinationAsset,destination:item.destination||'Pocket Solana wallet',
+      feeAmount:item.feeAmount,feeAsset:item.feeAsset,
+    }
+  }
   async function copy(){if(address)try{await navigator.clipboard.writeText(address);setCopyState('Copied')}catch{setCopyState('Could not copy address')}}
   return <section className="space-y-5">
     <div><p className="text-sm text-gray-600 dark:text-gray-400">Portfolio value</p><div className="flex items-center gap-2"><p className="text-3xl font-semibold tracking-tight tabular-nums">{value.total===null&&(!resolved||positions===undefined||cash===undefined)&&visible?<PocketAmountShimmer/>:amount(value.total)}</p>
@@ -117,8 +133,9 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
       const pnlTone=typeof item.pnlUsd==='number'&&item.pnlUsd>0?'text-[#008858] dark:text-[#00df91]':typeof item.pnlUsd==='number'&&item.pnlUsd<0?'text-[#c6324c] dark:text-[#ff6680]':''
       const withdrawalTone=item.status==='completed'?'text-emerald-700 dark:text-emerald-300':item.status==='failed'?'text-rose-700 dark:text-rose-300':'text-gray-500 dark:text-gray-400'
       const activityTone=item.result?resultTone:item.kind==='withdraw'?withdrawalTone:(item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone)
-      return <li key={item.id} className="flex min-h-[76px] items-center justify-between gap-3 py-3"><div className="flex min-w-0 items-center gap-3"><PocketPredictionAssetIcon asset={marketAsset(item.ticker)} size={36}/><div className="min-w-0"><p className="truncate text-sm font-semibold">{marketLabel(item)}</p><p className={'text-xs '+(activityTone||'text-gray-500 dark:text-gray-400')}>{action}{activity&&item.time?' · '+new Date(item.time*1000).toLocaleDateString():''}</p>{!activity&&item.sellable&&item.ticker&&<button type="button" className="mt-1 min-h-9 text-xs font-semibold text-blue-700 dark:text-blue-300" onClick={()=>onOpenPosition(item.ticker!)}>Open market</button>}</div></div><span className={'shrink-0 text-right text-sm font-semibold tabular-nums '+(activity?(item.result?resultTone:item.kind==='withdraw'?withdrawalTone:item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone):pnlTone||'text-gray-950 dark:text-white')}>{value}</span></li>
+      return <li key={item.id} className="flex min-h-[76px] items-center justify-between gap-3 py-3" role={activity?'button':undefined} tabIndex={activity?0:undefined} aria-label={activity?'View receipt for '+marketLabel(item):undefined} onClick={activity?()=>setSelectedReceipt(receiptRow(item)):undefined} onKeyDown={activity?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedReceipt(receiptRow(item))}}:undefined}><div className="flex min-w-0 items-center gap-3">{activity&&(item.kind==='withdraw'||item.side.startsWith('withdraw'))?<PocketWorldCashIcon className="h-9 w-9 shrink-0 text-gray-600 dark:text-gray-300"/>:<PocketPredictionAssetIcon asset={marketAsset(item.ticker)} size={36}/>}<div className="min-w-0"><p className="truncate text-sm font-semibold">{marketLabel(item)}</p><p className={'text-xs '+(activityTone||'text-gray-500 dark:text-gray-400')}>{action}{activity&&item.time?' · '+new Date(item.time*1000).toLocaleDateString():''}</p>{!activity&&item.sellable&&item.ticker&&<button type="button" className="mt-1 min-h-9 text-xs font-semibold text-blue-700 dark:text-blue-300" onClick={()=>onOpenPosition(item.ticker!)}>Open market</button>}</div></div><span className={'shrink-0 text-right text-sm font-semibold tabular-nums '+(activity?(item.result?resultTone:item.kind==='withdraw'?withdrawalTone:item.kind==='buy'||item.side.startsWith('buy_')?'text-gray-950 dark:text-white':pnlTone):pnlTone||'text-gray-950 dark:text-white')}>{value}</span></li>
     })}</ul>:list?.length===0?<div className="py-6 text-center text-sm text-gray-500">{activity?'No recent activity':<><p>No open positions</p><button type="button" className="pocket-cta-secondary mt-4 w-full" onClick={onExploreMarkets}>Explore markets</button></>}</div>:missing?<div role="status" className="py-6 text-center text-sm text-gray-500">Couldn't load {activity?'activity.':'positions.'}<button type="button" className="ml-2 font-semibold text-gray-900 underline underline-offset-2 dark:text-white" onClick={()=>activity?window.dispatchEvent(new Event('pocket:prediction-refresh')):refreshPositions()}>Try again</button></div>:<PocketPredictionListSkeleton label={activity?'Loading activity':'Loading positions'}/>}
+    {selectedReceipt&&<PocketActivityReceipt row={selectedReceipt} onClose={()=>setSelectedReceipt(null)}/>}
     {receive&&address&&<PocketBottomSheet title="Deposit USDC" onClose={()=>{setReceive(false);setCopyState('')}}>
       <div className="text-center">
       <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-gray-100 px-3 py-2 text-xs font-semibold dark:bg-white/[0.06]"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>USDC on Solana</span></div>
@@ -128,6 +145,6 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
       {copyState&&copyState!=='Copied'&&<p role="status">{copyState}</p>}
       <button className="pocket-cta-primary mt-5 w-full" onClick={()=>void copy()}>{copyState==='Copied'?<CheckCheck className="h-4 w-4"/>:<Copy className="h-4 w-4"/>}{copyState==='Copied'?'Copied':'Copy deposit address'}</button></div>
     </PocketBottomSheet>}
-    {withdraw&&address&&getSolanaSession&&<PocketPredictionCashWithdrawal cashAvailable={cash||0} getAccessToken={identity.getAccessToken} getSolanaSession={getSolanaSession} onClose={()=>setWithdraw(false)} onComplete={()=>{window.dispatchEvent(new Event('pocket:prediction-refresh'))}}/>}
+    {withdraw&&address&&getSolanaSession&&<PocketPredictionCashWithdrawal cashAvailable={cash||0} getAccessToken={identity.getAccessToken} getSolanaSession={getSolanaSession} onClose={()=>{setWithdraw(false);window.dispatchEvent(new Event('pocket:prediction-refresh'))}} onComplete={()=>{window.dispatchEvent(new Event('pocket:prediction-refresh'))}}/>}
   </section>
 }

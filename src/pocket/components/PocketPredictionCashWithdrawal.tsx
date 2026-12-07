@@ -19,7 +19,7 @@ type Quote={inputUnits:string;outputUnits:string;minimumOutputUnits:string;feeLa
 type Props={cashAvailable:number;getAccessToken:()=>Promise<string|null>;getSolanaSession:()=>Promise<SolanaEmailSession>;onClose:()=>void;onComplete:()=>void}
 const asUnits=(value:string)=>{if(!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$/.test(value))return null;const [whole,fraction='']=value.split('.');try{return (BigInt(whole)*1_000_000n+BigInt((fraction+'000000').slice(0,6))).toString()}catch{return null}}
 const fromUnits=(value:string)=>{const n=BigInt(value);return (n/1_000_000n).toString()+'.'+(n%1_000_000n).toString().padStart(6,'0')}
-const formatUnits=(value:string)=>Number(fromUnits(value)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
+const formatUnits=(value:string)=>Number(fromUnits(value)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6})
 const formatCashInput=(value:string)=>Number(value||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
 
 export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessToken,getSolanaSession,onClose,onComplete}:Props){
@@ -66,8 +66,9 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   const pollStatus=useCallback(async()=>{
     if(!quoteToken)return
     setPhase('processing');setError('')
-    for(let i=0;i<30&&mounted.current;i++){
-      if(i>0)await new Promise(resolve=>setTimeout(resolve,2000))
+    const delays=[1000,2000,4000,8000,12000]
+    for(let i=0;i<delays.length&&mounted.current;i++){
+      await new Promise(resolve=>setTimeout(resolve,delays[i]))
       let state:any
       try{state=await api({action:'status',quoteToken})}catch{continue}
       if(state.status==='completed'){finish({txHash:state.txHash,amountOut:state.amountOut});return}

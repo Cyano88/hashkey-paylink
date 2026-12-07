@@ -3,7 +3,7 @@ import usePocketIdentity from './usePocketIdentity'
 import usePocketWallets from './usePocketWallets'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 
-export type PredictionRow={ticker?:string;size?:string;id:string;title:string;side:string;outcome?:string;kind?:'buy'|'sell'|'redeem'|'burn'|'withdraw';status?:string;usd:number|null;costUsd?:number|null;pnlUsd?:number|null;sellable?:boolean;result?:'won'|'lost';time?:number}
+export type PredictionRow={ticker?:string;size?:string;id:string;title:string;side:string;outcome?:string;kind?:'buy'|'sell'|'redeem'|'burn'|'withdraw';status?:string;usd:number|null;costUsd?:number|null;pnlUsd?:number|null;sellable?:boolean;result?:'won'|'lost';time?:number;amount?:string;receivedAmount?:string;destinationAsset?:string;destination?:string;chain?:string;txHash?:string;feeAmount?:string;feeAsset?:string}
 type Values={items?:PredictionRow[];address:string;positions?:number|null;openPnl?:number|null;cash?:number|null;cashLoading?:boolean;cashFailed?:boolean;positionsLoading?:boolean;positionsFailed?:boolean}
 type CashRead={balance?:number;lastAttempt:number;lastSuccess:number;failed:boolean}
 const cashReads=new Map<string,CashRead>()
