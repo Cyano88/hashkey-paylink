@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {formatUnits,getAddress,isAddress,parseUnits} from 'viem'
-import {POCKET_CELO} from '../src/pocket/lib/pocketCelo.js'
+import {formatUnits,getAddress,isAddress,parseUnits,type Hex} from 'viem'
+import {appendLoopsCeloTag} from './celo-attribution.js'
+import {POCKET_CELO,TEXTILE_CELO_REACTOR} from '../src/pocket/lib/pocketCelo.js'
 import {mutateDurableJson,readDurableJson} from './render-durable-store.js'
 import {verifiedPrivyUser} from './privy-circle-link.js'
 import {readBscWallet} from './pocket/bsc-wallet.js'
@@ -33,11 +34,11 @@ export async function requestTextileQuote(input:Input,request=fetch,key=process.
  const deadline=Math.min(Date.parse(q?.expiresAt),Date.parse(input.expiresAt))
  if(data?.status!=='quoted'||!/^rfq_[\w-]{1,96}$/.test(data.rfqId)||q?.taker?.toLowerCase()!==payer.toLowerCase()||q.buyAmount!==units||
     typeof q.takerPays!=='string'||!/^[1-9]\d{0,77}$/.test(q.takerPays)||!Number.isFinite(deadline)||deadline<=now()||
-    !isAddress(q.reactor)||!key&&!/^rfqc_[\w-]{1,256}$/.test(data.claimToken))throw Error('Payment price could not be verified.')
+    !isAddress(q.reactor)||getAddress(q.reactor)!==getAddress(TEXTILE_CELO_REACTOR)||!key&&!/^rfqc_[\w-]{1,256}$/.test(data.claimToken))throw Error('Payment price could not be verified.')
  const swap=data.transactions?.swap
  if(swap?.chainId!==POCKET_CELO.chainId||swap.to?.toLowerCase()!==q.reactor.toLowerCase()||swap.value!=='0'||typeof swap.data!=='string'||!/^0x(?:[a-f\d]{2}){4,}$/i.test(swap.data))throw Error('Could not verify the conversion instructions.')
  return {review:{orderId:input.orderId,rfqId:data.rfqId as string,payer,merchantCngn:input.amount,debitUsdt:formatUnits(BigInt(q.takerPays),USDT.decimals),expiresAt:new Date(deadline).toISOString()},
-  reactor:getAddress(q.reactor),swapData:swap.data as string,...(!key?{claimToken:data.claimToken as string}:{})}
+  reactor:getAddress(q.reactor),swapData:appendLoopsCeloTag(swap.data as Hex),...(!key?{claimToken:data.claimToken as string}:{})}
 }
 
 type Stored={lease?:string;until:number;quote?:Awaited<ReturnType<typeof requestTextileQuote>>}

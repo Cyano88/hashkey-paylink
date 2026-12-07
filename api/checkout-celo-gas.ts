@@ -1,5 +1,5 @@
 import {encodeFunctionData,erc20Abi,formatUnits,getAddress,parseUnits,type Hex} from 'viem'
-import {POCKET_CELO} from '../src/pocket/lib/pocketCelo.js'
+import {POCKET_CELO,TEXTILE_CELO_REACTOR} from '../src/pocket/lib/pocketCelo.js'
 import {readReviewedQuote} from './checkout-celo-quote.js'
 import {inboundBridgeClient} from './pocket/inbound-bridge-networks.js'
 import {estimatePrivyValueBatchGas,type XLayerCostRpc} from './pocket/xlayer-sponsored-cost.js'
@@ -9,7 +9,7 @@ type Order={id:string;amount:string;recipient:string;expiresAt:string}
 export function celoCheckoutCalls(order:Order,payer:string,firm:Firm,now:number){
  const review=firm.review
  if(order.id!==review.orderId||getAddress(payer)!==getAddress(review.payer)||order.amount!==review.merchantCngn||
-    getAddress(order.recipient)===getAddress(payer)||!(Date.parse(review.expiresAt)>now)||!(Date.parse(order.expiresAt)>now))throw Error('Refresh the payment price.')
+    getAddress(order.recipient)===getAddress(payer)||getAddress(firm.reactor)!==getAddress(TEXTILE_CELO_REACTOR)||!(Date.parse(review.expiresAt)>now)||!(Date.parse(order.expiresAt)>now))throw Error('Refresh the payment price.')
  const {USDT,cNGN}=POCKET_CELO.assets
  const debit=parseUnits(review.debitUsdt,USDT.decimals),credit=parseUnits(order.amount,cNGN.decimals)
  if(debit<=0n||credit<=0n)throw Error('Invalid payment amount.')

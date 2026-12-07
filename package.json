@@ -168,6 +168,7 @@
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.3",
     "@capgo/capacitor-native-biometric": "^8.4.14",
+    "@celo/attribution-tags": "^0.7.0",
     "@circle-fin/adapter-solana": "^1.6.3",
     "@circle-fin/bridge-kit": "^1.12.1",
     "@circle-fin/cli": "1.1.4",

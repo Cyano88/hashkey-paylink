@@ -117,7 +117,7 @@ console.log('PASS Celo order signature, concurrent competing claims, same-order 
 
 const {checkoutFillApproval}=await import('../api/merchant-credit-approval.ts')
 const {readTextileCheckoutFill}=await import('../api/textile-checkout-fill.ts')
-const {POCKET_CELO}=await import('../src/pocket/lib/pocketCelo.ts')
+const {POCKET_CELO,TEXTILE_CELO_REACTOR}=await import('../src/pocket/lib/pocketCelo.ts')
 const finalOrder=(await create('method-celo-filled-0002')).data.checkoutId
 const rec=store.sessions[finalOrder], payoutHash='0x'+'77'.repeat(32)
 const fill={rfqId:'rfq_example',swapHash:'0x'+'55'.repeat(32),debitUsdt:'1.475'}
@@ -160,7 +160,7 @@ console.log('PASS Lunchroom refuses a short merchant credit and displays the con
 
 const {reviewCeloQuote,requestTextileQuote}=await import('../api/checkout-celo-quote.ts')
 const testInput={orderId:finalOrder,payer:signer.address,amount:'2000',expiresAt:new Date(Date.now()+90000).toISOString()}
-const payload={status:'quoted',rfqId:'rfq_review',claimToken:'rfqc_fixture',quote:{reactor:merchant,taker:signer.address,buyAmount:'2000000000',takerPays:'1475000',expiresAt:new Date(Date.now()+45000).toISOString()},transactions:{swap:{chainId:42220,to:merchant,data:'0x01020304',value:'0'}}}
+const payload={status:'quoted',rfqId:'rfq_review',claimToken:'rfqc_fixture',quote:{reactor:TEXTILE_CELO_REACTOR,taker:signer.address,buyAmount:'2000000000',takerPays:'1475000',expiresAt:new Date(Date.now()+45000).toISOString()},transactions:{swap:{chainId:42220,to:TEXTILE_CELO_REACTOR,data:'0x01020304',value:'0'}}}
 let providerCalls=0, cache, retained
 const ask=async(input)=>requestTextileQuote(input,async(url,init)=>{
  providerCalls++
@@ -172,7 +172,7 @@ const quoteDeps={now:Date.now,request:ask,mutate:async(k,fn)=>(cache=fn(cache)),
 const preview=await reviewCeloQuote(testInput,quoteDeps)
 assert.equal(preview.debitUsdt,'1.475');assert.equal(preview.merchantCngn,'2000')
 assert.equal(preview.claimToken,undefined);assert.equal(preview.swapData,undefined)
-assert.equal(retained.claimToken,'rfqc_fixture')
+assert.equal(retained.claimToken,'rfqc_fixture');const {LOOPS_CELO_ATTRIBUTION_CODE}=await import('../api/celo-attribution.ts');const {fromDataSuffix}=await import('@celo/attribution-tags');assert.ok(fromDataSuffix(retained.swapData)?.codes.includes(LOOPS_CELO_ATTRIBUTION_CODE))
 assert.deepEqual(await reviewCeloQuote(testInput,quoteDeps),preview);assert.equal(providerCalls,1)
 await assert.rejects(requestTextileQuote(testInput,async()=>Response.json({data:{...payload,quote:{...payload.quote,buyAmount:'1999999999'}}}),''),/verified/)
 await assert.rejects(requestTextileQuote(testInput,async()=>new Response(null,{status:401}),''),{code:'wallet_proof_required'})
