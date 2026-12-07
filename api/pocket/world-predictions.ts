@@ -334,14 +334,14 @@ export async function worldRecentActivity(wallet:string,orders:WorldOrderBasis[]
     if(current)current.proceeds+=item.usd
   }
   const emitted=new Set<string>()
-  const items:Array<{id:string;title:string;side:string;time:number|undefined;usd:number|null;ticker?:string;result?:'won'|'lost';pnlUsd?:number|null}>=normalized.flatMap(item=>{
-    if(!item.result||!item.ticker||!item.outcome)return [{id:item.id,title:item.title,side:item.side,time:item.time,usd:item.usd}]
+  const items:Array<{id:string;title:string;side:string;outcome?:string;kind?:string;status?:string;time:number|undefined;usd:number|null;ticker?:string;txHash?:string;result?:'won'|'lost';pnlUsd?:number|null}>=normalized.flatMap(item=>{
+    if(!item.result||!item.ticker||!item.outcome)return [{id:item.id,title:item.title,side:item.side,outcome:item.outcome,kind:item.kind,status:item.status,time:item.time,usd:item.usd,ticker:item.ticker,txHash:item.txHash}]
     const bucket=item.ticker+':'+item.outcome
     if(emitted.has(bucket))return []
     emitted.add(bucket)
     const summary=settlements.get(bucket)!
     const cost=basis.get(bucket)
-    return [{id:summary.row.id,txHash:summary.row.txHash,title:summary.row.title,side:summary.result,ticker:item.ticker,time:summary.time,usd:summary.payout||null,result:summary.result,status:'settled',pnlUsd:completeHistory&&typeof cost==='number'?Math.round((summary.payout+summary.proceeds-cost)*100)/100:null}]
+    return [{id:summary.row.id,txHash:summary.row.txHash,title:summary.row.title,side:summary.result,outcome:summary.row.outcome,kind:summary.row.kind,status:'settled',ticker:item.ticker,time:summary.time,usd:summary.payout||null,result:summary.result,pnlUsd:completeHistory&&typeof cost==='number'?Math.round((summary.payout+summary.proceeds-cost)*100)/100:null}]
   })
   const trades=normalized.filter(item=>(item.kind==='buy'||item.kind==='sell')&&item.ticker)
   const volumeUsd=completeHistory&&trades.every(item=>typeof item.usd==='number')?Math.round(trades.reduce((sum,item)=>sum+(item.usd||0),0)*100)/100:null

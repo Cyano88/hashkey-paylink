@@ -22,11 +22,19 @@ import {Copy,CheckCheck,Eye,EyeOff} from './PocketIcons'
 import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 
 function marketLabel(item:PredictionRow){
-  const match=String(item.ticker||'').match(/^(?:WX)?(BTC|ETH|SOL|XRP|HYPE)(\d+)M/i)
-  if(!match)return item.title
+  const ticker=String(item.ticker||'')
+  const title=String(item.title||'').trim()
+  const tickerMatch=ticker.match(/^(?:WX)?(BTC|ETH|SOL|XRP|HYPE)(\d+)M/i)
+  const titleAsset=title.match(/\b(bitcoin|btc|ethereum|eth|solana|sol|xrp|hyperliquid|hype)\b/i)?.[1]?.toUpperCase()
+  const code=tickerMatch?.[1]?.toUpperCase()||({BITCOIN:'BTC',ETHEREUM:'ETH',SOLANA:'SOL',HYPERLIQUID:'HYPE'} as Record<string,string>)[titleAsset||'']||titleAsset
+  if(!code)return title||'Prediction'
   const outcome=String(item.outcome||item.side||'').toLowerCase()
-  const direction=/(?:yes|up)/.test(outcome)?'Up':/(?:no|down)/.test(outcome)?'Down':/\bdown\b/i.test(item.title)?'Down':/\bup\b/i.test(item.title)?'Up':''
-  return `${assetNames[match[1].toUpperCase()]||match[1]}${direction?' '+direction:''} · ${durationLabel(Number(match[2]))}`
+  const direction=/(?:^|_)(?:yes|up)(?:$|_)/.test(outcome)?'Up':/(?:^|_)(?:no|down)(?:$|_)/.test(outcome)?'Down':''
+  const durationFromTitle=title.match(/(?:next\s*)?(\d+)\s*(?:m|min|mins|minute|minutes)\b/i)
+  const hoursFromTitle=title.match(/(?:next\s*)?(\d+)\s*(?:h|hr|hrs|hour|hours)\b/i)
+  const minutes=Number(tickerMatch?.[2]||durationFromTitle?.[1]||(hoursFromTitle?Number(hoursFromTitle[1])*60:0))
+  const name=assetNames[code]||code
+  return `${name}${direction?' '+direction:''}${minutes>0?' · '+durationLabel(minutes):''}`
 }
 function marketAsset(ticker?:string){const value=String(ticker||'').toUpperCase();return value==='USDC'?'USDC':value.match(/^(?:WX)?(BTC|ETH|SOL|XRP|HYPE)/i)?.[1]?.toUpperCase()||'BTC'}
 export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,value,visible,toggle,getSolanaSession}:{onOpenPosition:(ticker:string)=>void;onExploreMarkets:()=>void;value:PredictionValue;visible:boolean;toggle:()=>void;getSolanaSession?:()=>Promise<SolanaEmailSession>}){
