@@ -16,6 +16,14 @@ export function pocketMoneyNotification(row:PocketActivityRow):PocketMoneyNotice
  const success=(bank?['settled','completed']:bill?['delivered']:['confirmed','completed','successful','success','settled','paid']).includes(state)
  if(!success&&!refunded&&!refundAvailable&&!failed)return null
  if(!row.txHash)return null
+ if(source==='wallet-withdrawal'&&/prediction/i.test((row.contextLabel||'')+' '+(row.activityLabel||''))){
+  const cashAmount=Number(row.amount).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+  const usdcAmount=row.receivedAmount&&Number.isFinite(Number(row.receivedAmount))?Number(row.receivedAmount).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4}):''
+  const eventId='pocket-payment:world-cash-withdrawal:'+row.eventId+':'+(failed?'failed':refunded?'refunded':'completed')
+  const title=failed?'Cash withdrawal failed':refunded?'Cash withdrawal reversed':'Cash withdrawn'
+  const body=failed?'Your World CASH withdrawal was not completed.':refunded?'Your World CASH withdrawal was reversed.':usdcAmount?`${cashAmount} CASH withdrawn; ${usdcAmount} USDC added to Pocket.`:`${cashAmount} CASH withdrawn to Pocket.`
+  return {eventId,title,body,path:'/activity?receipt='+encodeURIComponent(row.eventId),tag:'pocket-payment:world-cash-withdrawal:'+row.eventId,occurredAt:row.statusUpdatedAt||row.ts}
+ }
  if(source==='prediction-order'){
   const stake=predictionUsd(row.amount)
   const assetCode=/^WX(BTC|ETH|SOL|HYPE|XRP)/.exec(row.predictionTicker||'')?.[1]
