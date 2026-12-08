@@ -160,16 +160,18 @@ export default function PocketHomePage() {
     <PocketWalletUpdateCard key={email} notice={pocketWalletPreparationNotice(wallets.walletUpdate, wallets.wallets)} onReview={() => open(POCKET_ROUTES.profile + "?feature=wallet-setup")} />
 
 
-    <section className={`grid ${predictionTestMode?'grid-cols-2':'grid-cols-4'} gap-2`}>
+    <section className="grid grid-cols-4 gap-2">
       {(predictionTestMode?[
+        { label: 'Send', icon: <Send className="h-6 w-6" />, path: POCKET_ROUTES.transfer },
+        { label: 'Convert', icon: <ArrowLeftRight className="h-6 w-6" />, path: POCKET_ROUTES.swap, locked:true },
+        { label: 'Receive', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.receive },
         { label: 'Deposit', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.deposit },
-        { label: 'Predict the market', icon: <PocketBitcoinMonochromeIcon className="h-6 w-6" />, path: POCKET_ROUTES.predictions },
       ]:[
         { label: 'Send', icon: <Send className="h-6 w-6" />, path: POCKET_ROUTES.transfer },
         { label: 'Bills', icon: <Receipt className="h-6 w-6" />, path: POCKET_ROUTES.bills },
         { label: 'Convert', icon: <ArrowLeftRight className="h-6 w-6" />, path: POCKET_ROUTES.swap },
         { label: 'Receive', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.receive },
-      ]).map(item => <PocketHomeAction key={item.label} label={item.label} busy={item.path===POCKET_ROUTES.swap&&openingSwap} icon={item.icon} onClick={() => open(item.path)} />)}
+      ]).map(item => <PocketHomeAction key={item.label} label={item.label} locked={'locked' in item && item.locked===true} busy={item.path===POCKET_ROUTES.swap&&openingSwap} icon={item.icon} onClick={() => open(item.path)} />)}
     </section>
 
     <section className="pt-2">

@@ -19,7 +19,8 @@ export function pocketPredictionTestMode() {
   return !isPocketNativeRuntime()
     && typeof window !== 'undefined'
     && window.location.hostname.toLowerCase() === POCKET_HOSTNAME
-    && import.meta.env.VITE_POCKET_PREDICTION_TEST_MODE === 'true'
+    && import.meta.env.PROD
+    && import.meta.env.VITE_POCKET_PREDICTION_TEST_MODE !== 'false'
 }
 
 export function isPocketNativeRuntime() {

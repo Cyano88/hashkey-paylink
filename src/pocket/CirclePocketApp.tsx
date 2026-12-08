@@ -294,7 +294,7 @@ function PocketAccountApp({ account }: { account: string }) {
     navigate(`${POCKET_BASE_PATH}${POCKET_ROUTES.home}`, { replace: true })
   }, [landing, navigate, route])
 
-  const testRouteAllowed = route?.section === 'home' && (route.view === 'overview' || route.view === 'deposit')
+  const testRouteAllowed = route?.section === 'home' && (route.view === 'overview' || route.view === 'deposit' || route.view === 'transfer' || route.view === 'receive')
     || route?.section === 'services' && (route.view === 'overview' || route.view === 'predictions' || route.view === 'predictionFunds')
     || route?.section === 'profile' && route.view === 'details'
     || route?.section === 'activity'
