@@ -81,11 +81,8 @@ export async function worldPreview(query: Request['query']) {
 
 export default async function worldPreviewHandler(req: Request,res: Response) {
   res.setHeader('Cache-Control','private, no-store')
-  const owners = (process.env.POCKET_WORLD_PREVIEW_USERS || '').split(',').map(id=>id.trim()).filter(Boolean)
-  if (!owners.length) return res.sendStatus(404)
   try {
     const owner = await verifiedPrivyUser(req)
-    if (!owners.includes(owner.userId)) return res.sendStatus(404)
     if(req.query.view==='markets')return res.json({cards:await cryptoMarketCards()})
     if(req.query.view==='spot'){
       const asset=req.query.asset,open=Number(req.query.open),close=Number(req.query.close)
