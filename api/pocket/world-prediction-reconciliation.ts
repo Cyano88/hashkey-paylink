@@ -43,7 +43,7 @@ export async function reconcileWorldOrder(record: CirclePocketActionRecord, over
   const raw = record.metadata.signedTransaction, hash = record.metadata.txHash
   const finish = async (status: 'completed'|'failed'|'not_submitted', amountOut?: string, filledInputUnits?:string, failureReason?:string, actualFeeLamports?:number) => {
     const partialFill=Boolean(filledInputUnits&&q.inputUnits&&BigInt(filledInputUnits)<BigInt(q.inputUnits))
-    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{}),...(partialFill?{partialFill:'true'}:{}),...(failureReason?{failureReason}:{}),...(Number.isSafeInteger(actualFeeLamports)&&actualFeeLamports!>=0?{actualFeeLamports:String(actualFeeLamports)}:{})}})
+    const saved = await d.record({...record, status, metadata: {...record.metadata, ...(amountOut ? {amountOut} : {}),...(filledInputUnits?{filledInputUnits}:{}),...(partialFill?{partialFill:'true'}:{}),...(failureReason?{failureReason}:{}),...(Number.isSafeInteger(actualFeeLamports)&&actualFeeLamports!>=0?{actualFeeLamports:String(actualFeeLamports)}:{}),...(status==='not_submitted'?{approvalOutcome:'signature_not_found_after_blockhash_expiry'}:{})}})
     return {status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true', failureReason:saved.metadata?.failureReason,actualFeeLamports:saved.metadata?.actualFeeLamports}
   }
   const reconcileAsyncSale = async () => {

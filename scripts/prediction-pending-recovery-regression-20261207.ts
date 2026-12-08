@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import {Keypair,PublicKey,TransactionInstruction,TransactionMessage,VersionedTransaction} from '@solana/web3.js'
 import bs58 from 'bs58'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 
+for (const key of ['DATABASE_URL','POSTGRES_URL','RENDER','RENDER_SERVICE_ID','RENDER_EXTERNAL_URL']) delete process.env[key]
+const journalDir = await mkdtemp(join(tmpdir(),'world-order-journal-'))
+process.env.CIRCLE_POCKET_ACTION_STORE = join(journalDir,'actions.json')
 process.env.POCKET_WORLD_QUOTE_SECRET = process.env.POCKET_WORLD_QUOTE_SECRET || 'a'.repeat(48)
 process.env.POCKET_WORLD_ORDER_USERS = process.env.POCKET_WORLD_ORDER_USERS || 'owner-1'
 
 const {reconcileWorldOrder} = await import('../api/pocket/world-prediction-reconciliation.js')
 const {sealWorldOrder, WORLD_QUOTE_TTL_MS} = await import('../api/pocket/world-prediction-quote.js')
+const {recordCirclePocketAction} = await import('../api/circle-pocket-action-journal.js')
 const reconcileModule = await import('../api/pocket/reconciliation-worker.js')
 const {runPocketReconciliation} = reconcileModule
 
@@ -134,7 +141,21 @@ const results: string[] = []
   assert.equal(result.status, 'not_submitted', `dropped+expired must reach not_submitted, got ${result.status}`)
   assert.equal(writes.length, 1, 'exactly one durable write expected on terminal transition')
   assert.equal(writes[0]!.status, 'not_submitted', 'persisted status must be not_submitted')
+  assert.equal((writes[0]!.metadata as Record<string,string>).approvalOutcome, 'signature_not_found_after_blockhash_expiry', 'terminal transition must carry explicit chain-expiry evidence')
   results.push('PASS dropped+expired buy: reconcile returns not_submitted and persists it')
+}
+
+{
+  const {record} = makeFixture()
+  const submitted = await recordCirclePocketAction(record as any)
+  const unproven = await recordCirclePocketAction({...record, status:'not_submitted'} as any)
+  assert.equal(unproven.status, 'submitted', 'signed World order cannot be closed without expiry proof')
+  const expired = await recordCirclePocketAction({...record, status:'not_submitted', metadata:{...record.metadata, approvalOutcome:'signature_not_found_after_blockhash_expiry'}} as any)
+  assert.equal(expired.status, 'not_submitted', 'signed World order can close after explicit expiry proof')
+  const replay = await recordCirclePocketAction({...expired, status:'submitted'} as any)
+  assert.equal(replay.status, 'not_submitted', 'terminal not_submitted status cannot be revived by a replay')
+  assert.equal(submitted.status, 'submitted')
+  results.push('PASS World-order journal: requires expiry proof, allows canonical terminal transition, blocks replay revival')
 }
 
 // Case 2: RPC failure during reconcile - getSignatureStatuses throws -> record remains recoverable (no mutation, no terminal state)
@@ -270,3 +291,4 @@ const results: string[] = []
 
 for (const line of results) console.log(line)
 console.log(`PASS prediction-pending-recovery-regression-20261207: ${results.length} assertions`)
+await rm(journalDir,{recursive:true,force:true})

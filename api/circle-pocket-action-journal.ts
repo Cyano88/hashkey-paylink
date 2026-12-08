@@ -261,7 +261,10 @@ export async function recordCirclePocketAction(input: {
       const expiredWorldWithdrawalWithNoChainSignature = input.action === 'wallet.world-cash-withdrawal'
         && input.status === 'not_submitted'
         && input.metadata?.approvalOutcome === 'signature_not_found_after_blockhash_expiry'
-      if (['cancelled','not_submitted'].includes(input.status) && (existing.metadata?.txHash || existing.metadata?.signedTransaction) && !expiredWorldWithdrawalWithNoChainSignature) return existing
+      const expiredWorldOrderWithNoChainSignature = input.action === 'wallet.world-order'
+        && input.status === 'not_submitted'
+        && input.metadata?.approvalOutcome === 'signature_not_found_after_blockhash_expiry'
+      if (['cancelled','not_submitted'].includes(input.status) && (existing.metadata?.txHash || existing.metadata?.signedTransaction) && !expiredWorldWithdrawalWithNoChainSignature && !expiredWorldOrderWithNoChainSignature) return existing
       if (['cancelled','not_submitted'].includes(existing.status) && ['started','submitted'].includes(input.status)
         && (input.action === 'wallet.world-order' || input.action === 'wallet.world-cash-withdrawal' || !input.metadata?.txHash || input.metadata?.submissionClaim === 'true')) return existing
       if(['wallet.native-send','wallet.native-swap','wallet.bsc-swap','wallet.bsc-send','wallet.cash-conversion','wallet.world-order','wallet.world-cash-withdrawal'].includes(input.action)){
