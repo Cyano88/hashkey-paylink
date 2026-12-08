@@ -13,7 +13,6 @@ import { reconcileCircleEvmEmailWithdraw, resumeCircleEvmEmailWithdraw, type Cir
 import { validatePocketWithdrawal } from './pocketWithdrawalValidation'
 
 function sendError(reason: unknown, asset: 'USDC' | 'USDT' = 'USDC') {
-  if (String((reason as {code?: unknown})?.code) === '155509') return 'Sending is temporarily unavailable on this network. Please try another network or contact Pocket support.'
   const message = reason instanceof Error ? reason.message : 'Could not prepare this transfer.'
   return /transfer amount exceeds balance|insufficient.*funds|insufficient usd[ct]/i.test(message)
     ? `Insufficient ${asset} to cover the amount and fees. Try a lower amount.` : message

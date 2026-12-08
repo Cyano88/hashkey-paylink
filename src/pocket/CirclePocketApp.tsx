@@ -108,7 +108,13 @@ function PocketAccountApp({ account }: { account: string }) {
   const route = useMemo(() => landing ? null : resolvePocketRoute(relativePath), [landing, relativePath])
   const stocks = route?.section === 'xstocks'
   const predictionTestMode = pocketPredictionTestMode()
-  const [previewAccepted,setPreviewAccepted]=useState(false)
+  const [previewAccepted,setPreviewAccepted]=useState(()=>{
+    if(!account)return false
+    try{
+      const userId=JSON.parse(account)[0]
+      return typeof userId==='string'&&window.localStorage.getItem(`pocket:prediction-preview-consent:v1:${userId}`)==='accepted'
+    }catch{return false}
+  })
   const { ready, authenticated, email, user, getAccessToken } = usePocketIdentity()
   const unlockedEmail = useRef('')
   const automaticWalletSignInEmail = useRef('')
@@ -294,9 +300,12 @@ function PocketAccountApp({ account }: { account: string }) {
     navigate(`${POCKET_BASE_PATH}${POCKET_ROUTES.home}`, { replace: true })
   }, [landing, navigate, route])
 
-  const testRouteAllowed = route?.section === 'home' && (route.view === 'overview' || route.view === 'deposit' || route.view === 'transfer' || route.view === 'receive')
+  const testRouteAllowed = route?.section === 'home' && (route.view === 'overview' || route.view === 'deposit' || route.view === 'transfer' || route.view === 'receive' || route.view === 'send')
     || route?.section === 'services' && (route.view === 'overview' || route.view === 'predictions' || route.view === 'predictionFunds')
-    || route?.section === 'profile' && route.view === 'details'
+    || route?.section === 'profile'
+    || route?.section === 'cards'
+    || route?.section === 'bills'
+    || route?.section === 'move' && route.view === 'bank'
     || route?.section === 'activity'
     || route?.section === 'notifications'
   useEffect(() => {
@@ -317,7 +326,10 @@ function PocketAccountApp({ account }: { account: string }) {
           : 'home'
   let content: ReactNode = null
   const concealLaunchContent = splashState !== 'idle' && (!sessionResolved || (authenticated && landing))
-  if (predictionTestMode && ready && authenticated && !previewAccepted) content = <PocketPredictionTestNotice onProceed={()=>setPreviewAccepted(true)} />
+  if (predictionTestMode && ready && authenticated && !previewAccepted) content = <PocketPredictionTestNotice onProceed={()=>{
+    try{const userId=JSON.parse(account)[0];if(typeof userId==='string')window.localStorage.setItem(`pocket:prediction-preview-consent:v1:${userId}`,'accepted')}catch{/* Keep consent in this session if storage is unavailable. */}
+    setPreviewAccepted(true)
+  }} />
   else if (ready && authenticated && (!account || walletUnlockState === 'checking')) content = <main data-pocket-auth-surface className='fixed inset-0 flex items-center justify-center bg-[#F5F5F7] dark:bg-black'><PocketProgressDots label='Checking wallet access' /></main>
   else if (ready && authenticated && !authorized) content = <PocketWalletAccessScreen error={walletUnlockError} busy={walletUnlockBusy || automaticWalletSignInEmail.current !== email} onRetry={() => { void reconnectWallet() }} />
   else if (concealLaunchContent) content = <main className="min-h-screen bg-[#F5F5F7]" aria-hidden="true" />

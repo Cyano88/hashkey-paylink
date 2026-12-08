@@ -13,7 +13,7 @@ export default function PocketServicesPage() {
   const open = (path: string) => navigate(POCKET_BASE_PATH + path, { state: { xpayOrigin: origin } })
   const items = predictionTestMode ? [
     { title: 'XPay', Icon: QrCode, path: POCKET_ROUTES.xpay, locked:true },
-    { title: 'Bills', Icon: Receipt, path: POCKET_ROUTES.bills, locked:true },
+    { title: 'Bills', Icon: Receipt, path: POCKET_ROUTES.bills, locked:false },
     { title: 'Travel eSIM', Icon: Globe, path: POCKET_ROUTES.esim, locked:true },
     { title: 'Stocks', Icon: TrendingUp, path: '/xstocks/home', locked:true },
     { title: 'Predict the market', Icon: PredictionIcon, path: POCKET_ROUTES.predictions, locked:false },

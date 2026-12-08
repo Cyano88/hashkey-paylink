@@ -2,7 +2,7 @@ import { Home, Activity, History, CreditCard, UserRound, Wallet } from './Pocket
 import { useLocation, useNavigate } from 'react-router-dom'
 import { isXStocksPath, xStockNavPath } from '../lib/pocketRail'
 
-import { pocketPredictionTestMode, POCKET_BASE_PATH, POCKET_ROUTES } from '../lib/pocketRoutes'
+import { POCKET_BASE_PATH, POCKET_ROUTES } from '../lib/pocketRoutes'
 import { cn } from '../../lib/utils'
 
 export type PocketNavTab = 'home' | 'services' | 'xpay' | 'bills' | 'cards' | 'activity' | 'profile'
@@ -26,8 +26,7 @@ export default function PocketBottomNav({ rail, active, disabled = false, keyboa
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const stocks = rail ? rail==='xstocks' : isXStocksPath(pathname)
-  const preview = pocketPredictionTestMode()
-  const visibleItems = preview ? [items[0], items[1]] : stocks ? [items[0], items[1], { key: 'activity' as const, label: 'Activity', icon: History }, { key: 'profile' as const, label: 'Portfolio', icon: Wallet }] : items
+  const visibleItems = stocks ? [items[0], items[1], { key: 'activity' as const, label: 'Activity', icon: History }, { key: 'profile' as const, label: 'Portfolio', icon: Wallet }] : items
   return (
     <nav
       aria-label="Pocket navigation"
@@ -37,7 +36,7 @@ export default function PocketBottomNav({ rail, active, disabled = false, keyboa
         keyboardOpen && 'translate-y-full',
       )}
     >
-      <div className={`pointer-events-auto mx-auto grid w-full max-w-[430px] ${preview?'grid-cols-2':'grid-cols-4'} gap-1`}>
+      <div className="pointer-events-auto mx-auto grid w-full max-w-[430px] grid-cols-4 gap-1">
         {visibleItems.map(({ key, label, icon: Icon }) => {
           const selected = active === key || (key === 'services' && active === 'xpay')
           return (
