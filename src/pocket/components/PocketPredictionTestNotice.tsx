@@ -7,7 +7,7 @@ export default function PocketPredictionTestNotice({onProceed}:{onProceed:()=>vo
       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gray-500">Pocket by Hash PayLink</p>
       <h1 id="pocket-preview-title" className="mt-3 text-2xl font-semibold tracking-tight text-gray-950 dark:text-white">Scoped web preview</h1>
       <p className="mt-4 text-sm leading-6 text-gray-600 dark:text-gray-300">This limited release is for testing Predict the Market, powered by World on Solana.</p>
-      <p className="mt-3 text-sm leading-6 text-gray-600 dark:text-gray-300">Other Pocket features are locked on the web while we prepare our Apple App Store and Google Play listings.</p>
+      <p className="mt-3 text-sm leading-6 text-gray-600 dark:text-gray-300">Services outside this preview and Convert are locked while we prepare our Apple App Store and Google Play listings. Send, Receive, and Base or Solana deposits remain available.</p>
       <div className="mt-6 rounded-2xl bg-gray-50 p-4 dark:bg-white/[0.05]">
         <p className="text-sm font-semibold text-gray-950 dark:text-white">18+ only. Gamble responsibly.</p>
         <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">Prediction markets involve risk. Availability may vary by region.</p>
