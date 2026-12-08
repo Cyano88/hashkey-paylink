@@ -12,7 +12,7 @@ import PocketAmountShimmer from '../components/PocketAmountShimmer'
 import PocketHeaderIdentity from '../components/PocketHeaderIdentity'
 import PocketNotificationButton from '../components/PocketNotificationButton'
 import PocketActivityList from '../components/PocketActivityList'
-import { savePocketDisplayCurrency, formatPocketFiatAmount } from '../lib/pocketDisplayCurrency'
+import { persistPocketCurrency, legacyPocketCurrency, clearLegacyPocketCurrency, formatPocketFiatAmount } from '../lib/pocketDisplayCurrency'
 import PocketDisplayCurrencyPicker from '../components/PocketDisplayCurrencyPicker'
 import { POCKET_USDT_NETWORKS } from '../lib/pocketUsdtAssets'
 import {pocketUsdtEnabled} from '../lib/pocketBaseUsdt'
@@ -20,6 +20,7 @@ import PocketAssetsSheet from '../components/PocketAssetsSheet'
 import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
 import PocketLocalEquivalent from '../components/PocketLocalEquivalent'
 import PocketHomeAction from '../components/PocketHomeAction'
+import PocketBitcoinMonochromeIcon from '../components/PocketBitcoinMonochromeIcon'
 import { currentPocketActivityRow } from '../lib/pocketActivityPresentation'
 import PocketActivityReceipt from '../components/PocketActivityReceipt'
 import type { PocketActivityRow } from '../models/pocketActivity'
@@ -37,7 +38,7 @@ import usePocketActivity from '../hooks/usePocketActivity'
 import usePocketFxQuote from '../hooks/usePocketFxQuote'
 import usePocketProfile from '../hooks/usePocketProfile'
 import { formatPocketDollarAmount } from '../lib/pocketMoney'
-import { POCKET_BASE_PATH, POCKET_ROUTES, pocketPathFor } from '../lib/pocketRoutes'
+import { pocketPredictionTestMode, POCKET_BASE_PATH, POCKET_ROUTES, pocketPathFor } from '../lib/pocketRoutes'
 import PocketRecentActivitySkeleton from '../components/PocketRecentActivitySkeleton'
 
 const BALANCE_VISIBLE_KEY = 'pocket.balanceVisible'
@@ -58,6 +59,7 @@ function navPath(tab: PocketNavTab) {
 }
 
 export default function PocketHomePage() {
+  const predictionTestMode=pocketPredictionTestMode()
   const bsc = usePocketBscBalances()
   const xlayer = usePocketPortfolio()
   const navigate = useNavigate()
@@ -69,7 +71,19 @@ export default function PocketHomePage() {
   const wallets = usePocketWallets({ authenticated, email, getAccessToken })
   const eurc = usePocketEurcBalances({owner:authenticated?email:'',getAccessToken,wallets:wallets.wallets})
   const native = usePocketNativeBalances({owner:authenticated?email:'',getAccessToken,wallets:wallets.wallets})
-  usePocketProfile({ authenticated, email, getAccessToken })
+  const currencyProfile=usePocketProfile({ authenticated, email, getAccessToken })
+  const migration=useRef('')
+  useEffect(()=>{
+    const profile=currencyProfile.profile
+    if(!authenticated||!email||!profile||profile.email.toLowerCase()!==email.toLowerCase()||currencyProfile.busy)return
+    const local=legacyPocketCurrency(email)
+    if(!local)return
+    if(profile.displayCurrency===local){clearLegacyPocketCurrency(email);return}
+    const key=email+':'+profile.updatedAt+':'+local
+    if(migration.current===key)return
+    migration.current=key
+    void persistPocketCurrency(email,local,currencyProfile.saveDisplayCurrency)
+  },[authenticated,email,currencyProfile.profile,currencyProfile.busy,currencyProfile.saveDisplayCurrency])
   const usdtRows = POCKET_USDT_NETWORKS.map(network => {
     const row = wallets.displayRows.find(item => item.key === network)
     return {network, balance: row?.usdt ?? 0, known: !authenticated || row?.usdt !== undefined, stale: row?.usdtStale ?? false}
@@ -115,7 +129,7 @@ export default function PocketHomePage() {
       <div className="flex min-h-10 items-center justify-between gap-3">
         <PocketHeaderIdentity onBalanceCard />
         <div className="flex items-center gap-1">
-          <button type="button" aria-label="Scan to pay" onClick={() => open(POCKET_ROUTES.scan)} className="flex h-10 w-10 items-center justify-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white dark:text-gray-500 dark:hover:bg-gray-950/[0.06] dark:hover:text-gray-950"><QrCode className="h-5 w-5" /></button>
+          {!predictionTestMode&&<button type="button" aria-label="Scan to pay" onClick={() => open(POCKET_ROUTES.scan)} className="flex h-10 w-10 items-center justify-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white dark:text-gray-500 dark:hover:bg-gray-950/[0.06] dark:hover:text-gray-950"><QrCode className="h-5 w-5" /></button>}
           <PocketNotificationButton onBalanceCard />
         </div>
       </div>
@@ -140,26 +154,29 @@ export default function PocketHomePage() {
         </div>
       </div>
       <div className="mt-2 flex justify-center">
-        <button type="button" aria-haspopup="dialog" aria-expanded={assetsOpen} onClick={() => setAssetsOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium transition hover:bg-white/15    dark:bg-gray-950/[0.07] dark:hover:bg-gray-950/10">Assets<ChevronRight className="h-3.5 w-3.5" /></button>
+        {!predictionTestMode&&<button type="button" aria-haspopup="dialog" aria-expanded={assetsOpen} onClick={() => setAssetsOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium transition hover:bg-white/15    dark:bg-gray-950/[0.07] dark:hover:bg-gray-950/10">Assets<ChevronRight className="h-3.5 w-3.5" /></button>}
       </div>
     </section>
     <PocketWalletUpdateCard key={email} notice={pocketWalletPreparationNotice(wallets.walletUpdate, wallets.wallets)} onReview={() => open(POCKET_ROUTES.profile + "?feature=wallet-setup")} />
 
 
-    <section className="grid grid-cols-4 gap-2">
-      {[
-        { label: 'Send', icon: Send, path: POCKET_ROUTES.transfer },
-        { label: 'Bills', icon: Receipt, path: POCKET_ROUTES.bills },
-        { label: 'Convert', icon: ArrowLeftRight, path: POCKET_ROUTES.swap },
-        { label: 'Receive', icon: Deposit, path: POCKET_ROUTES.receive },
-      ].map(item => <PocketHomeAction key={item.label} label={item.label} busy={item.path===POCKET_ROUTES.swap&&openingSwap} icon={<item.icon className="h-6 w-6" />} onClick={() => open(item.path)} />)}
+    <section className={`grid ${predictionTestMode?'grid-cols-2':'grid-cols-4'} gap-2`}>
+      {(predictionTestMode?[
+        { label: 'Deposit', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.deposit },
+        { label: 'Predict the market', icon: <PocketBitcoinMonochromeIcon className="h-6 w-6" />, path: POCKET_ROUTES.predictions },
+      ]:[
+        { label: 'Send', icon: <Send className="h-6 w-6" />, path: POCKET_ROUTES.transfer },
+        { label: 'Bills', icon: <Receipt className="h-6 w-6" />, path: POCKET_ROUTES.bills },
+        { label: 'Convert', icon: <ArrowLeftRight className="h-6 w-6" />, path: POCKET_ROUTES.swap },
+        { label: 'Receive', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.receive },
+      ]).map(item => <PocketHomeAction key={item.label} label={item.label} busy={item.path===POCKET_ROUTES.swap&&openingSwap} icon={item.icon} onClick={() => open(item.path)} />)}
     </section>
 
     <section className="pt-2">
       <div className="flex items-center justify-between"><div><p className="text-base font-semibold text-gray-950 dark:text-white">Recent activity</p></div><button type="button" onClick={() => open(POCKET_ROUTES.activity)} className="flex items-center gap-1 text-xs font-medium text-gray-500 dark:text-gray-400">View all<ChevronRight className="h-3.5 w-3.5" /></button></div>
-      <div className="mt-3">{!activityReady ? <PocketRecentActivitySkeleton /> : recent.length ? <PocketActivityList rows={recent} onSelect={setSelectedActivity}/> : <p className="py-8 text-center text-xs font-medium text-gray-500 dark:text-gray-400">{activity.error || 'Your completed payments will appear here.'}</p>}</div>
+      <div className="mt-3">{!activityReady ? <PocketRecentActivitySkeleton /> : recent.length ? <PocketActivityList homeRate={{currency,rate:fx.quote?.rate,loading:fx.loading}} pricing={native.busy || eurc.busy || xlayer.balanceBusy || bsc.busy} holdings={[...native.rows,...eurc.rows,...xlayer.holdings,...celo.holdings,...bsc.holdings]} rows={recent} onSelect={setSelectedActivity}/> : <p className="py-8 text-center text-xs font-medium text-gray-500 dark:text-gray-400">{activity.error || 'Your completed payments will appear here.'}</p>}</div>
     </section>
-    {currencyOpen && <PocketDisplayCurrencyPicker current={currency} busy={false} error="" onBack={() => setCurrencyOpen(false)} onSelect={async next => {savePocketDisplayCurrency(email,next);return true}} />}
+    {currencyOpen && <PocketDisplayCurrencyPicker current={currency} busy={currencyProfile.busy} error={currencyProfile.error} onBack={() => setCurrencyOpen(false)} onSelect={next => persistPocketCurrency(email,next,currencyProfile.saveDisplayCurrency)} />}
     {assetsOpen && <PocketAssetsSheet cash={pocketCashEnabled?shownCash:undefined} formatValue={usd=>{
       if(currency==='USDC')return usd>0&&usd<0.01?'<$0.01':formatPocketFiatAmount(usd,'USD')
       if(fx.quote?.currency===currency&&fx.quote.rate>0&&!fx.quote.stale&&fx.quote.expiresAt+30000>Date.now())return formatPocketFiatAmount(usd*fx.quote.rate,currency)

@@ -169,12 +169,14 @@ export async function ensurePocketWallet({
   shouldContinue = () => true,
   onEvmSession,
   onSolanaSession,
+  freshCircleLogin = false,
 }: {
   network: PocketNetwork
   authenticated: boolean
   email: string
   getAccessToken: PocketAccessTokenReader
   shouldContinue?: () => boolean
+  freshCircleLogin?: boolean
   onEvmSession?: (session: CircleEvmEmailSession) => void | Promise<void>
   onSolanaSession?: (session: PocketSolanaEmailSession) => void
 }, dependencies: EnsurePocketWalletDependencies = defaultDependencies): Promise<CirclePocketWallet | null> {
@@ -218,7 +220,7 @@ export async function ensurePocketWallet({
     }
   }
 
-  const storedSession = await restorePocketWalletSession(email)
+  const storedSession = freshCircleLogin ? null : await restorePocketWalletSession(email)
   const storedWallet = storedSession?.chain === network
     ? storedSession.wallet
     : network === 'base' || network === 'arbitrum'
@@ -267,6 +269,7 @@ async function unlockPocketBaseWalletOnce({
   let approvedSession: CircleEvmEmailSession | null = null
   const wallet = await ensurePocketWallet({
     network: 'base',
+    freshCircleLogin: forceReconnect,
     authenticated,
     email,
     getAccessToken,
@@ -361,13 +364,14 @@ export async function preparePocketWalletsAfterSignIn(params: {
 }
 
 export async function reconnectPocketBaseWallet(params: {
+  requireOtp?: boolean
   authenticated: boolean
   email: string
   getAccessToken: PocketAccessTokenReader
   shouldContinue?: () => boolean
 }) {
   // Retry an interrupted setup with the retained session, without another OTP.
-  const retained = await restorePocketWalletSession(params.email).catch(() => null)
+  const retained = params.requireOtp ? null : await restorePocketWalletSession(params.email).catch(() => null)
   const unlocked = await unlockPocketBaseWalletOnce({ ...params, forceReconnect: !retained })
   const session = await preparePocketWalletsAfterSignIn({ ...params, session: unlocked.session })
   return { ...unlocked, session }

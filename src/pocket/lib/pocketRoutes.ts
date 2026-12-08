@@ -13,6 +13,15 @@ export const POCKET_HOSTNAME = 'pocket.hashpaylink.com'
 export const POCKET_ORIGIN = `https://${POCKET_HOSTNAME}`
 export const HASH_PAYLINK_APP_ORIGIN = 'https://app.hashpaylink.com'
 
+// The scoped prediction test mode applies only to the Pocket browser site.
+// The installed Capacitor app and merchant checkout keep their existing routes.
+export function pocketPredictionTestMode() {
+  return !isPocketNativeRuntime()
+    && typeof window !== 'undefined'
+    && window.location.hostname.toLowerCase() === POCKET_HOSTNAME
+    && import.meta.env.VITE_POCKET_PREDICTION_TEST_MODE === 'true'
+}
+
 export function isPocketNativeRuntime() {
   return Capacitor.isNativePlatform()
 }
@@ -101,8 +110,8 @@ function cleanPathname(pathname: string) {
 
 export function resolvePocketRoute(pathname: string): PocketRouteState | null {
   const path = cleanPathname(pathname)
-  if ((path === POCKET_ROUTES.predictionFunds || path === '/services/predictions/funds') && import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true') return {section:'services',view:'predictionFunds'}
-  if (path === POCKET_ROUTES.predictions && import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true') return {section:'services',view:'predictions'}
+  if ((path === POCKET_ROUTES.predictionFunds || path === '/services/predictions/funds') && (import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true' || pocketPredictionTestMode())) return {section:'services',view:'predictionFunds'}
+  if (path === POCKET_ROUTES.predictions && (import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true' || pocketPredictionTestMode())) return {section:'services',view:'predictions'}
   if (path === POCKET_ROUTES.services) return { section: 'services', view: 'overview' }
   if (path === POCKET_ROUTES.esim) return { section: 'services', view: 'esim' }
   if (path === '/xpay' || /^\/xpay\/checkout\/xp_[0-9a-f-]{36}$/.test(path)) return {section:'home',view:'xpay'}

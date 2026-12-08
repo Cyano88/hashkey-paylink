@@ -14,7 +14,7 @@ import PocketNotificationButton from './pocket/components/PocketNotificationButt
 import PocketHeaderIdentity from './pocket/components/PocketHeaderIdentity'
 import PocketRailSwitcher from './pocket/components/PocketRailSwitcher'
 import PocketRailTransition from './pocket/components/PocketRailTransition'
-import { isPocketHostname, POCKET_BASE_PATH, pocketPathFor, resolvePocketRoute } from './pocket/lib/pocketRoutes'
+import { isPocketHostname, isPocketNativeRuntime, POCKET_BASE_PATH, pocketPathFor, resolvePocketRoute } from './pocket/lib/pocketRoutes'
 
 // ─── Input detection ─────────────────────────────────────────────────────────
 const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/
@@ -177,6 +177,7 @@ export default function Layout() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const isPocketHost = isPocketHostname()
+  const isPocketBrowserHost = !isPocketNativeRuntime() && window.location.hostname.toLowerCase() === 'pocket.hashpaylink.com'
   const isPolyDeskSurface = pathname === '/polydesk' || window.location.hostname.toLowerCase().includes('polydesk') || searchParams.get('app') === 'polydesk'
   const isPocketAppPage = isPocketHost || pathname === '/pocket' || pathname.startsWith('/pocket/')
   const isPocketLandingPage = isPocketHost ? pathname === '/' : pathname === '/pocket' || pathname === '/pocket/'
@@ -387,7 +388,7 @@ export default function Layout() {
         style={agentHashComposerFocused && agentHashViewportTop > 0
           ? { transform: `translate3d(0, ${agentHashViewportTop}px, 0)` }
           : undefined}
-        className={isPocketLandingPage || isPocketImmersivePage || isPayPage || isNgPosPage
+        className={isPocketLandingPage || (isPocketBrowserHost && pocketRoute?.section !== 'xstocks') || isPocketImmersivePage || isPayPage || isNgPosPage
           ? 'hidden'
           : isPocketAppPage
           ? 'pointer-events-none fixed inset-x-0 top-0 z-50 border-b border-gray-200 bg-[#F5F5F7] shadow-[0_8px_24px_rgba(15,23,42,0.06)] dark:border-white/[0.08] dark:bg-[#0A0A0A] dark:shadow-[0_10px_30px_rgba(0,0,0,0.24)]'

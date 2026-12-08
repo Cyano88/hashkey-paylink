@@ -1,6 +1,8 @@
 import { usePrivy } from '@privy-io/react-auth'
 import { useCallback } from 'react'
 import { readPocketAccessToken } from '../lib/pocketAccessToken'
+import { rememberCircleLogin } from '../lib/pocketCircleEntry'
+import { skipSplashAfterSignOut } from './usePocketSessionSplash'
 
 export function emailFromPocketPrivyUser(user: unknown) {
   const directEmail = (user as { email?: { address?: unknown } } | undefined)?.email?.address
@@ -19,13 +21,18 @@ export function emailFromPocketPrivyUser(user: unknown) {
 export default function usePocketIdentity() {
   const { ready, authenticated, user, logout, getAccessToken } = usePrivy()
   const readAccessToken = useCallback(() => readPocketAccessToken(getAccessToken), [getAccessToken])
+  const signOut = useCallback(async () => {
+    skipSplashAfterSignOut()
+    rememberCircleLogin('')
+    await logout()
+  }, [logout])
 
   return {
     ready,
     authenticated,
     email: emailFromPocketPrivyUser(user),
     user,
-    logout,
+    logout: signOut,
     getAccessToken: readAccessToken,
   }
 }

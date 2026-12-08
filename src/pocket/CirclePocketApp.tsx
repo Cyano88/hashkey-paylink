@@ -7,9 +7,9 @@ import usePocketEmbeddedWallet from './hooks/usePocketEmbeddedWallet'
 ﻿import { PocketReceiptReportProvider } from './components/PocketReceiptReport'
 import PocketTransferMenuPage from './pages/PocketTransferMenuPage'
 import './pocketTheme.css'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { isPocketNativeRuntime, POCKET_BASE_PATH, POCKET_ROUTES, resolvePocketRoute } from './lib/pocketRoutes'
+import { isPocketNativeRuntime, pocketPredictionTestMode, POCKET_BASE_PATH, POCKET_ROUTES, resolvePocketRoute } from './lib/pocketRoutes'
 import PocketLoadingState from './components/PocketLoadingState'
 import PocketSessionSplash from './components/PocketSessionSplash'
 import type { PocketNavTab } from './components/PocketBottomNav'
@@ -17,28 +17,20 @@ import usePocketIdentity from './hooks/usePocketIdentity'
 import usePocketSessionSplash from './hooks/usePocketSessionSplash'
 import usePocketProfile from './hooks/usePocketProfile'
 import usePocketPushNotifications from './hooks/usePocketPushNotifications'
-import { balanceOwner, readCachedPocketBalance } from './lib/pocketBalanceCache'
 import { prefetchPocketWalletSnapshot } from './hooks/usePocketWallets'
 import { prefetchPocketActivity } from './hooks/usePocketActivity'
 import { readPocketBankWithdrawStatus, registerPocketBankWithdrawTransfer, confirmPocketBankWithdraw } from './api/pocketBankWithdrawClient'
 import { readPendingBankPayouts, saveActivePocketBankPayout, detachActivePocketBankPayout, clearActivePocketBankPayout, readActivePocketBankPayout, readActivePocketBankPayoutAcceptance, readActivePocketBankPayoutTransfer } from './lib/pocketBankPayoutState'
 import { registerPocketRefreshHandler } from './lib/pocketRefresh'
-import { unlockPocketBaseWallet } from './controllers/usePocketWalletController'
+import { preparePocketWalletsAfterSignIn, reconnectPocketBaseWallet, restorePocketWalletSession } from './controllers/usePocketWalletController'
+import { circleLoginScope, mayRestoreCircleLogin, rememberCircleLogin } from './lib/pocketCircleEntry'
 import { Lock } from './components/PocketIcons'
 import PocketPaymentSecurityGate from './components/PocketPaymentSecurityGate'
 import PocketProgressDots from './components/PocketProgressDots'
+import PocketPredictionTestNotice from './components/PocketPredictionTestNotice'
 
 const PocketActivityPage = lazy(() => import('./pages/PocketActivityPage'))
 
-function pocketWalletUnlockError(reason: unknown, suppliedMessage?: string) {
-  const message = suppliedMessage ?? (reason instanceof Error ? reason.message : '')
-  if (/cancel/i.test(message)) return 'Circle wallet sign-in was cancelled.'
-  if (/does not match|mismatch/i.test(message)) return 'This Circle wallet does not match your Pocket account.'
-  if (/expired|unauthori[sz]ed|invalid.*session|\b401\b/i.test(message)) return 'Your Circle sign-in has expired. Sign in again to continue.'
-  if (/network|fetch|could not reach|timed? ?out/i.test(message)) return 'Pocket could not reach Circle securely. Check your connection and try again.'
-  if (/still being prepared|not ready yet/i.test(message)) return 'Your Circle wallet is still being prepared. Try again in a moment.'
-  return 'Wallet setup did not finish. Try again to continue.'
-}
 const PocketAssistantPage = lazy(() => import('./pages/PocketAssistantPage'))
 const PocketBillsPage = lazy(() => import('./pages/PocketBillsPage'))
 const PocketPredictionsPage = lazy(() => import('./pages/PocketPredictionsPage'))
@@ -99,6 +91,14 @@ function pocketRelativePath(pathname: string) {
 }
 
 export default function CirclePocketApp() {
+  const identity = usePocketIdentity()
+  const account = identity.ready && identity.authenticated && identity.user?.id && identity.email
+    ? JSON.stringify([identity.user.id, identity.email])
+    : ''
+  return <PocketAccountApp key={account} account={account} />
+}
+
+function PocketAccountApp({ account }: { account: string }) {
   usePocketEmbeddedWallet()
 
   const location = useLocation()
@@ -107,13 +107,9 @@ export default function CirclePocketApp() {
   const landing = relativePath === '/'
   const route = useMemo(() => landing ? null : resolvePocketRoute(relativePath), [landing, relativePath])
   const stocks = route?.section === 'xstocks'
-  const { ready, authenticated, email, getAccessToken } = usePocketIdentity()
-  usePocketSendRecovery({authenticated,email,getAccessToken})
-  usePocketOperationRecovery({authenticated,email,getAccessToken})
-  const activeIdentity = useRef('')
-  activeIdentity.current = authenticated ? email : ''
-  usePocketPushNotifications({ ready, authenticated, getAccessToken, navigate })
-  const profile = usePocketProfile({ authenticated, email, getAccessToken })
+  const predictionTestMode = pocketPredictionTestMode()
+  const [previewAccepted,setPreviewAccepted]=useState(false)
+  const { ready, authenticated, email, user, getAccessToken } = usePocketIdentity()
   const unlockedEmail = useRef('')
   const automaticWalletSignInEmail = useRef('')
   const [walletUnlockState, setWalletUnlockState] = useState<'checking' | 'reconnect' | 'ready'>('checking')
@@ -121,20 +117,24 @@ export default function CirclePocketApp() {
   const [walletUnlockBusy, setWalletUnlockBusy] = useState(false)
   const [initialDataReady, setInitialDataReady] = useState(false)
   const [paymentSecurityReady, setPaymentSecurityReady] = useState(false)
-  // Cached data is owner-scoped and display-only. Payment execution still
-  // restores its session and obtains a fresh server approval independently.
-  const cachedWallets = authenticated && email ? readCachedPocketBalance(balanceOwner(email))?.wallets : undefined
-  const canShowCachedHome = Boolean(cachedWallets?.base?.walletId)
+  const authorized = Boolean(account) && walletUnlockState === 'ready' && unlockedEmail.current === email
+  const activeIdentity = useRef(email)
+  useLayoutEffect(() => { activeIdentity.current = email; return () => { activeIdentity.current = '' } }, [email])
+  const verifiedScope = useRef('')
+  usePocketSendRecovery({ authenticated: authorized, email, getAccessToken })
+  usePocketOperationRecovery({ authenticated: authorized, email, getAccessToken })
+  usePocketPushNotifications({ ready, authenticated: authorized, getAccessToken, navigate })
+  const profile = usePocketProfile({ authenticated: authorized, email, getAccessToken })
   useEffect(() => { if (ready && authenticated && !stocks) void loadPocketHome().catch(() => undefined) }, [ready, authenticated, stocks])
   const sessionResolved = ready && (!authenticated || (
-    canShowCachedHome || (profile.loaded && !profile.busy && (stocks || initialDataReady))
+    walletUnlockState === 'reconnect' || (authorized && profile.loaded && !profile.busy && (stocks || initialDataReady))
   ))
   const [launchSurface] = useState(() => landing || isPocketNativeRuntime())
   // Keep the launcher above every authenticated startup gate. It should fade
   // directly onto Home (or a real recovery screen), never onto a blank loader.
   const launchDestinationReady = sessionResolved && (!authenticated || (
     !landing
-    && (stocks || canShowCachedHome ? paymentSecurityReady : walletUnlockState === 'reconnect' || (walletUnlockState === 'ready' && paymentSecurityReady))
+    && (walletUnlockState === 'reconnect' || (!landing && authorized && paymentSecurityReady))
   ))
   const splashState = usePocketSessionSplash(launchSurface, launchDestinationReady)
 
@@ -146,7 +146,7 @@ export default function CirclePocketApp() {
       setWalletUnlockState('checking')
       return
     }
-    if (stocks) return
+    if (!account || (predictionTestMode && !previewAccepted)) return
     if (unlockedEmail.current === email) {
       setWalletUnlockState('ready')
       return
@@ -154,50 +154,63 @@ export default function CirclePocketApp() {
     let active = true
     setWalletUnlockState('checking')
     setWalletUnlockError('')
-    automaticWalletSignInEmail.current = email
-    void unlockPocketBaseWallet({ authenticated, email, getAccessToken, shouldContinue: () => active })
-      .then(() => {
+    void (async () => {
+      const scope = circleLoginScope(await getAccessToken(), user?.id || '', email)
+      if (!active) return null
+      verifiedScope.current = scope
+      return mayRestoreCircleLogin(scope) ? restorePocketWalletSession(email) : null
+    })().then(async session => {
+        if (!active) return
+        if (!session) {
+          setWalletUnlockError('Verify your Circle wallet to open Pocket.')
+          setWalletUnlockState('reconnect')
+          return
+        }
+        automaticWalletSignInEmail.current = email
+        await preparePocketWalletsAfterSignIn({ email, getAccessToken, session, shouldContinue: () => active })
         if (!active) return
         unlockedEmail.current = email
         setWalletUnlockState('ready')
       })
-      .catch(reason => {
+      .catch(() => {
         if (!active) return
-        setWalletUnlockError(pocketWalletUnlockError(reason))
+        setWalletUnlockError('Wallet setup did not finish. Try again to continue.')
         setWalletUnlockState('reconnect')
       })
     return () => { active = false }
-  }, [authenticated, email, ready, stocks, getAccessToken])
+  }, [account, authenticated, email, ready, user?.id, getAccessToken, predictionTestMode, previewAccepted])
 
   useEffect(() => {
     setPaymentSecurityReady(false)
   }, [authenticated, email])
 
   const reconnectWallet = useCallback(async () => {
-    if (stocks || !ready || !authenticated || !email || walletUnlockBusy) return
+    if (!account || (predictionTestMode && !previewAccepted) || !ready || !authenticated || !email || walletUnlockBusy) return
     setWalletUnlockBusy(true)
     setWalletUnlockError('')
     try {
-      await unlockPocketBaseWallet({ authenticated, email, getAccessToken, shouldContinue: () => activeIdentity.current === email })
+      await reconnectPocketBaseWallet({ requireOtp: true, authenticated, email, getAccessToken, shouldContinue: () => activeIdentity.current === email })
       if (activeIdentity.current !== email) return
+      rememberCircleLogin(verifiedScope.current)
       unlockedEmail.current = email
       setWalletUnlockState('ready')
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : ''
       if (activeIdentity.current !== email) return
-      setWalletUnlockError(pocketWalletUnlockError(reason, message))
+      setWalletUnlockError(/cancel/i.test(message)
+        ? 'Circle wallet sign-in was cancelled.'
+        : 'Wallet setup did not finish. Try again to continue.')
       setWalletUnlockState('reconnect')
     } finally {
       setWalletUnlockBusy(false)
     }
-  }, [authenticated, email, getAccessToken, ready, walletUnlockBusy, stocks])
+  }, [authenticated, email, getAccessToken, ready, walletUnlockBusy, account, predictionTestMode, previewAccepted])
 
   useEffect(() => {
-    if (stocks || canShowCachedHome || walletUnlockState !== 'reconnect' || walletUnlockBusy || !email || automaticWalletSignInEmail.current === email) return
-    automaticWalletSignInEmail.current = email
-    const timer = window.setTimeout(() => { void reconnectWallet() }, 450)
+    if (!account || (predictionTestMode && !previewAccepted) || walletUnlockState !== 'reconnect' || walletUnlockBusy || !email || automaticWalletSignInEmail.current === email) return
+    const timer = window.setTimeout(() => { automaticWalletSignInEmail.current = email; void reconnectWallet() }, 0)
     return () => window.clearTimeout(timer)
-  }, [email, reconnectWallet, walletUnlockBusy, walletUnlockState, stocks, canShowCachedHome])
+  }, [email, reconnectWallet, walletUnlockBusy, walletUnlockState, account, predictionTestMode, previewAccepted])
 
 
   useEffect(() => {
@@ -211,12 +224,12 @@ export default function CirclePocketApp() {
   }, [authenticated, landing, navigate, ready])
 
   useEffect(() => {
-    if (!authenticated || !email) return
+    if (!authorized || !email) return
     return registerPocketRefreshHandler(profile.reload)
-  }, [authenticated, email, profile.reload])
+  }, [authorized, email, profile.reload])
 
   useEffect(() => {
-    if (stocks || !ready || !authenticated || !email) return
+    if (stocks || !ready || !authorized || !email) return
     let active = true
     setInitialDataReady(false)
     const controller = new AbortController()
@@ -228,10 +241,10 @@ export default function CirclePocketApp() {
       Promise.race([recentActivity, activityDeadline]),
     ]).then(() => { if (active) setInitialDataReady(true) })
     return () => { active = false; controller.abort() }
-  }, [authenticated, email, getAccessToken, ready, stocks])
+  }, [authorized, email, getAccessToken, ready, stocks])
 
   useEffect(() => {
-    if (!ready || !authenticated) return
+    if (!ready || !authorized) return
     let checking = false
     const reconcile = async () => {
       if(checking||document.visibilityState!=='visible')return
@@ -274,12 +287,22 @@ export default function CirclePocketApp() {
       window.removeEventListener('focus', refreshVisible)
       document.removeEventListener('visibilitychange', refreshVisible)
     }
-  }, [authenticated, email, getAccessToken, ready])
+  }, [authorized, email, getAccessToken, ready])
 
   useEffect(() => {
     if (landing || route) return
     navigate(`${POCKET_BASE_PATH}${POCKET_ROUTES.home}`, { replace: true })
   }, [landing, navigate, route])
+
+  const testRouteAllowed = route?.section === 'home' && (route.view === 'overview' || route.view === 'deposit')
+    || route?.section === 'services' && (route.view === 'overview' || route.view === 'predictions' || route.view === 'predictionFunds')
+    || route?.section === 'profile' && route.view === 'details'
+    || route?.section === 'activity'
+    || route?.section === 'notifications'
+  useEffect(() => {
+    if (!predictionTestMode || landing || !route || testRouteAllowed) return
+    navigate(`${POCKET_BASE_PATH}${POCKET_ROUTES.home}`, { replace: true })
+  }, [landing, navigate, predictionTestMode, route, testRouteAllowed])
 
   const active: PocketNavTab = route?.section === 'home'
       ? 'home'
@@ -294,8 +317,9 @@ export default function CirclePocketApp() {
           : 'home'
   let content: ReactNode = null
   const concealLaunchContent = splashState !== 'idle' && (!sessionResolved || (authenticated && landing))
-  if (!stocks && !canShowCachedHome && ready && authenticated && email && walletUnlockState === 'checking') content = <PocketLoadingState active={active} />
-  else if (!stocks && !canShowCachedHome && ready && authenticated && email && walletUnlockState === 'reconnect') content = <PocketWalletAccessScreen error={walletUnlockError} busy={walletUnlockBusy || automaticWalletSignInEmail.current !== email} onRetry={() => { void reconnectWallet() }} />
+  if (predictionTestMode && ready && authenticated && !previewAccepted) content = <PocketPredictionTestNotice onProceed={()=>setPreviewAccepted(true)} />
+  else if (ready && authenticated && (!account || walletUnlockState === 'checking')) content = <main data-pocket-auth-surface className='fixed inset-0 flex items-center justify-center bg-[#F5F5F7] dark:bg-black'><PocketProgressDots label='Checking wallet access' /></main>
+  else if (ready && authenticated && !authorized) content = <PocketWalletAccessScreen error={walletUnlockError} busy={walletUnlockBusy || automaticWalletSignInEmail.current !== email} onRetry={() => { void reconnectWallet() }} />
   else if (concealLaunchContent) content = <main className="min-h-screen bg-[#F5F5F7]" aria-hidden="true" />
   else if (!ready) content = <PocketLoadingState active={active} />
   else if (!authenticated) content = <PocketPageBoundary active='home'><PocketLandingPage /></PocketPageBoundary>
@@ -321,12 +345,12 @@ export default function CirclePocketApp() {
   else if (route?.section === 'move' && route.view === 'usdc') content = <PocketPageBoundary active="home"><PocketMoveUsdcPage /></PocketPageBoundary>
   else if (route?.section === 'move' && route.view === 'bank') content = <PocketPageBoundary active="home"><PocketMoveBankPage /></PocketPageBoundary>
 
-  const securedContent = ready && authenticated && email && (stocks || canShowCachedHome || walletUnlockState === 'ready')
+  const securedContent = authorized
     ? <PocketPaymentSecurityGate email={email} getAccessToken={getAccessToken} onInitialStateResolved={() => setPaymentSecurityReady(true)}>{content}</PocketPaymentSecurityGate>
     : content
   return (
     <>
-      <PocketReceiptReportProvider key={email} getAccessToken={authenticated?getAccessToken:undefined}>{securedContent}</PocketReceiptReportProvider>
+      <PocketReceiptReportProvider key={email} getAccessToken={authorized ? getAccessToken : undefined}>{securedContent}</PocketReceiptReportProvider>
       <PocketSessionSplash state={splashState} />
     </>
   )

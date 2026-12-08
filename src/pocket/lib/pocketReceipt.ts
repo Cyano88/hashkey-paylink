@@ -1,9 +1,10 @@
+import {isCashFunding} from './pocketCashConversion'
 import { pocketBankStatus } from './pocketBankStatus'
 import { isOutgoingPosPurchase } from './pocketPurchaseKind'
 import type { PaylinkReceipt } from '../../lib/paymentReceiptPdf'
 import type { PocketActivityRow } from '../models/pocketActivity'
 
-export type PocketReceiptKind = 'money_in' | 'money_out' | 'bill_purchase' | 'app_purchase'
+export type PocketReceiptKind = 'money_in' | 'money_out' | 'bill_purchase' | 'app_purchase' | 'asset_swap'
 export type PocketReceiptAvailability = 'ready' | 'pending' | 'none'
 
 const FINAL_STATUSES = new Set([
@@ -46,6 +47,10 @@ function normalizedSettlement(row: PocketActivityRow) {
   return String(row.settlementType || '').trim().toLowerCase()
 }
 
+export function isPocketSwap(row: PocketActivityRow) {
+  return ['wallet-swap', 'stock-swap'].includes(normalizedSource(row)) || normalizedSettlement(row) === 'wallet_swap'
+}
+
 export function pocketActivityStatus(row: PocketActivityRow) {
   const status = String(row.paycrestStatus || '').trim().toLowerCase()
   const source = normalizedSource(row)
@@ -57,7 +62,10 @@ export function pocketReceiptKind(row: PocketActivityRow): PocketReceiptKind | n
   const source = normalizedSource(row)
   const settlement = normalizedSettlement(row)
 
-  if ((source === 'wallet-bridge' || source === 'wallet-swap') || settlement === 'wallet_bridge') return null
+  // Swaps use the same transaction-details flow as bridges, not payment exports.
+  if (isPocketSwap(row)) return null
+  if (source?.startsWith('stock-')||source==='earn-deposit'||source==='earn-withdraw')return null
+  if (source === 'wallet-bridge' || settlement === 'wallet_bridge') return null
   if (source === 'bills' || settlement === 'bill_payment' || settlement.startsWith('bill_payment:')) return 'bill_purchase'
   if (settlement === 'hosted_checkout') return row.direction === 'in' ? 'money_in' : 'money_out'
   if (source === 'marketplace-bank') return 'money_out'
@@ -96,12 +104,17 @@ export function pocketBillTitle(category?: string): string {
 }
 
 export function pocketMovementTitle(row: PocketActivityRow): string {
-  if (normalizedSource(row) === 'prediction-order') return row.contextLabel || 'Prediction'
-  if (normalizedSource(row) === 'wallet-withdrawal' && /prediction/i.test((row.contextLabel || '')+' '+(row.activityLabel || ''))) return 'Cash withdrawal'
   if (normalizedSource(row) === 'marketplace-bank') return 'Withdrawal'
   if (normalizedSource(row) === 'marketplace-refund') return 'Refund'
   if (normalizedSource(row) === 'marketplace-payout') return 'Withdrawal'
   if(row.settlementType==='hosted_checkout')return 'Web payment '+(row.direction==='in'?'received':'sent')
+  if(isCashFunding(row))return ['completed','confirmed','successful'].includes(pocketActivityStatus(row))?'Added to cash balance':'Cash funding'
+  if (isPocketSwap(row)) return 'Swap'
+  if (normalizedSource(row)==='stock-buy') return 'Stock purchased'
+  if (normalizedSource(row)==='stock-sell') return 'Stock sold'
+  if (normalizedSource(row)==='stock-swap') return 'Swap complete'
+  if (normalizedSource(row) === 'earn-deposit') return FINAL_STATUSES.has(pocketActivityStatus(row))?'Added to Earn':'Earn deposit'
+  if (normalizedSource(row) === 'earn-withdraw') return FINAL_STATUSES.has(pocketActivityStatus(row))?'Withdrawn from Earn':'Earn withdrawal'
   if (normalizedSource(row) === 'esim') return pocketActivityStatus(row) === 'refunded' ? 'eSIM refunded' : 'eSIM purchase'
   if (normalizedSource(row) === 'wallet-bridge') return (row.assetSymbol || 'USDC') + ' bridge'
   if (normalizedSource(row) === 'wallet-swap') return (row.assetSymbol || 'USDC') + ' swap'
@@ -132,9 +145,10 @@ export function pocketActivityReceipt(row: PocketActivityRow, options: { allowPe
   const reference = pocketActivityReference(row)
   const bankDestination = [row.accountName, row.bankName, row.bankLast4 ? `****${row.bankLast4}` : ''].filter(Boolean).join(' · ')
   const recipient = row.recipient || (kind === 'app_purchase' ? row.memo : '') || row.contextLabel || row.merchantId || '-'
-  const destination = row.destination || bankDestination || row.contextLabel || `${row.chain || 'Base'} ${row.assetSymbol || 'USDC'} wallet`
+  const destination = row.destination || bankDestination || row.contextLabel || `${row.chain === 'bsc' ? 'BNB Chain' : row.chain || 'Base'} ${row.assetSymbol || 'USDC'} wallet`
 
   return {
+    cashFunding: isCashFunding(row),
     paymentFunding: row.paymentFunding,
     giftState: row.giftState,
     giftRecipient: row.giftRecipient,
@@ -158,6 +172,7 @@ export function pocketActivityReceipt(row: PocketActivityRow, options: { allowPe
     receiptAudience: row.receiptAudience || (row.settlementType==='hosted_checkout'?(row.direction==='in'?'merchant':'payer'):undefined),
     marketplaceBankFees: row.marketplaceBankFees,
     merchantFees: row.direction==='in'?row.merchantFees:undefined,
+    feeAsset: row.feeAsset,
     amountNgn: row.settlementType==='hosted_checkout'&&row.direction!=='in'?undefined:row.amountNgn,
     fiatCurrency: row.settlementType==='hosted_checkout'&&row.direction!=='in'?undefined:row.fiatCurrency,
     asset: row.assetSymbol || 'USDC',
@@ -169,7 +184,7 @@ export function pocketActivityReceipt(row: PocketActivityRow, options: { allowPe
     variant: kind === 'bill_purchase' ? 'bills' : 'general',
     providerName: kind === 'bill_purchase' ? row.billProvider || row.memo : undefined,
     recipient,
-    destination,
+    destination: kind === 'asset_swap' ? row.contextLabel || undefined : destination,
     targetLabel: kind === 'bill_purchase' ? category === 'electricity' ? 'Meter Number' : category === 'tv' ? 'Smartcard Number' : 'Phone Number' : undefined,
     targetValue: kind === 'bill_purchase' ? row.billTarget || row.contextLabel || '-' : undefined,
     narration: source === 'request' && ['pending', 'awaiting response', 'accepted', 'declined', 'cancelled'].includes(pocketActivityStatus(row)) ? 'No payment made.' : row.memo,

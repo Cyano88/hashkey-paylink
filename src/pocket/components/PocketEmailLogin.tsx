@@ -138,7 +138,7 @@ export default function PocketEmailLogin({ context = 'pocket', onStepChange, res
     const inline = context === 'developer' || context === 'checkout'
     const verification = (
     <div data-hpl-focus-scope data-pocket-auth={context==='pocket'?'true':undefined} data-pocket-auth-surface={context==='pocket'?true:undefined} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-label="Verify your email" className={inline ? 'w-full min-w-0 text-gray-950 dark:text-white' : 'fixed inset-0 z-[150] overflow-y-auto bg-[#F5F5F7] px-6 pb-[max(1.25rem,var(--pocket-safe-bottom))] pt-[max(1.25rem,var(--pocket-safe-top))] text-gray-950'}>
-      {!inline && <button type="button" disabled={busy} onClick={returnToEmail} aria-label="Back to email" className="fixed left-4 top-[calc(var(--pocket-safe-top)+0.75rem)] z-10 flex h-11 w-11 items-center justify-center rounded-full border border-gray-200 !bg-white !text-gray-950 shadow-sm transition active:scale-95 disabled:opacity-50">
+      {!inline && <button type="button" disabled={busy} onClick={returnToEmail} aria-label="Back to email" className="fixed left-4 top-[calc(var(--pocket-safe-top)+0.75rem)] z-10 flex h-11 w-11 items-center justify-center !text-gray-950 transition active:opacity-60 disabled:opacity-50">
         <ArrowLeftIcon className="h-5 w-5" />
       </button>}
       <div className={inline ? 'w-full min-w-0' : 'mx-auto flex min-h-[calc(100dvh-var(--pocket-safe-top)-var(--pocket-safe-bottom)-2.5rem)] w-full max-w-[430px] flex-col justify-center py-4'}>

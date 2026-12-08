@@ -4,6 +4,15 @@ let nativeLaunchStarted = false
 const POCKET_SPLASH_SESSION_KEY = 'pocket_splash_shown_v2'
 export type PocketSplashState = 'idle' | 'entering' | 'mark' | 'assembling' | 'holding' | 'launching'
 
+export function skipSplashAfterSignOut() {
+  nativeLaunchStarted = true
+  try {
+    window.sessionStorage.setItem(POCKET_SPLASH_SESSION_KEY, 'true')
+  } catch {
+    // Storage can be unavailable in restricted browser contexts.
+  }
+}
+
 export function resetPocketSessionSplash() {
   nativeLaunchStarted = false
   try {

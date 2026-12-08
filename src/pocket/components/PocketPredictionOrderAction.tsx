@@ -1,6 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import PocketSlideAction from './PocketSlideAction'
-import PocketPoweredByWorld from './PocketPoweredByWorld'
 import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
 import {executeCirclePredictionOrderChallenge, type SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 import {pocketApiUrl} from '../lib/pocketRoutes'
@@ -8,15 +7,9 @@ import {pocketApiUrl} from '../lib/pocketRoutes'
 type Review = {
   ticker: string
   side: 'up'|'down'
-  direction?: 'buy'|'sell'
   inputUnits: string
   outcomeUnits: string
   minimumOutcomeUnits: string
-  outputUnits?: string
-  minimumOutputUnits?: string
-  inputMint?: string
-  outputMint?: string
-  executionMode?: 'sync'|'async'
   feeLamports: number
   fundingLamports: number
   expiresAt: number
@@ -34,11 +27,10 @@ function orderFailureMessage(reason:unknown,direction:'buy'|'sell'='buy'){
 type Props = {
   ticker: string
   side: 'up'|'down'
-  direction?: 'buy'|'sell'
   inputUnits: string
   getAccessToken: () => Promise<string|null>
   getSolanaSession: () => Promise<SolanaEmailSession>
-  onCompleted: (summary: {txHash?: string; outcomeUnits?: string; filledInputUnits?:string; partialFill?:boolean}) => void
+  onCompleted: (summary: {txHash?: string; outcomeUnits?: string; filledInputUnits?: string; partialFill?: boolean}) => void
   onFailed: (reason: string) => void
   onBusyChange: (busy: boolean) => void
   onReview: (review: Review & {closesAt: number; needsSol: boolean}) => void
@@ -94,7 +86,7 @@ export default function PocketPredictionOrderAction(p: Props) {
     setStatus('quoting')
     setError('')
     try {
-      const data = await api({action: 'quote', direction:p.direction||'buy', series: p.ticker.split('-')[0], ticker: p.ticker, side: p.side, ...(p.direction==='sell'?{}:{inputUnits: p.inputUnits})})
+      const data = await api({action: 'quote', series: p.ticker.split('-')[0], ticker: p.ticker, side: p.side, inputUnits: p.inputUnits})
       if (!mounted.current) return
       reviewCallback.current({...data.quote, closesAt: data.closesAt, needsSol: Boolean(data.needsSol)})
       if (!data.sufficientBalance) {
@@ -113,7 +105,7 @@ export default function PocketPredictionOrderAction(p: Props) {
     } finally {
       locked.current = false
     }
-  }, [api, p.ticker, p.side, p.inputUnits, p.direction])
+  }, [api, p.ticker, p.side, p.inputUnits])
 
   useEffect(() => { void refresh() }, [refresh])
 
@@ -123,9 +115,9 @@ export default function PocketPredictionOrderAction(p: Props) {
       try {
         const data = await api({action: 'status', quoteToken: token})
         const s = data.status as OrderStatus
-        if (s === 'completed') { p.onCompleted({txHash: data.txHash, outcomeUnits: data.amountOut,filledInputUnits:data.filledInputUnits,partialFill:Boolean(data.partialFill)}); return }
+        if (s === 'completed') { p.onCompleted({txHash: data.txHash, outcomeUnits: data.amountOut, filledInputUnits: data.filledInputUnits, partialFill: Boolean(data.partialFill)}); return }
         if (s === 'failed' || s === 'not_submitted' || s === 'cancelled') {
-          p.onFailed(s === 'failed' ? orderFailureMessage(data.failureReason,p.direction||'buy') : 'This order did not reach Solana.')
+          p.onFailed(s === 'failed' ? orderFailureMessage(data.failureReason,'buy') : 'This order did not reach Solana.')
           return
         }
       } catch (reason) {
@@ -154,21 +146,16 @@ export default function PocketPredictionOrderAction(p: Props) {
       challengeCreated = true
       const signedTransaction = await executeCirclePredictionOrderChallenge({
         session, challengeId: executed.challengeId,
-        prediction: {
-          ticker: marketName(review.ticker), side: review.side, direction:review.direction||p.direction||'buy',
-          inputAmount:displayUsdc(review.inputUnits), inputAsset:(review.direction||p.direction)==='sell'?marketName(review.ticker)+' '+(review.side==='up'?'Up':'Down'):'USDC',
-          outputAmount:displayUsdc(review.outputUnits||review.outcomeUnits), outputAsset:(review.direction||p.direction)==='sell'?'CASH':'outcome tokens',
-          inputUsdc:displayUsdc(review.inputUnits), outcomeCash:displayOutcomeCash(review.outcomeUnits),
-        },
+        prediction: {ticker: marketName(review.ticker), side: review.side, inputUsdc: displayUsdc(review.inputUnits), outcomeCash: displayOutcomeCash(review.outcomeUnits)},
       })
       signed = true
       if (!mounted.current) return
       setStatus('submitting')
       const submitted = await api({action: 'submit', quoteToken, signedTransaction})
       if (!mounted.current) return
-      if (submitted.status === 'completed') { p.onCompleted({txHash: submitted.txHash, outcomeUnits: submitted.amountOut,filledInputUnits:submitted.filledInputUnits,partialFill:Boolean(submitted.partialFill)}); return }
+      if (submitted.status === 'completed') { p.onCompleted({txHash: submitted.txHash, outcomeUnits: submitted.amountOut, filledInputUnits: submitted.filledInputUnits, partialFill: Boolean(submitted.partialFill)}); return }
       if (submitted.status === 'failed' || submitted.status === 'not_submitted') {
-        p.onFailed(submitted.reason === 'cancelled' ? 'Order was cancelled before it reached Solana.' : submitted.status==='failed'?orderFailureMessage(submitted.failureReason,p.direction||'buy'):'This order did not reach Solana.')
+        p.onFailed(submitted.reason === 'cancelled' ? 'Order was cancelled before it reached Solana.' : submitted.status === 'failed' ? orderFailureMessage(submitted.failureReason,'buy') : 'This order did not reach Solana.')
         return
       }
       setStatus('polling')
@@ -185,10 +172,9 @@ export default function PocketPredictionOrderAction(p: Props) {
   }, [api, quoteToken, review, p, poll, refresh])
 
   const busy = status !== 'idle' && status !== 'reviewing'
-  const label = status === 'quoting' ? 'Updating price' : status === 'signing' ? (p.direction==='sell'?'Confirming sale':'Confirming') : status === 'submitting' || status === 'polling' ? (p.direction==='sell'?'Completing sale':'Placing prediction') : (p.direction==='sell'?'Confirm sale':'Confirm prediction')
+  const label = status === 'quoting' ? 'Updating price' : status === 'signing' ? 'Confirming' : status === 'submitting' ? 'Submitting' : status === 'polling' ? 'Confirming on Solana' : 'Confirm order'
   return <div className="space-y-3">
     {error && <p role="alert" className="text-center text-sm text-red-600 dark:text-red-300">{error}</p>}
-    <PocketPoweredByWorld compact />
     {status === 'reviewing' && review ? (
       <PocketSlideAction
         onPrepare={async () => {}}

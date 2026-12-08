@@ -16,7 +16,7 @@ function cachedQuote(key: string): PocketFxQuote | undefined {
     return quote
   } catch { return undefined }
 }
-export default function usePocketFxQuote(balance: number, enabled = true, currency: 'NGN' | 'UGX' = 'NGN', retainDisplayEstimate = false, asset:'USDC'|'USDT'='USDC') {
+export default function usePocketFxQuote(balance: number, enabled = true, currency: 'NGN' | 'UGX' = 'NGN', retainDisplayEstimate = false, asset:'USDC'|'USDT'='USDC',refreshPolicy:'background'|'on-action'='background') {
   const amount = Number.isFinite(balance) && balance > 0 ? balance.toFixed(6).replace(/\.?0+$/, '') : '1'
   const key = (asset === 'USDT' ? 'USDT:' : '') + currency + ':' + amount
   const [quote, setQuote] = useState<PocketFxQuote | null>(() => cachedQuote(key) ?? null)
@@ -49,18 +49,19 @@ export default function usePocketFxQuote(balance: number, enabled = true, curren
       } finally { if (active) setBusy(false) }
     }
     void update()
+    if(refreshPolicy==='on-action')return()=>{active=false}
     const visible = () => { if (document.visibilityState === 'visible') void update() }
-    const timer = retainDisplayEstimate ? undefined : window.setInterval(visible, 30_000)
+    const timer = window.setInterval(visible, 30_000)
     window.addEventListener('focus', visible)
     document.addEventListener('visibilitychange', visible)
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', visible); document.removeEventListener('visibilitychange', visible) }
-  }, [key, amount, currency, asset, enabled, revision, retainDisplayEstimate])
+  }, [key, amount, currency, asset, enabled, revision, refreshPolicy])
   useEffect(() => enabled ? registerPocketRefreshHandler(refresh) : undefined, [enabled, refresh])
   useEffect(() => {
-    if (!quote || quote.expiresAt <= Date.now() || retainDisplayEstimate) return
+    if (refreshPolicy==='on-action' || !quote || quote.expiresAt <= Date.now()) return
     const timer = window.setTimeout(() => { if (!retainDisplayEstimate) setQuote(null); void refresh() }, quote.expiresAt - Date.now())
     return () => window.clearTimeout(timer)
-  }, [quote, refresh, retainDisplayEstimate])
+  }, [quote, refresh, retainDisplayEstimate, refreshPolicy])
   const visibleQuote = enabled && quote?.currency === currency && (quote.asset ?? 'USDC') === asset && quote.amount === amount && (retainDisplayEstimate || (!quote.stale && quote.expiresAt > Date.now())) ? quote : null
   const loading = enabled && !visibleQuote && (busy || !error)
   return { quote: visibleQuote, loading, busy, error, refresh }

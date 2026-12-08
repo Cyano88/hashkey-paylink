@@ -12,8 +12,10 @@ import {webPaymentMethodLabel} from '../pocket/lib/pocketWebPaymentMethod'
 import { pocketFundingRoute, type PocketPaymentFunding } from '../pocket/lib/pocketPaymentFunding'
 import { CHAIN_META, type ChainKey } from './chains'
 import {formatPocketDisplayAmount} from '../pocket/lib/pocketMoney'
+import {pocketCashIconPaths} from '../pocket/lib/pocketCashIcon'
 
 export type PaylinkReceipt = {
+  cashFunding?: boolean
   fundingDetails?:{account:string;requestId:string;deliveryTransaction?:string}
   receiptAudience?:'payer'|'merchant'|'seller'|'marketplace'
 
@@ -573,7 +575,7 @@ async function drawReceiptCanvas(
   ctx.font = `700 17px ${sans}`
   const brandX = brand.kind === 'partner' && !logo ? 52 : 104
   if (!wordmark) ctx.fillText(clipCanvasText(ctx, brand.name, 420 - brandX), brandX, 72)
-  {const tokenPath=receiptTokenLogo(receipt),tokenLogo=tokenPath?await loadImage(tokenPath):null;const icon=receiptIconKind(receipt);ctx.save();ctx.translate(408,55);ctx.strokeStyle='#374151';ctx.lineWidth=1.5;if(tokenLogo){ctx.drawImage(tokenLogo,0,0,24,24)}else if(icon==='wallet'){ctx.fillStyle=ctx.strokeStyle;ctx.fill(new Path2D(receiptIconPaths.wallet))}else ctx.stroke(new Path2D(receiptIconPaths[icon]));ctx.restore()}
+  {const tokenPath=receiptTokenLogo(receipt),tokenLogo=tokenPath?await loadImage(tokenPath):null;const icon=receiptIconKind(receipt);ctx.save();ctx.translate(408,55);ctx.strokeStyle='#374151';ctx.lineWidth=1.5;if(receipt.cashFunding){for(const path of pocketCashIconPaths)ctx.stroke(new Path2D(path))}else if(tokenLogo){ctx.drawImage(tokenLogo,0,0,24,24)}else if(icon==='wallet'){ctx.fillStyle=ctx.strokeStyle;ctx.fill(new Path2D(receiptIconPaths.wallet))}else ctx.stroke(new Path2D(receiptIconPaths[icon]));ctx.restore()}
   drawBadge(ctx, view.badge.toUpperCase(), '#f3f4f6', '#374151', 438, 54, sans)
 
   const outcome = paymentReceiptOutcome(receipt)

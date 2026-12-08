@@ -19,7 +19,7 @@ type Quote={inputUnits:string;outputUnits:string;minimumOutputUnits:string;feeLa
 type Props={cashAvailable:number;getAccessToken:()=>Promise<string|null>;getSolanaSession:()=>Promise<SolanaEmailSession>;onClose:()=>void;onComplete:()=>void}
 const asUnits=(value:string)=>{if(!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$/.test(value))return null;const [whole,fraction='']=value.split('.');try{return (BigInt(whole)*1_000_000n+BigInt((fraction+'000000').slice(0,6))).toString()}catch{return null}}
 const fromUnits=(value:string)=>{const n=BigInt(value);return (n/1_000_000n).toString()+'.'+(n%1_000_000n).toString().padStart(6,'0')}
-const formatUnits=(value:string)=>Number(fromUnits(value)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6})
+const format=(value:string)=>Number(fromUnits(value)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6})
 const formatCashInput=(value:string)=>Number(value||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
 
 export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessToken,getSolanaSession,onClose,onComplete}:Props){
@@ -66,15 +66,16 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   const pollStatus=useCallback(async()=>{
     if(!quoteToken)return
     setPhase('processing');setError('')
-    const delays=[1000,2000,4000,8000,12000]
+    const delays=[0,1000,2000,4000,8000,12000]
     for(let i=0;i<delays.length&&mounted.current;i++){
-      await new Promise(resolve=>setTimeout(resolve,delays[i]))
+      if(delays[i])await new Promise(resolve=>setTimeout(resolve,delays[i]))
       let state:any
       try{state=await api({action:'status',quoteToken})}catch{continue}
       if(state.status==='completed'){finish({txHash:state.txHash,amountOut:state.amountOut});return}
       if(['failed','not_submitted','cancelled'].includes(state.status)){setError('Withdrawal did not complete. Review the status before trying again.');setPhase('failed');return}
+      if(state.status==='awaiting_approval'&&!state.txHash){setError('Circle approved the request, but Pocket has no submitted transaction to confirm. Try the withdrawal again.');setPhase('failed');return}
     }
-    if(mounted.current){setError('Withdrawal is still being checked. Follow it in Activity before starting another withdrawal.');setPhase('pending')}
+    if(mounted.current){setError('A submitted transaction is still being checked. Follow it in Activity before starting another withdrawal.');setPhase('pending')}
   },[quoteToken,api,finish])
   const confirm=useCallback(async()=>{
     if(!quote||!quoteToken||lock.current)return
@@ -87,10 +88,38 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
       const started=await api({action:'execute',quoteToken,circleUserToken:session.userToken},approval.token)
       if(!started.challengeId)throw Error('Withdrawal approval could not start.')
       challengeCreated=true
-      const signedTransaction=await executeCirclePredictionWithdrawalChallenge({session,challengeId:started.challengeId,withdrawal:{inputCash:formatUnits(quote.inputUnits),outputUsdc:formatUnits(quote.outputUnits)}})
+      const signedTransaction=await executeCirclePredictionWithdrawalChallenge({session,challengeId:started.challengeId,withdrawal:{inputCash:format(quote.inputUnits),outputUsdc:format(quote.outputUnits)}})
       signed=true;if(mounted.current)setPhase('processing')
       let submitted:any
-      try{submitted=await api({action:'submit',quoteToken,signedTransaction})}catch{submitted=null}
+      try{submitted=await api({action:'submit',quoteToken,signedTransaction})}catch(submitReason){
+        // A lost HTTP response can follow a server-side persist/broadcast. Check the
+        // journal first; replay only these exact signed bytes if no hash was recorded.
+        let state:any
+        try{state=await api({action:'status',quoteToken})}catch{}
+        if(state?.status==='completed'){finish({txHash:state.txHash,amountOut:state.amountOut});return}
+        if(['failed','not_submitted','cancelled'].includes(state?.status))throw Error('Withdrawal did not reach Solana. Get a fresh estimate and try again.')
+        if(state?.txHash||state?.status==='pending'){await pollStatus();return}
+        const statusCode=(submitReason as Error&{status?:number})?.status
+        if(state?.status==='awaiting_approval'&&(!statusCode||statusCode>=500)){
+          try{submitted=await api({action:'submit',quoteToken,signedTransaction})}
+          catch{
+            let finalState:any
+            try{finalState=await api({action:'status',quoteToken})}catch{}
+            if(finalState?.status==='completed'){finish({txHash:finalState.txHash,amountOut:finalState.amountOut});return}
+            if(finalState?.txHash||finalState?.status==='pending'){await pollStatus();return}
+            if(finalState?.status==='awaiting_approval'){
+              await api({action:'cancel',quoteToken}).catch(()=>{})
+              throw Error('Pocket could not submit this withdrawal. No Solana transaction was recorded; get a fresh estimate and try again.')
+            }
+            setError('Pocket could not verify the withdrawal submission. Check Activity before trying again.');setPhase('pending');return
+          }
+        }else if(state?.status==='awaiting_approval'){
+          await api({action:'cancel',quoteToken}).catch(()=>{})
+          throw Error((submitReason as Error)?.message||'Pocket could not submit this withdrawal. No Solana transaction was recorded.')
+        }else{
+          setError('Pocket could not verify whether the withdrawal was submitted. Check Activity before trying again.');setPhase('pending');return
+        }
+      }
       if(submitted?.status==='completed'){finish({txHash:submitted.txHash,amountOut:submitted.amountOut});return}
       if(submitted&&['failed','not_submitted','cancelled'].includes(submitted.status))throw Error('Withdrawal did not reach Solana.')
       await pollStatus()
@@ -101,25 +130,25 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   const localEquivalent=pocketPredictionMoney(Number(amount)||0,currency,fx.quote)
   const receiptRows: Array<[string,ReactNode]> = [
     ['From','World balance'],
-    ['Withdrawn',<span className="inline-flex items-center justify-end gap-1.5"><PocketWorldCashIcon className="h-4 w-4"/><span>{quote?formatUnits(quote.inputUnits):amount} CASH</span></span>],
-    ['Received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{receipt?formatUnits(receipt.amountOut):quote?formatUnits(quote.outputUnits):'—'} USDC</span></span>],
+    ['Withdrawn',<span>{quote?format(quote.inputUnits):amount} CASH</span>],
+    ['Received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{receipt?format(receipt.amountOut):quote?format(quote.outputUnits):'—'} USDC</span></span>],
     ['To','Pocket Solana wallet'],
     ...(quote?[['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
     ...(receipt?.txHash?[['Transaction',receipt.txHash] as [string,string]]:[]),
   ]
-  const withdrawnUnits=quote?Number(fromUnits(quote.inputUnits)):Number(amount)||0
+  const withdrawnUnits=quote?Number(quote.inputUnits)/1e6:Number(amount)||0
   const withdrawnEquivalent=pocketPredictionMoney(withdrawnUnits,currency,fx.quote)
-  const withdrawnAmountContent=<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><PocketWorldCashIcon className="h-5 w-5 shrink-0"/><span>{quote?formatUnits(quote.inputUnits):formatCashInput(amount)}</span></span>{withdrawnEquivalent&&<span className="mt-1 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{withdrawnEquivalent}</span>}</span>
-  const detailsAmountContent=<span>{quote?formatUnits(quote.inputUnits):formatCashInput(amount)} CASH</span>
+  const withdrawnAmountContent=<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><PocketWorldCashIcon className="h-5 w-5 shrink-0"/><span>{quote?format(quote.inputUnits):formatCashInput(amount)}</span></span>{withdrawnEquivalent&&<span className="mt-1 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{withdrawnEquivalent}</span>}</span>
+  const detailsAmountContent=<span>{quote?format(quote.inputUnits):formatCashInput(amount)} CASH</span>
   if(phase==='success'&&receipt)return <PocketTransactionSheet title="Cash withdrawal" headerIcon={<PocketWorldCashIcon className="h-5 w-5"/>} detailsHeroIcon={<PocketWorldCashIcon className="h-14 w-14"/>} state="successful" statusLabel="Cash withdrawn" amountContent={withdrawnAmountContent} detailsAmountContent={detailsAmountContent} detailsRows={receiptRows} detailsActionLabel="View details" detailsDoneLabel="Done" detailsReceipt footer={<PocketPoweredByWorld compact/>} onDone={onClose}/>
-  if(phase==='pending')return <PocketTransactionSheet title="Cash withdrawal" headerIcon={<PocketWorldCashIcon className="h-5 w-5"/>} state="pending" statusLabel="Withdrawal processing" detail="Your USDC is being confirmed in your Pocket Solana wallet. Activity will update when it completes." footer={<PocketPoweredByWorld compact/>} onDone={onClose} successHaptic={false}/>
+  if(phase==='pending')return <PocketTransactionSheet title="Cash withdrawal" headerIcon={<PocketWorldCashIcon className="h-5 w-5"/>} state="pending" statusLabel="Checking withdrawal" detail={error||'Your USDC is being confirmed in your Pocket Solana wallet. Activity will update when it completes.'} footer={<PocketPoweredByWorld compact/>} onDone={onClose} successHaptic={false}/>
   return <PocketBottomSheet title="Withdraw to Pocket" onClose={onClose} dismissible={phase!=='confirming'&&phase!=='processing'}>
     <div className="space-y-3">
         {phase==='review'||phase==='confirming'||phase==='processing'||phase==='failed'?<>
-          <PocketConfirmationDetails amount={'USDC '+(quote?formatUnits(quote.outputUnits):'—')} amountIcon={<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/>} rows={[
-            ['From',quote?formatUnits(quote.inputUnits)+' CASH':amount+' CASH'],
+          <PocketConfirmationDetails amount={'USDC '+(quote?format(quote.outputUnits):'—')} amountIcon={<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/>} rows={[
+            ['From',quote?format(quote.inputUnits)+' CASH':amount+' CASH'],
             ['To','Pocket'],
-            ...(quote?[['Minimum received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{formatUnits(quote.minimumOutputUnits)}</span></span>] as [string,ReactNode],['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
+            ...(quote?[['Minimum received',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{format(quote.minimumOutputUnits)}</span></span>] as [string,ReactNode],['Network cost','SOL '+(quote.requiredSolLamports/1e9).toFixed(8)] as [string,string]]:[]),
           ]}/>
           {quote&&!quote.sufficientSol&&<p className="mt-3 text-center text-xs text-amber-700 dark:text-amber-300">Add SOL to cover the network fee.</p>}
         </>:<>
