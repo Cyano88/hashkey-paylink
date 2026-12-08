@@ -1,5 +1,4 @@
 import PocketCashIcon from './PocketCashIcon'
-import {CreditCard} from './PocketIcons'
 import type {ReactNode} from 'react'
 import {formatPocketAssetAmount} from '../lib/pocketAmountDisplay'
 import PocketAmountShimmer from './PocketAmountShimmer'
@@ -39,11 +38,6 @@ export default function PocketAssetsSheet({ holdings, cash, formatValue, total, 
         <span className="flex-1 text-sm font-semibold">Cash balance</span>
         <span className="text-right text-sm font-medium tabular-nums">{!visible?'****':cash!=null?amount(cash):unavailable?'Balance unavailable':<PocketAmountShimmer label="Updating cash balance"/>}</span>
       </li>}
-      <li className="flex min-h-14 items-center gap-3">
-        <span className={balanceIconClass}><CreditCard/></span>
-        <span className="flex-1 text-sm font-semibold">Card balance</span>
-        <span className="text-xs text-gray-500 dark:text-gray-400">Coming soon</span>
-      </li>
       {held.map(row => <li key={row.id} className="flex min-h-14 items-center gap-3">
         <span className="relative h-9 w-9 shrink-0">
           {row.symbol==='cNGN'?<span className="flex h-9 w-9 items-center justify-center rounded-full bg-gray-900 text-white dark:bg-white dark:text-gray-900">{String.fromCharCode(8358)}</span>:<img src={row.icon} alt="" className={'h-9 w-9 rounded-full ' + (row.id.startsWith('stock:') ? 'object-contain' : 'object-cover grayscale contrast-200 dark:invert')} />}

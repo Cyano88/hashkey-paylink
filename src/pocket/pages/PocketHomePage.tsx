@@ -40,6 +40,7 @@ import usePocketProfile from '../hooks/usePocketProfile'
 import { formatPocketDollarAmount } from '../lib/pocketMoney'
 import { pocketPredictionTestMode, POCKET_BASE_PATH, POCKET_ROUTES, pocketPathFor } from '../lib/pocketRoutes'
 import PocketRecentActivitySkeleton from '../components/PocketRecentActivitySkeleton'
+import {refreshPocketData} from '../lib/pocketRefresh'
 
 const BALANCE_VISIBLE_KEY = 'pocket.balanceVisible'
 const NETWORKS = [
@@ -98,6 +99,7 @@ export default function PocketHomePage() {
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [selectedActivity, setSelectedActivity] = useState<PocketActivityRow | null>(null)
   const [balanceVisible, setBalanceVisible] = useState(() => window.localStorage.getItem(BALANCE_VISIBLE_KEY) !== 'false')
+  const [balanceRefreshing,setBalanceRefreshing]=useState(false)
   const selectedActivityRow = currentPocketActivityRow(selectedActivity, activity.rows)
   const recent = activity.rows.filter(row => !isIncomingPosPayment(row)).slice(0, 4)
   const balancesVisible = authenticated && (wallets.displayComplete && usdt.known && xlayer.complete && native.complete && bsc.complete && celo.complete && eurc.complete)
@@ -107,7 +109,10 @@ export default function PocketHomePage() {
   const shownCash=retained.cash
   const hidden = '****'
   const shownTotal=balancesVisible?displayTotal:lastTotal
-  const totalDisplay=!balanceVisible?hidden:shownTotal!==null?(currency==='USDC'?<MoneyAmount currency="USD" amount={formatPocketDollarAmount(shownTotal)}/>:fx.quote?<MoneyText>{formatPocketFiatAmount(shownTotal*fx.quote.rate,currency)}</MoneyText>:fx.loading?<PocketAmountShimmer label="Updating display currency"/>:'—'):(xlayer.unavailable||bsc.unavailable||native.unavailable||celo.unavailable||eurc.unavailable)?<PocketBalanceRefresh failed loading={wallets.balanceBusy||native.busy||eurc.busy||bsc.busy||xlayer.balanceBusy}/>:<span role="status" aria-label="Loading balances" className="pocket-shimmer mx-auto block h-10 w-44 rounded-xl bg-white/15 dark:bg-gray-950/10"/>
+  const balanceUnavailable=Boolean(wallets.error||xlayer.unavailable||bsc.unavailable||native.unavailable||celo.unavailable||eurc.unavailable)
+  const balanceLoading=balanceRefreshing||wallets.balanceBusy||native.busy||eurc.busy||bsc.busy||xlayer.balanceBusy
+  const retryBalances=()=>{if(balanceRefreshing)return;setBalanceRefreshing(true);void refreshPocketData().catch(()=>{}).finally(()=>setBalanceRefreshing(false))}
+  const totalDisplay=!balanceVisible?hidden:shownTotal!==null?(currency==='USDC'?<MoneyAmount currency="USD" amount={formatPocketDollarAmount(shownTotal)}/>:fx.quote?<MoneyText>{formatPocketFiatAmount(shownTotal*fx.quote.rate,currency)}</MoneyText>:fx.loading?<PocketAmountShimmer label="Updating display currency"/>:'—'):balanceUnavailable?<PocketBalanceRefresh failed loading={balanceLoading} onRefresh={retryBalances}/>:<span role="status" aria-label="Loading balances" className="pocket-shimmer mx-auto block h-10 w-44 rounded-xl bg-white/15 dark:bg-gray-950/10"/>
   const activityReady = !authenticated || activity.resolved
 
   useEffect(()=>{if(authenticated&&email)void import('./PocketSwapPage').catch(()=>{})},[authenticated,email])
@@ -154,19 +159,18 @@ export default function PocketHomePage() {
         </div>
       </div>
       <div className="mt-2 flex justify-center">
-        {!predictionTestMode&&<button type="button" aria-haspopup="dialog" aria-expanded={assetsOpen} onClick={() => setAssetsOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium transition hover:bg-white/15    dark:bg-gray-950/[0.07] dark:hover:bg-gray-950/10">Assets<ChevronRight className="h-3.5 w-3.5" /></button>}
+        <button type="button" aria-haspopup="dialog" aria-expanded={assetsOpen} onClick={() => setAssetsOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium transition hover:bg-white/15 dark:bg-gray-950/[0.07] dark:hover:bg-gray-950/10">Assets<ChevronRight className="h-3.5 w-3.5" /></button>
       </div>
     </section>
     <PocketWalletUpdateCard key={email} notice={pocketWalletPreparationNotice(wallets.walletUpdate, wallets.wallets)} onReview={() => open(POCKET_ROUTES.profile + "?feature=wallet-setup")} />
 
 
-    <section className={predictionTestMode?"grid grid-cols-5 gap-1":"grid grid-cols-4 gap-2"}>
+    <section className="grid grid-cols-4 gap-2">
       {(predictionTestMode?[
         { label: 'Send', icon: <Send className="h-6 w-6" />, path: POCKET_ROUTES.transfer },
         { label: 'Bills', icon: <Receipt className="h-6 w-6" />, path: POCKET_ROUTES.bills },
         { label: 'Convert', icon: <ArrowLeftRight className="h-6 w-6" />, path: POCKET_ROUTES.swap, locked:true },
         { label: 'Receive', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.receive },
-        { label: 'Deposit', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.deposit },
       ]:[
         { label: 'Send', icon: <Send className="h-6 w-6" />, path: POCKET_ROUTES.transfer },
         { label: 'Bills', icon: <Receipt className="h-6 w-6" />, path: POCKET_ROUTES.bills },
@@ -184,10 +188,10 @@ export default function PocketHomePage() {
       if(currency==='USDC')return usd>0&&usd<0.01?'<$0.01':formatPocketFiatAmount(usd,'USD')
       if(fx.quote?.currency===currency&&fx.quote.rate>0&&!fx.quote.stale&&fx.quote.expiresAt+30000>Date.now())return formatPocketFiatAmount(usd*fx.quote.rate,currency)
       return fx.loading?<PocketAmountShimmer label="Updating display currency"/>:'Unavailable'
-    }} unavailable={xlayer.unavailable||native.unavailable||celo.unavailable||eurc.unavailable||bsc.unavailable} total={displayTotal} lastKnownTotal={lastTotal} complete={balancesVisible} visible={balanceVisible} onClose={() => setAssetsOpen(false)} holdings={[...eurc.rows.map(row=>({id:'EURC:'+row.network,symbol:'EURC',icon:'/brand/eurc.png',network:row.network==='base'?'Base':'Arc',networkIcon:row.network==='base'?'/brand/base-logo.jpeg':'/brand/arc-logo.jpeg',quantity:row.quantity??0,valueUsd:row.valueUsd,known:row.quantity!==null,stale:row.status==='error'||eurc.unavailable,valueLoading:eurc.busy})),...native.rows.map(row=>{const asset=pocketNativeOnNetwork(row.network)!,network=NETWORKS.find(n=>n.key===row.network)!;return {id:'native:'+row.network,symbol:asset.symbol,icon:asset.icon,network:network.label,networkIcon:network.logo,quantity:row.quantity??0,valueUsd:row.valueUsd,known:row.quantity!==null,stale:row.status==='error'||native.unavailable,valueLoading:native.busy}}),...xlayer.holdings,...celo.holdings,...bsc.holdings,...NETWORKS.map(network => {
+    }} unavailable={balanceUnavailable} total={displayTotal} lastKnownTotal={lastTotal} complete={balancesVisible} visible={balanceVisible} onClose={() => setAssetsOpen(false)} holdings={[...eurc.rows.map(row=>({id:'EURC:'+row.network,symbol:'EURC',icon:'/brand/eurc.png',network:row.network==='base'?'Base':'Arc',networkIcon:row.network==='base'?'/brand/base-logo.jpeg':'/brand/arc-logo.jpeg',quantity:row.quantity??0,valueUsd:row.valueUsd,known:row.quantity!==null,stale:row.status==='error'||eurc.unavailable,valueLoading:eurc.busy})),...native.rows.filter(row=>row.network==='base'||row.network==='solana').map(row=>{const asset=pocketNativeOnNetwork(row.network)!,network=NETWORKS.find(n=>n.key===row.network)!;return {id:'native:'+row.network,symbol:asset.symbol,icon:asset.icon,network:network.label,networkIcon:network.logo,quantity:row.quantity??0,valueUsd:row.valueUsd,known:row.quantity!==null,stale:row.status==='error'||native.unavailable,valueLoading:native.busy}}),...NETWORKS.filter(network=>['base','arc','solana'].includes(network.key)).map(network => {
       const row = wallets.displayRows.find(item => item.key === network.key)
       return {id:'USDC:'+network.key,symbol:'USDC',icon:'/brand/usdc-circle-logo.png',network:network.label,networkIcon:network.logo,quantity:row?.balance ?? 0,valueUsd:row?.balance ?? 0,known:!authenticated || Boolean(row?.known),stale:row?.stale}
-    }), ...(pocketUsdtEnabled ? usdt.rows.map(row => {const network=NETWORKS.find(item=>item.key===row.network)!;return {id:'USDT:'+row.network,symbol:'USDT',icon:'/brand/usdt.svg',network:network.label,networkIcon:network.logo,quantity:row.balance,valueUsd:row.balance,known:row.known,stale:row.stale}}) : [])]} />}
+    }), ...(pocketUsdtEnabled ? usdt.rows.filter(row=>['base','arc','solana'].includes(row.network)).map(row => {const network=NETWORKS.find(item=>item.key===row.network)!;return {id:'USDT:'+row.network,symbol:'USDT',icon:'/brand/usdt.svg',network:network.label,networkIcon:network.logo,quantity:row.balance,valueUsd:row.balance,known:row.known,stale:row.stale}}) : [])]} />}
     {selectedActivityRow && <PocketActivityReceipt row={selectedActivityRow} onClose={() => setSelectedActivity(null)} />}
   </PocketRouteShell>
 }
