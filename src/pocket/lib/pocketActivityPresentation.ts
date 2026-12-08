@@ -7,7 +7,7 @@ import { formatStockQuantity } from './pocketStockDisplay'
 
 /** Recorded local payments use their original settlement amount, never a live conversion. */
 export function pocketActivityAmount(row:Parameters<typeof rawPocketActivityAmount>[0]):string{return currencyFirst(rawPocketActivityAmount(row))}
-function rawPocketActivityAmount(row: Pick<PocketActivityRow, 'source' | 'amountNgn' | 'fiatCurrency' | 'amount' | 'assetSymbol' | 'paycrestStatus' | 'refundAmount' | 'refundAsset' | 'payerFees' | 'direction'>): string {
+function rawPocketActivityAmount(row: Pick<PocketActivityRow, 'source' | 'amountNgn' | 'fiatCurrency' | 'amount' | 'assetSymbol' | 'paycrestStatus' | 'refundAmount' | 'refundAsset' | 'payerFees' | 'direction' | 'contextLabel' | 'activityLabel'>): string {
   if(row.source==='prediction-order')return '$'+formatPocketDisplayAmount(row.amount)
   if(row.source==='wallet-withdrawal'&&/prediction/i.test((row.contextLabel||'')+' '+(row.activityLabel||'')))return '$'+formatPocketDisplayAmount(row.amount)
   if(row.direction==='out'&&row.payerFees)return marketplaceFeeAmount(row.payerFees.totalUnits)+' USDC'
@@ -22,7 +22,8 @@ function rawPocketActivityAmount(row: Pick<PocketActivityRow, 'source' | 'amount
 }
 
 export function pocketActivityTitle(row: PocketActivityRow): string {
-  if (row.source === 'wallet-withdrawal' && /prediction/i.test((row.contextLabel || '')+' '+(row.activityLabel || ''))) return 'Prediction cash withdrawal'
+  if (row.source === 'wallet-withdrawal' && /prediction/i.test((row.contextLabel || '')+' '+(row.activityLabel || ''))) return 'Cash withdrawal'
+  if (row.source === 'prediction-order') return row.contextLabel || 'Prediction market'
   if(row.settlementType==='hosted_checkout')return 'Web payment'
   if (row.source === 'esim') return row.contextLabel || 'Travel data'
   if (row.source === 'bills') {
@@ -38,10 +39,11 @@ export function pocketActivityTitle(row: PocketActivityRow): string {
 export function pocketActivityAction(row: PocketActivityRow): string {
   if (row.source === 'prediction-order') {
     const status=pocketActivityStatus(row)
-    if (row.activityLabel === 'Prediction sale') return ['completed','confirmed','settled','successful'].includes(status) ? 'Position sold' : ['failed','cancelled','rejected'].includes(status) ? 'Sale failed' : 'Selling'
+    const completed=['completed','confirmed','successful','success'].includes(status)
+    const failed=['failed','cancelled','rejected','expired','not_submitted'].includes(status)
+    if (row.activityLabel === 'Prediction sale') return completed ? 'Position sold' : failed ? 'Sale failed' : 'Selling'
     if (['settled','won','lost'].includes(status)) return 'Settled'
-    if (['failed','cancelled','rejected','expired'].includes(status)) return 'Not placed'
-    return ['pending','processing','submitted','started'].includes(status) ? 'Submitted' : 'Placed'
+    return completed ? 'Placed' : failed ? 'Not placed' : 'Submitted'
   }
   if (row.source === 'esim') return 'eSIM'
   if (row.source?.startsWith('bank-') || row.settlementType?.toLowerCase() === 'instant_fiat') return 'Bank transfer'
@@ -72,7 +74,7 @@ export function pocketActivityIsCompletedIncoming(row: PocketActivityRow): boole
 }
 
 export function pocketActivityVisibleStatus(row: PocketActivityRow): string {
-  if (row.source === 'prediction-order') return ''
+  if (row.source === 'prediction-order' || (row.source === 'wallet-withdrawal' && /prediction/i.test((row.contextLabel || '')+' '+(row.activityLabel || '')))) return ''
   const status = pocketActivityStatus(row)
   if (status === 'awaiting_approval') return 'Approval required'
   if (status === 'needs_review') return 'Checking status'

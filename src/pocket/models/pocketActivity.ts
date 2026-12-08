@@ -13,6 +13,11 @@ export type PocketActivityRow = {
   merchantImageUrl?: string
   paymentMethod?: 'wallet' | 'card' | 'bank_transfer'
   cashFunding?: boolean
+  cashNativeFee?: string
+  cashNativeFeeAsset?: string
+  receiptInputUsdPrice?: number
+  receiptOutputUsdPrice?: number
+  cashInputUsdPrice?: number
   cashReceivedAmount?: string
   giftState?: 'funded' | 'claimed' | 'refunded'
   giftRecipient?: string
@@ -34,6 +39,7 @@ export type PocketActivityRow = {
   serviceFeeAsset?: string
   feeAmount?: string
   amount: string
+  requestedAmount?: string
   ts: number
   statusUpdatedAt?: number
   source?: string
@@ -48,6 +54,7 @@ export type PocketActivityRow = {
   paycrestStatus?: string
   activityLabel?: string
   predictionTicker?: string
+  predictionResult?: 'won' | 'lost'
   predictionSide?: 'up' | 'down'
   direction?: 'in' | 'out'
   recipient?: string

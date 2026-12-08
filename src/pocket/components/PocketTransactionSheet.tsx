@@ -14,8 +14,8 @@ import PocketGetApp from './PocketGetApp'
 import { Check, X, Undo2 } from './PocketIcons'
 
 export type PocketTransactionState = 'successful' | 'pending' | 'failed' | 'reversed'
-export default function PocketTransactionSheet({ title, state, statusLabel, amount, amountContent, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction, footer, headerIcon, detailsHeroIcon, successHaptic = true, detailsActionLabel = 'View details', detailsDoneLabel, detailsReceipt = false }: {
-  embedded?: boolean; statusAction?: ReactNode; detailsRows?: Array<[string, ReactNode]>; statusLabel?: string; title: string; state: PocketTransactionState; amount?: string; amountContent?: ReactNode; headerIcon?: ReactNode; detail?: string; receiptPending?: boolean
+export default function PocketTransactionSheet({ title, state, statusLabel, amount, amountContent, detailsAmountContent, detail, receipt, receiptPending = false, onDone, inline = false, embedded = false, children, detailsRows, statusAction, footer, headerIcon, detailsHeroIcon, successHaptic = true, detailsActionLabel = 'View details', detailsDoneLabel, detailsReceipt = false }: {
+  embedded?: boolean; statusAction?: ReactNode; detailsRows?: Array<[string, ReactNode]>; statusLabel?: string; title: string; state: PocketTransactionState; amount?: string; amountContent?: ReactNode; detailsAmountContent?: ReactNode; headerIcon?: ReactNode; detail?: string; receiptPending?: boolean
   detailsActionLabel?: string; detailsDoneLabel?: string; detailsReceipt?: boolean; detailsHeroIcon?: ReactNode
   receipt?: PaylinkReceipt | null; onDone: () => void; inline?: boolean; children?: ReactNode; footer?: ReactNode; successHaptic?: boolean
 }) {
@@ -44,7 +44,7 @@ export default function PocketTransactionSheet({ title, state, statusLabel, amou
     {detailsReceipt?<div className="mb-5 flex flex-col items-center text-center">
       {detailsHeroIcon&&<span aria-hidden="true" className="mb-3 flex h-14 w-14 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full [&>img]:h-full [&>img]:w-full">{detailsHeroIcon}</span>}
       <h2 className="mb-2 text-base font-semibold">{title}</h2>
-      {!receiptPending&&(amountContent||amount)&&<p className="text-xl font-semibold tabular-nums">{amountContent||<MoneyText>{amount}</MoneyText>}</p>}
+      {!receiptPending&&(detailsAmountContent||amountContent||amount)&&<p className="text-xl font-semibold tabular-nums">{detailsAmountContent||amountContent||<MoneyText>{amount}</MoneyText>}</p>}
     </div>:!detailsDoneLabel&&<h2 className="mb-5 text-base font-bold">{title}</h2>}
     <PocketTransactionDetails rows={detailsRows || []}/>{detail&&<p className="mb-4 text-sm text-gray-500 dark:text-gray-400">{detail}</p>}{children}{detailsReceipt&&footer&&<div className="mt-3">{footer}</div>}{detailsDoneLabel&&<button type="button" onClick={()=>setViewDetails(false)} className="pocket-cta-primary mt-5 w-full">{detailsDoneLabel}</button>}
   </PocketBottomSheet>

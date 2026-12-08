@@ -109,3 +109,42 @@ html.dark [data-pocket-auth='true'] [class~='border-white/35'] { border-color: r
 .pocket-shimmer::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / .22), transparent); animation: pocket-shimmer-sweep 1.7s ease-in-out infinite; }
 @keyframes pocket-shimmer-sweep { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .pocket-shimmer::after { animation: none; display: none; } }
+
+/* Amount entry: only fields scroll; actions and keypad stay at the safe-area base. */
+.pocket-keypad-layout { display:flex; flex-direction:column; flex:1 1 0%; min-height:0; gap:12px; }
+.pocket-keypad-fields { flex:1 1 0%; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+.pocket-bridge-fixed > .pocket-keypad-fields { overflow:hidden; }
+.pocket-bridge-fixed > .pocket-keypad-dock { padding-top:8px; }
+.pocket-keypad-dock { flex-shrink:0; margin-top:auto; padding-top:16px; }
+
+[data-pocket-sheet]:has(> .pocket-keypad-layout > .pocket-keypad-dock) { display:flex; flex-direction:column; height:90dvh; overflow:hidden; }
+
+/* Text entry uses the OS keyboard; never stack it with Pocket amount keys. */
+body:has([data-pocket-keyboard]) [aria-label="Amount keypad"] { display:none; }
+
+/* Earn amount entry fits its content, like the investment sheet. */
+[data-pocket-sheet]:has(> .pocket-keypad-layout.pocket-earn-keypad > .pocket-keypad-dock) { height:auto; }
+.pocket-earn-keypad, .pocket-earn-keypad > .pocket-keypad-fields { flex:0 1 auto; }
+
+
+.pocket-cash-feedback { min-height:1.25rem; }
+.pocket-cash-feedback > p { margin-block:0; }
+
+:is([data-pocket-swap-entry],[data-pocket-cash-entry]) [data-pocket-exchange-card] {
+  border-radius: 20px;
+  padding: 12px;
+  background: rgb(249 250 251);
+}
+.dark :is([data-pocket-swap-entry],[data-pocket-cash-entry]) [data-pocket-exchange-card] {
+  background: #171717;
+}
+:is([data-pocket-swap-entry],[data-pocket-cash-entry]) .pocket-keypad-dock:has(> [aria-label="Amount keypad"]) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:is([data-pocket-swap-entry],[data-pocket-cash-entry]) .pocket-keypad-dock > .pocket-cta-primary,
+:is([data-pocket-swap-entry],[data-pocket-cash-entry]) .pocket-keypad-dock > [data-pocket-funding-action] {
+  order: 1;
+  margin-top: 0;
+}
