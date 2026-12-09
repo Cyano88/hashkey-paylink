@@ -321,13 +321,19 @@ async function unlockPocketBaseWalletOnce({
 export async function unlockPocketBaseWallet(params: {
   authenticated: boolean
   email: string
+  privyUserId?: string
   getAccessToken: PocketAccessTokenReader
   shouldContinue?: () => boolean
 }) {
   const key = params.email.trim().toLowerCase()
   const pending = sharedPocketUnlocks.get(key)
   if (pending) return pending
-  const request = unlockPocketBaseWalletOnce(params)
+  const request = unlockPocketBaseWalletOnce(params).then(unlocked => {
+    if (params.privyUserId && !Capacitor.isNativePlatform()) {
+      saveCheckoutCircleSession({ userId: params.privyUserId, email: params.email, walletAppId: PRIVY_APP_ID || '' }, unlocked.session)
+    }
+    return unlocked
+  })
     .finally(() => sharedPocketUnlocks.delete(key))
   sharedPocketUnlocks.set(key, request)
   return request
@@ -384,6 +390,7 @@ export async function preparePocketWalletsAfterSignIn(params: {
 
 export async function reconnectPocketBaseWallet(params: {
   requireOtp?: boolean
+  prepareAdditionalWallets?: boolean
   authenticated: boolean
   email: string
   privyUserId?: string
@@ -396,6 +403,7 @@ export async function reconnectPocketBaseWallet(params: {
   if (params.privyUserId && !Capacitor.isNativePlatform()) {
     saveCheckoutCircleSession({ userId: params.privyUserId, email: params.email, walletAppId: PRIVY_APP_ID || '' }, unlocked.session)
   }
+  if (params.prepareAdditionalWallets === false) return unlocked
   const session = await preparePocketWalletsAfterSignIn({ ...params, session: unlocked.session })
   return { ...unlocked, session }
 }
