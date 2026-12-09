@@ -164,7 +164,7 @@ function PocketAccountApp({ account }: { account: string }) {
       const scope = circleLoginScope(await getAccessToken(), user?.id || '', email)
       if (!active) return null
       verifiedScope.current = scope
-      return mayRestoreCircleLogin(scope) ? restorePocketWalletSession(email) : null
+      return mayRestoreCircleLogin(scope) ? restorePocketWalletSession(email, { userId: user?.id || '', getAccessToken, shouldContinue: () => active }) : null
     })().then(async session => {
         if (!active) return
         if (!session) {
@@ -173,7 +173,7 @@ function PocketAccountApp({ account }: { account: string }) {
           return
         }
         automaticWalletSignInEmail.current = email
-        await preparePocketWalletsAfterSignIn({ email, getAccessToken, session, shouldContinue: () => active })
+        await preparePocketWalletsAfterSignIn({ email, getAccessToken, session, privyUserId: user?.id || '', shouldContinue: () => active })
         if (!active) return
         unlockedEmail.current = email
         setWalletUnlockState('ready')
@@ -195,7 +195,7 @@ function PocketAccountApp({ account }: { account: string }) {
     setWalletUnlockBusy(true)
     setWalletUnlockError('')
     try {
-      await reconnectPocketBaseWallet({ requireOtp: true, authenticated, email, getAccessToken, shouldContinue: () => activeIdentity.current === email })
+      await reconnectPocketBaseWallet({ requireOtp: true, authenticated, email, privyUserId: user?.id || '', getAccessToken, shouldContinue: () => activeIdentity.current === email })
       if (activeIdentity.current !== email) return
       rememberCircleLogin(verifiedScope.current)
       unlockedEmail.current = email

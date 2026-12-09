@@ -62,10 +62,8 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
   try{
     if(req.method!=='POST')return res.status(405).json({ok:false,error:'Method not allowed.'})
     const enabled=String(process.env.POCKET_WORLD_QUOTE_SECRET||'').trim().length>=32
-    const allowed=(process.env.POCKET_WORLD_ORDER_USERS||'').split(',').map(value=>value.trim()).filter(Boolean)
-    if(!enabled||!allowed.length)return res.status(404).json({ok:false,error:'Portfolio withdrawals are not available.'})
+    if(!enabled)return res.status(404).json({ok:false,error:'Portfolio withdrawals are not available.'})
     const {userId:ownerId}=await verifiedPrivyUser(req)
-    if(!allowed.includes(ownerId))return res.status(404).json({ok:false,error:'Portfolio withdrawals are not available.'})
     const link=await readCircleLink(circleLinkKey(ownerId,'solana','payment'))
     if(!link||link.privyUserId!==ownerId||link.chain!=='solana'||(link.purpose??'payment')!=='payment'||link.circleBlockchain!=='SOL')return res.status(409).json({ok:false,error:'Reconnect your Solana wallet.'})
     const action=String(req.body?.action||'')

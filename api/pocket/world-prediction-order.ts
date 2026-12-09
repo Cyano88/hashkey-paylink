@@ -35,10 +35,8 @@ const defaults = {
   enabled: () => {
     const key = (process.env.WORLD_API_KEY || '').trim()
     const secret = (process.env.POCKET_WORLD_QUOTE_SECRET || '').trim()
-    const allow = (process.env.POCKET_WORLD_ORDER_USERS || '').split(',').map(id => id.trim()).filter(Boolean)
-    return Boolean(key && secret.length >= 32 && allow.length)
+    return Boolean(key && secret.length >= 32)
   },
-  allowedUsers: () => (process.env.POCKET_WORLD_ORDER_USERS || '').split(',').map(id => id.trim()).filter(Boolean),
 }
 
 export type WorldOrderHandlerOverrides = Partial<typeof defaults>
@@ -52,7 +50,6 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
       if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ok: false, error: 'Method not allowed.'})
       if (!d.enabled()) return res.status(404).json({ok: false, error: 'World orders are not available.'})
       const {userId: ownerId} = await d.identity(req)
-      if (!d.allowedUsers().includes(ownerId)) return res.status(404).json({ok: false, error: 'World orders are not available.'})
       const link = await d.readLink(circleLinkKey(ownerId, 'solana', 'payment'))
       if (!link || link.privyUserId !== ownerId || link.chain !== 'solana' || (link.purpose ?? 'payment') !== 'payment' || link.circleBlockchain !== 'SOL') {
         return res.status(409).json({ok: false, error: 'Reconnect your Solana wallet.'})
