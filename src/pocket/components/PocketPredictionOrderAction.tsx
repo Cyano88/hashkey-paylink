@@ -15,6 +15,14 @@ type Review = {
   expiresAt: number
 }
 
+function quoteTermsNoWorse(reviewed:Review,fresh:Review){
+  try{
+    return reviewed.ticker===fresh.ticker&&reviewed.side===fresh.side&&reviewed.inputUnits===fresh.inputUnits&&
+      BigInt(fresh.outcomeUnits)>=BigInt(reviewed.outcomeUnits)&&BigInt(fresh.minimumOutcomeUnits)>=BigInt(reviewed.minimumOutcomeUnits)&&
+      fresh.feeLamports<=reviewed.feeLamports&&fresh.fundingLamports<=reviewed.fundingLamports
+  }catch{return false}
+}
+
 type OrderStatus = 'completed'|'failed'|'cancelled'|'not_submitted'|'pending'|'awaiting_approval'
 
 function orderFailureMessage(reason:unknown,direction:'buy'|'sell'='buy'){
@@ -57,6 +65,7 @@ export default function PocketPredictionOrderAction(p: Props) {
   const [quoteToken, setQuoteToken] = useState<string|null>(null)
   const [review, setReview] = useState<Review|null>(null)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const locked = useRef(false)
   const mounted = useRef(true)
   const busyCallback = useRef(p.onBusyChange)
@@ -82,11 +91,12 @@ export default function PocketPredictionOrderAction(p: Props) {
     return data
   }, [p.getAccessToken])
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (noticeAfterRefresh='') => {
     if (locked.current) return
     locked.current = true
     setStatus('quoting')
     setError('')
+    setNotice('')
     try {
       const data = await api({action: 'quote', series: p.ticker.split('-')[0], ticker: p.ticker, side: p.side, inputUnits: p.inputUnits})
       if (!mounted.current) return
@@ -99,6 +109,7 @@ export default function PocketPredictionOrderAction(p: Props) {
       setQuoteToken(data.quoteToken)
       setReview(data.quote)
       setStatus('reviewing')
+      setNotice(noticeAfterRefresh)
     } catch (reason) {
       if (mounted.current) {
         setError((reason as Error).message || 'Order quote unavailable.')
@@ -119,6 +130,12 @@ export default function PocketPredictionOrderAction(p: Props) {
         const s = data.status as OrderStatus
         if (s === 'completed') { p.onCompleted({txHash: data.txHash, outcomeUnits: data.amountOut, filledInputUnits: data.filledInputUnits, partialFill: Boolean(data.partialFill)}); return }
         if (s === 'failed' || s === 'not_submitted' || s === 'cancelled') {
+          setStatus('reviewing')
+          if(s==='not_submitted'&&data.failureReason==='price_moved_preflight'){
+            locked.current=false
+            await refresh('The price moved. Review the updated quote and confirm again.')
+            return
+          }
           p.onFailed(data.failureReason ? orderFailureMessage(data.failureReason,'buy') : s === 'failed' ? orderFailureMessage(undefined,'buy') : 'This order did not reach Solana.')
           return
         }
@@ -129,41 +146,67 @@ export default function PocketPredictionOrderAction(p: Props) {
       await new Promise(r => setTimeout(r, 3_000))
     }
     if (mounted.current) p.onFailed('Order is still processing. Open Activity to check back.')
-  }, [api, p])
+  }, [api, p, refresh])
 
   const confirm = useCallback(async () => {
     if (!quoteToken || !review || locked.current) return
-    if (review.expiresAt <= Date.now()) { setError('Review expired. Refresh the price.'); await refresh(); return }
-    const approval = takePocketPaymentApproval()
-    if (!approval) { setError('Confirm with your PIN or fingerprint.'); return }
     locked.current = true
-    setStatus('signing')
+    setStatus('quoting')
     setError('')
+    setNotice('')
     let challengeCreated = false
     let signed = false
+    let activeQuoteToken = quoteToken
     try {
+      const fresh=await api({action:'quote',series:p.ticker.split('-')[0],ticker:p.ticker,side:p.side,inputUnits:p.inputUnits})
+      if(!mounted.current)return
+      const freshReview={...fresh.quote,closesAt:fresh.closesAt,needsSol:Boolean(fresh.needsSol)} as Review&{closesAt:number;needsSol:boolean}
+      const termsNoWorse=quoteTermsNoWorse(review,freshReview)
+      reviewCallback.current(freshReview)
+      setReview(freshReview)
+      setQuoteToken(fresh.quoteToken)
+      activeQuoteToken=fresh.quoteToken
+      if(!fresh.sufficientBalance){
+        setError('Add SOL to your Solana wallet to cover this order.')
+        setStatus('reviewing')
+        return
+      }
+      if(!termsNoWorse){
+        setNotice('The price or fees changed. Review the updated terms, then confirm again.')
+        setStatus('reviewing')
+        return
+      }
+      const approval = takePocketPaymentApproval()
+      if (!approval) { setError('Confirm with your PIN or fingerprint.'); setStatus('reviewing'); return }
+      setStatus('signing')
       const session = await p.getSolanaSession()
-      const executed = await api({action: 'execute', quoteToken, circleUserToken: session.userToken}, approval.token)
+      const executed = await api({action: 'execute', quoteToken:activeQuoteToken, circleUserToken: session.userToken}, approval.token)
       if (!executed.challengeId) throw Error('Approval could not start.')
       challengeCreated = true
       const signedTransaction = await executeCirclePredictionOrderChallenge({
         session, challengeId: executed.challengeId,
-        prediction: {ticker: marketName(review.ticker), side: review.side, inputUsdc: displayUsdc(review.inputUnits), outcomeCash: displayOutcomeCash(review.outcomeUnits)},
+        prediction: {ticker: marketName(freshReview.ticker), side: freshReview.side, inputUsdc: displayUsdc(freshReview.inputUnits), outcomeCash: displayOutcomeCash(freshReview.outcomeUnits)},
       })
       signed = true
       if (!mounted.current) return
       setStatus('submitting')
-      const submitted = await api({action: 'submit', quoteToken, signedTransaction})
+      const submitted = await api({action: 'submit', quoteToken:activeQuoteToken, signedTransaction})
       if (!mounted.current) return
       if (submitted.status === 'completed') { p.onCompleted({txHash: submitted.txHash, outcomeUnits: submitted.amountOut, filledInputUnits: submitted.filledInputUnits, partialFill: Boolean(submitted.partialFill)}); return }
       if (submitted.status === 'failed' || submitted.status === 'not_submitted') {
+        setStatus('reviewing')
+        if(submitted.status==='not_submitted'&&submitted.failureReason==='price_moved_preflight'){
+          locked.current=false
+          await refresh('The price moved. Review the updated quote and confirm again.')
+          return
+        }
         p.onFailed(submitted.reason === 'cancelled' ? 'Order was cancelled before it reached Solana.' : submitted.failureReason ? orderFailureMessage(submitted.failureReason,'buy') : submitted.status === 'failed' ? orderFailureMessage(undefined,'buy') : 'This order did not reach Solana.')
         return
       }
       setStatus('polling')
-      await poll(quoteToken)
+      await poll(activeQuoteToken)
     } catch (reason) {
-      if (challengeCreated && !signed) await api({action: 'cancel', quoteToken}).catch(() => {})
+      if (challengeCreated && !signed) await api({action: 'cancel', quoteToken:activeQuoteToken}).catch(() => {})
       if (mounted.current) {
         setError((reason as Error).message || 'Order could not be submitted.')
         setStatus('reviewing')
@@ -177,6 +220,7 @@ export default function PocketPredictionOrderAction(p: Props) {
   const label = status === 'quoting' ? 'Updating price' : status === 'signing' ? 'Confirming' : status === 'submitting' ? 'Submitting' : status === 'polling' ? 'Confirming on Solana' : 'Confirm order'
   return <div className="space-y-3">
     {error && <p role="alert" className="text-center text-sm text-red-600 dark:text-red-300">{error}</p>}
+    {notice && <p role="status" className="text-center text-sm text-gray-600 dark:text-gray-300">{notice}</p>}
     {status === 'reviewing' && review ? (
       <PocketSlideAction
         onPrepare={async () => {}}
