@@ -102,10 +102,11 @@ export default function PocketPredictionFunds({onOpenPosition,onExploreMarkets,v
     return kind==='withdraw'?item.status==='completed'?'Withdrawn to Pocket':item.status==='not_submitted'?'Withdrawal not sent':item.status==='cancelled'?'Withdrawal cancelled':item.status==='failed'?'Withdrawal failed':['submitted','pending','processing','started'].includes(item.status||'')?'Withdrawing':'Withdrawal status unavailable':kind==='sell'?'Sold':kind==='buy'?'Placed':'Prediction'
   }
   function signedActivityAmount(item:PredictionRow){
-    if(item.result)return typeof item.pnlUsd==='number'?(item.pnlUsd<0?'−':'+')+money(Math.abs(item.pnlUsd)):'P&L unavailable'
+    if(item.result==='won')return typeof item.usd==='number'?'+'+money(Math.abs(item.usd)):'Payout unavailable'
+    if(item.result==='lost')return typeof item.pnlUsd==='number'?(item.pnlUsd<0?'−':'+')+money(Math.abs(item.pnlUsd)):'P&L unavailable'
     const kind=item.kind||String(item.side||'').split('_')[0]
     if(kind==='withdraw'){if(item.status==='completed'&&typeof item.usd==='number')return '+'+money(Math.abs(item.usd));if(['failed','not_submitted','cancelled'].includes(item.status||''))return 'Not sent';const cashAmount=Number(item.amount);return Number.isFinite(cashAmount)&&cashAmount>0?money(cashAmount):'Checking'}
-    if(kind==='buy'&&item.status==='failed'){const attempted=Number(item.amount);return Number.isFinite(attempted)&&attempted>0?money(attempted):'Not placed'}
+    if(kind==='buy'&&item.status==='failed')return 'Not spent'
     if(kind==='sell'&&item.status==='failed')return 'Not sold'
     if(typeof item.usd!=='number')return amount(item.usd)
     if(kind==='buy')return '−'+money(Math.abs(item.usd))
