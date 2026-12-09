@@ -152,5 +152,12 @@ export async function broadcastWorldOrder(record: CirclePocketActionRecord, raw:
   if (outcome.kind === 'accepted' && outcome.signature !== hash) {
     note.landerSignatureMismatch = outcome.signature
   }
+  if (outcome.kind === 'rpc_error' && outcome.code === -32002) {
+    const failureReason = /SlippageLimitExceeded|Slippage limit exceeded/i.test(outcome.message) || outcome.logs?.some(line => /SlippageLimitExceeded|Slippage limit exceeded/i.test(line))
+      ? 'price_moved_preflight'
+      : 'preflight_failed'
+    await d.record({...record, status: 'not_submitted', metadata: {...note, failureReason, approvalOutcome: 'preflight_rejected'}})
+    return
+  }
   await d.record({...record, metadata: note})
 }

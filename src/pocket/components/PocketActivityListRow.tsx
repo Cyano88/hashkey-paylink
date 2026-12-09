@@ -66,6 +66,7 @@ function PocketActivityDisplayAmount({row,priceUsd,homeRate,pricing}:{homeRate?:
     setLast({key,amount})
   },[email,key,saved,raw,amount])
   if(row.source==='prediction-order'||(row.source==='wallet-withdrawal'&&/prediction/i.test((row.contextLabel||'')+' '+(row.activityLabel||''))))return <MoneyText>{pocketActivitySignedAmount(row)}</MoneyText>
+  if(localAmount===null&&!stableAsset&&priceUsd===undefined&&!pricing&&['wallet-deposit','wallet-withdrawal'].includes(row.source||''))return <MoneyText>{raw}</MoneyText>
   if (saved || amount !== raw || (localAmount !== null && displayCurrency === sourceCurrency)) return <MoneyText>{saved || amount}</MoneyText>
   // The list amount uses the selected currency. Reserve its space until that
   // value exists; the row and its receipt still identify the original asset.
