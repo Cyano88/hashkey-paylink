@@ -97,6 +97,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         let feeLamports: number | null = null
         let fundingLamports: number | null = null
         let needsSol = false
+        let shortfallLamports = 0
         let sufficientBalance = false
         let economicEffectsVerified = false
         let verificationIssue = 'not_checked'
@@ -135,65 +136,74 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             const walletFunds = before.value[0]?.lamports ?? 0
             needsSol = feeLamports !== null && walletFunds < feeLamports
 
-            let simulation = feeTx
-            let openingBalance = walletFunds
-            let walletPaysFee = true
-            if (needsSol) {
-              const [identity] = await rpc.getSlotLeaders(before.context.slot, 1)
-              const payer = new PublicKey(identity)
-              const tables = await Promise.all(feeTx.message.addressTableLookups.map(async ({accountKey}) => {
-                const table = await rpc.getAddressLookupTable(accountKey)
-                if (!table.value) throw Error('Lookup table unavailable.')
-                return table.value
-              }))
-              const original = TransactionMessage.decompile(feeTx.message, {addressLookupTableAccounts: tables})
-              if (feeTx.message.getAccountKeys({addressLookupTableAccounts: tables}).keySegments().flat().some(key => key.equals(payer))) return
-              const credit = 10_000_000
-              simulation = new VersionedTransaction(new TransactionMessage({
-                payerKey: payer,
-                recentBlockhash: feeTx.message.recentBlockhash,
-                instructions: [SystemProgram.transfer({fromPubkey: payer, toPubkey: wallet, lamports: credit}), ...original.instructions],
-              }).compileToV0Message(tables))
-              openingBalance += credit
-              walletPaysFee = false
-            }
-            let estimate: Awaited<ReturnType<typeof rpc.simulateTransaction>> | undefined
-            for (let attempt = 0; attempt < 4; attempt++) {
-              try {
-                estimate = await rpc.simulateTransaction(simulation, {
-                  sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed',
-                  minContextSlot: before.context.slot,
-                  accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), destinationAccount.toBase58()]},
-                })
-                break
-              } catch (error) {
-                if (attempt === 3 || !/minimum context slot has not been reached/i.test(String(error))) throw error
-                await new Promise(resolve => setTimeout(resolve, 350))
+            let systemFundingError = false
+            const simulateWalletEffects = async (creditWallet: boolean) => {
+              let simulation = feeTx
+              let openingBalance = walletFunds
+              let walletPaysFee = true
+              if (creditWallet) {
+                const [identity] = await rpc.getSlotLeaders(before.context.slot, 1)
+                const payer = new PublicKey(identity)
+                const tables = await Promise.all(feeTx.message.addressTableLookups.map(async ({accountKey}) => {
+                  const table = await rpc.getAddressLookupTable(accountKey)
+                  if (!table.value) throw Error('Lookup table unavailable.')
+                  return table.value
+                }))
+                const original = TransactionMessage.decompile(feeTx.message, {addressLookupTableAccounts: tables})
+                if (feeTx.message.getAccountKeys({addressLookupTableAccounts: tables}).keySegments().flat().some(key => key.equals(payer))) return
+                const credit = 10_000_000
+                simulation = new VersionedTransaction(new TransactionMessage({
+                  payerKey: payer,
+                  recentBlockhash: feeTx.message.recentBlockhash,
+                  instructions: [SystemProgram.transfer({fromPubkey: payer, toPubkey: wallet, lamports: credit}), ...original.instructions],
+                }).compileToV0Message(tables))
+                openingBalance += credit
+                walletPaysFee = false
               }
+              let estimate: Awaited<ReturnType<typeof rpc.simulateTransaction>> | undefined
+              for (let attempt = 0; attempt < 4; attempt++) {
+                try {
+                  estimate = await rpc.simulateTransaction(simulation, {
+                    sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed',
+                    minContextSlot: before.context.slot,
+                    accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), destinationAccount.toBase58()]},
+                  })
+                  break
+                } catch (error) {
+                  if (attempt === 3 || !/minimum context slot has not been reached/i.test(String(error))) throw error
+                  await new Promise(resolve => setTimeout(resolve, 350))
+                }
+              }
+              if (!estimate) return
+              const after = estimate.value.accounts
+              if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || (order.executionMode==='sync'&&!after[2])) {
+                verificationIssue = estimate.value.err ? 'simulation_error:' + JSON.stringify(estimate.value.err).slice(0, 160) : 'simulation_accounts_missing'
+                const failedProgram = estimate.value.logs?.map(line => /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) failed:/.exec(line)?.[1]).find(Boolean)
+                systemFundingError = Boolean(estimate.value.err && failedProgram === SystemProgram.programId.toBase58() && estimate.value.logs?.some(line => line === 'Program ' + failedProgram + ' failed: custom program error: 0x1'))
+                if (failedProgram) verificationIssue += ':program=' + failedProgram
+                return
+              }
+              const simulatedData = (index: number) => Buffer.from(after[index]!.data[0], 'base64')
+              const beforeInput = tokenAmount(before.value[1]?.data, inputMint)
+              const afterInput = tokenAmount(simulatedData(1), inputMint)
+              const beforeOutput = tokenAmount(before.value[2]?.data, outputMint)
+              const afterOutput = after[2] ? tokenAmount(simulatedData(2), outputMint) : beforeOutput
+              if (beforeInput - afterInput !== BigInt(order.inputUnits)) { verificationIssue = 'input_delta_mismatch'; return }
+              if (afterOutput===null || (order.executionMode === 'sync' && afterOutput - beforeOutput < BigInt(minimumOutputUnits))) { verificationIssue = 'output_delta_mismatch'; return }
+              economicEffectsVerified = true
+              const funding = (after[2]?.lamports ?? 0) - (before.value[2]?.lamports ?? 0)
+              if (funding >= 0 && openingBalance - after[0].lamports === (walletPaysFee ? feeLamports : 0) + funding) {
+                const required = feeLamports + funding
+                if (creditWallet && walletFunds >= required) { verificationIssue = 'funding_shortfall_unconfirmed'; return }
+                shortfallLamports = Math.max(0, required - walletFunds)
+                fundingLamports = funding
+                needsSol = walletFunds < required
+                sufficientBalance = !needsSol
+              } else verificationIssue = 'sol_delta_mismatch'
             }
-            if (!estimate) return
-            const after = estimate.value.accounts
-            if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || (order.executionMode==='sync'&&!after[2])) {
-              verificationIssue = estimate.value.err ? 'simulation_error:' + JSON.stringify(estimate.value.err).slice(0, 160) : 'simulation_accounts_missing'
-              const failedProgram = estimate.value.logs?.map(line => /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) failed:/.exec(line)?.[1]).find(Boolean)
-              if (failedProgram) verificationIssue += ':program=' + failedProgram
-              return
-            }
-            const simulatedData = (index: number) => Buffer.from(after[index]!.data[0], 'base64')
-            const beforeInput = tokenAmount(before.value[1]?.data, inputMint)
-            const afterInput = tokenAmount(simulatedData(1), inputMint)
-            const beforeOutput = tokenAmount(before.value[2]?.data, outputMint)
-            const afterOutput = after[2] ? tokenAmount(simulatedData(2), outputMint) : beforeOutput
-            if (beforeInput - afterInput !== BigInt(order.inputUnits)) { verificationIssue = 'input_delta_mismatch'; return }
-            if (afterOutput===null || (order.executionMode === 'sync' && afterOutput - beforeOutput < BigInt(minimumOutputUnits))) { verificationIssue = 'output_delta_mismatch'; return }
-            economicEffectsVerified = true
-            const funding = (after[2]?.lamports ?? 0) - (before.value[2]?.lamports ?? 0)
-            if (funding >= 0 && openingBalance - after[0].lamports === (walletPaysFee ? feeLamports : 0) + funding) {
-              fundingLamports = funding
-              const required = feeLamports + funding
-              needsSol = walletFunds < required
-              sufficientBalance = !needsSol
-            } else verificationIssue = 'sol_delta_mismatch'
+            const initialCredit = needsSol
+            await simulateWalletEffects(initialCredit)
+            if (!initialCredit && systemFundingError) await simulateWalletEffects(true)
           } catch (error) { verificationIssue = 'verification_exception:' + (error instanceof Error ? error.message : String(error)).slice(0, 160) }
         }, missingPayer ? 150 : 0, direction)
 
@@ -238,7 +248,8 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         return res.json({
           ok: true,
           quote: worldOrderReview(quote),
-          quoteToken: sealWorldOrder(quote),
+          quoteToken: sufficientBalance ? sealWorldOrder(quote) : null,
+          shortfallLamports,
           needsSol,
           sufficientBalance,
           closesAt: market.closesAt,

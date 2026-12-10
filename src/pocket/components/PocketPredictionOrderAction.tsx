@@ -43,7 +43,7 @@ type Props = {
   onCompleted: (summary: {txHash?: string; outcomeUnits?: string; filledInputUnits?: string; partialFill?: boolean}) => void
   onFailed: (reason: string) => void
   onBusyChange: (busy: boolean) => void
-  onReview: (review: Review & {closesAt: number; needsSol: boolean}) => void
+  onReview: (review: Review & {closesAt: number; needsSol: boolean; shortfallLamports?:number}) => void
 }
 
 function displayOutcomeCash(units: string) {
@@ -100,7 +100,7 @@ export default function PocketPredictionOrderAction(p: Props) {
     try {
       const data = await api({action: 'quote', series: p.ticker.split('-')[0], ticker: p.ticker, side: p.side, inputUnits: p.inputUnits})
       if (!mounted.current) return
-      reviewCallback.current({...data.quote, closesAt: data.closesAt, needsSol: Boolean(data.needsSol)})
+      reviewCallback.current({...data.quote, closesAt: data.closesAt, needsSol: Boolean(data.needsSol), shortfallLamports:data.shortfallLamports})
       if (!data.sufficientBalance) {
         setError('Add SOL to your Solana wallet to cover this order.')
         setStatus('idle')
@@ -164,7 +164,7 @@ export default function PocketPredictionOrderAction(p: Props) {
         if (!mounted.current) return
         const next = fresh.quote as Review
         if (next.ticker !== p.ticker || next.side !== p.side || next.inputUnits !== p.inputUnits) throw Error('The order details changed. Reopen this market.')
-        reviewCallback.current({...next, closesAt:fresh.closesAt, needsSol:Boolean(fresh.needsSol)})
+        reviewCallback.current({...next, closesAt:fresh.closesAt, needsSol:Boolean(fresh.needsSol), shortfallLamports:fresh.shortfallLamports})
         setReview(next)
         setQuoteToken(fresh.quoteToken)
         if (!fresh.sufficientBalance) {

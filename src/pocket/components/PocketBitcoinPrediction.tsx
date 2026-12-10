@@ -27,7 +27,7 @@ export class MarketExpiredError extends Error {}
 
 type Observation = {ts:number;percentage:number}
 export type BitcoinMarket = {ticker:string;title:string;target:string;opensAt:number;yesAsk?:string|null;noAsk?:string|null;points:Observation[];rules:string;closesAt:number}
-type Quote = {needsSol?:boolean;feeLamports?:number|null;fundingLamports?:number|null;ticker:string;side:'up'|'down';inputUnits:string;outcomeUnits:string;minimumOutcomeUnits:string;closesAt:number}
+type Quote = {shortfallLamports?:number;needsSol?:boolean;feeLamports?:number|null;fundingLamports?:number|null;ticker:string;side:'up'|'down';inputUnits:string;outcomeUnits:string;minimumOutcomeUnits:string;closesAt:number}
 type Query = {ticker:string;side:'up'|'down';units:string}
 
 const solCost=(lamports:number)=>'SOL '+(lamports/1e9).toLocaleString('en-US',{maximumFractionDigits:9})
@@ -146,7 +146,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
           ...(typeof quote.fundingLamports==='number'&&quote.fundingLamports>0?[['Account setup',solCost(quote.fundingLamports)] as [string,string]]:[]),
           ...(typeof quote.feeLamports==='number'&&typeof quote.fundingLamports==='number'?[['Total to pay',<span className="inline-flex items-center justify-end gap-1.5"><img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/><span>{displayUsdcUnits(quote.inputUnits)}</span><span>+ {solCost(quote.feeLamports+quote.fundingLamports)}</span></span>] as [string,ReactNode]]:[])
         ]}/>
-        {quote.needsSol?<p className="text-xs text-gray-500 dark:text-gray-400">Add SOL to your Solana wallet to place this prediction.</p>:null}
+        {quote.needsSol?<p className="text-xs text-gray-500 dark:text-gray-400">{quote.shortfallLamports ? 'Add '+(quote.shortfallLamports/1e9).toLocaleString('en-US',{maximumFractionDigits:9})+' SOL to cover this order.' : 'Add SOL to your Solana wallet to place this prediction.'}</p>:null}
         {quote.needsSol?<PocketFundingAction asset="SOL" network="solana" address={address} flow="prediction" showHint={false} onReturn={()=>{setQuote(null);setError('')}} onCancel={()=>{}}><></></PocketFundingAction>:orderResult?<div className="space-y-3"><p role="status" className="text-center text-sm">{orderResult}</p><button className="pocket-cta-primary w-full" onClick={()=>{setOrderResult(null);closeEntry()}} disabled={orderBusy}>Done</button></div>:orderingReady?<PocketPredictionOrderAction ticker={quote.ticker} side={quote.side} inputUnits={quote.inputUnits} getAccessToken={getAccessToken!} getSolanaSession={getSolanaSession!} onBusyChange={setOrderBusy} onReview={next=>setQuote(next)} onCompleted={summary=>{window.dispatchEvent(new Event('pocket:prediction-refresh'));setPlacedOrder({title:name+' '+(quote.side==='up'?'Up':'Down')+' · '+durationLabel(Math.round((market.closesAt-market.opensAt)/60)),asset,side:quote.side,inputUnits:quote.inputUnits,txHash:summary.txHash,filledInputUnits:summary.filledInputUnits,partialFill:summary.partialFill});closeEntry()}} onFailed={msg=>setOrderResult(msg)}/>:<div className="space-y-3"><p role="status" className="text-center text-sm text-gray-500">Connect your Pocket wallet to continue.</p><button className="pocket-cta-primary w-full" onClick={closeEntry}>Done</button></div>}
       </div>:<div>
         <h3 className="mb-4 text-center text-base font-medium">{name} {side==='up'?'Up':'Down'}</h3>

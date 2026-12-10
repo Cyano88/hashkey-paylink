@@ -26,6 +26,7 @@ export async function worldPreview(query: Request['query']) {
   }
   let feeLamports: number|null=null
   let fundingLamports: number|null=null
+  let shortfallLamports:number|undefined
   let needsSol=false
   const rpc=new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com','confirmed')
   const missingPayer=wallet ? (await rpc.getBalance(wallet).catch(()=>null))===0 : false
@@ -71,12 +72,13 @@ export async function worldPreview(query: Request['query']) {
       const funding=after[1].lamports-(before.value[1]?.lamports??0)
       if(funding>=0 && openingBalance-after[0].lamports===(walletPaysFee?feeLamports:0)+funding){
         fundingLamports=funding
-        needsSol=walletFunds<feeLamports+funding
+        shortfallLamports=Math.max(0,feeLamports+funding-walletFunds)
+        needsSol=shortfallLamports>0
       }
     } catch { /* A quote remains useful when its SOL estimate is unavailable. */ }
   }, missingPayer ? 150 : 0)
   return {side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:quote.outcomeUnits,
-    minimumOutcomeUnits:quote.minimumOutcomeUnits,ticker:market.ticker,closesAt:market.closesAt,feeLamports,fundingLamports,needsSol}
+    minimumOutcomeUnits:quote.minimumOutcomeUnits,ticker:market.ticker,closesAt:market.closesAt,feeLamports,fundingLamports,needsSol,shortfallLamports}
 }
 
 export default async function worldPreviewHandler(req: Request,res: Response) {
