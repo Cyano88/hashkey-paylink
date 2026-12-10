@@ -4,7 +4,7 @@ export type CheckoutSessionChain='base'|'arbitrum'|'arc'|'ethereum'|'polygon'
 type Wallet=CircleEvmEmailSession['wallet']
 type StorageLike=Pick<Storage,'getItem'|'setItem'|'removeItem'|'key'|'length'>
 const prefix=(owner:ArcTradeSessionOwner)=>'pocket:checkout-session:v1:'+encodeURIComponent(owner.walletAppId)+':'+encodeURIComponent(owner.userId)+':'
-const invalid=(e:unknown)=>/HTTP (401|403)|(?:refresh|user|session) token.{0,60}(?:invalid|expired|revoked|already used)|(?:invalid|expired|revoked).{0,60}(?:refresh|user|session) token|unauthori[sz]ed/i.test(String((e as Error)?.message||e))
+const invalid=(e:unknown)=>/HTTP (401|403)|(?:refresh|user|session) token.{0,60}(?:invalid|expired|revoked|already used)|(?:invalid|expired|revoked).{0,60}(?:refresh|user|session) token|unauthori[sz]ed|did not return a refreshed wallet session/i.test(String((e as Error)?.message||e))
 const matches=(a:Wallet,b:Wallet)=>a.id===b.id&&a.address.toLowerCase()===b.address.toLowerCase()&&a.blockchain===b.blockchain
 export function createCheckoutSessionPersistence(deps:{storage:()=>StorageLike;identity:(chain:CheckoutSessionChain)=>Promise<{appId:string;deviceId:string|null}>;refresh:(s:CircleEvmEmailSession)=>Promise<CircleEvmEmailSession>;resolve:(s:CircleEvmEmailSession,token:string,chain:CheckoutSessionChain,wallet:Wallet,active:()=>boolean)=>Promise<CircleEvmEmailSession>}){
  const locks=new Map<string,Promise<unknown>>()
@@ -17,24 +17,30 @@ export function createCheckoutSessionPersistence(deps:{storage:()=>StorageLike;i
   try{deps.storage().setItem(prefix(owner)+s.appId,JSON.stringify({version:1,owner,session}))}catch{}
  }
  const clear=(owner:ArcTradeSessionOwner)=>{try{const storage=deps.storage();for(let i=storage.length-1;i>=0;i--){const key=storage.key(i);if(key?.startsWith(prefix(owner)))storage.removeItem(key)}}catch{}}
- const restore=async(owner:ArcTradeSessionOwner,token:string,chain:CheckoutSessionChain,wallet:Wallet,active:()=>boolean)=>{
+ const restore=async(owner:ArcTradeSessionOwner,token:string,chain:CheckoutSessionChain,wallet:Wallet|undefined,active:()=>boolean)=>{
   if(!token||!active())return undefined
   const identity=await deps.identity(chain),key=prefix(owner)+identity.appId
   const run=async()=>{
    const raw=read(key);if(!raw||!active())return undefined
    let saved;try{saved=JSON.parse(raw)}catch{remove(key);return undefined}
    const s=saved?.session
-   if(saved?.version!==1||saved.owner?.userId!==owner.userId||saved.owner?.walletAppId!==owner.walletAppId||saved.owner?.email?.toLowerCase()!==owner.email.toLowerCase()||s?.appId!==identity.appId||s?.deviceId!==identity.deviceId||!s?.refreshToken||!s?.userToken||!s?.wallet?.id||!['base','arbitrum','arc','ethereum','polygon'].includes(s.chain)){remove(key);return undefined}
+   if(saved?.version!==1||saved.owner?.userId!==owner.userId||saved.owner?.walletAppId!==owner.walletAppId||saved.owner?.email?.toLowerCase()!==owner.email.toLowerCase()||s?.appId!==identity.appId||s?.deviceId!==identity.deviceId||!s?.refreshToken||!s?.userToken||!s?.wallet?.id||!s?.wallet?.address||!s?.wallet?.blockchain||!['base','arbitrum','arc','ethereum','polygon'].includes(s.chain)){remove(key);return undefined}
+   const expectedWallet=wallet??s.wallet
    let renewed:CircleEvmEmailSession
    try{renewed=await deps.refresh({...s,encryptionKey:''})}catch(e){if(invalid(e)&&read(key)===raw){remove(key);return undefined}throw e}
-   if(!renewed.encryptionKey||!renewed.refreshToken||renewed.appId!==s.appId||renewed.deviceId!==s.deviceId||!matches(renewed.wallet,s.wallet))throw Error('The restored Circle session changed wallet identity.')
+   if(!renewed.encryptionKey||!renewed.refreshToken||renewed.appId!==s.appId||renewed.deviceId!==s.deviceId||!matches(renewed.wallet,s.wallet)){if(read(key)===raw)remove(key);return undefined}
    if(read(key)!==raw)return undefined
    save(owner,renewed)
    const renewalRecord=read(key)
    if(!active())return undefined
-   const resolved=await deps.resolve(renewed,token,chain,wallet,active)
+   // A wallet-link request may have failed after OTP succeeded. In that case
+   // the refreshed Circle session itself is the recovery input; the caller
+   // will re-link it through the ownership-verifying Pocket endpoint. The
+   // restoreCheckoutWallet endpoint requires an existing link, so calling it
+   // here would make that partial-login state impossible to recover.
+   const resolved=wallet?await deps.resolve(renewed,token,chain,expectedWallet,active):renewed
    if(!active()||read(key)!==renewalRecord)return undefined
-   if(resolved.chain!==chain||resolved.appId!==identity.appId||!matches(resolved.wallet,wallet))throw Error('The restored session does not match your Pocket wallet.')
+   if(resolved.chain!==chain||resolved.appId!==identity.appId||!matches(resolved.wallet,expectedWallet)){if(read(key)===renewalRecord)remove(key);return undefined}
    save(owner,resolved)
    return resolved
   }
@@ -47,11 +53,9 @@ const sessions=createCheckoutSessionPersistence({
  storage:()=>window.sessionStorage,
  identity:async chain=>(await import('./circleEvmEmailWallet')).circleEvmEmailSessionIdentity(chain),
  refresh:async s=>(await import('./circleEvmEmailWallet')).refreshCircleEvmEmailSession(s),
- resolve:async(s,token,chain,wallet,active)=>{
+ resolve:async(s,token,chain)=>{
   const {restoreBrowserCheckoutWallet}=await import('./circleEvmEmailWallet')
   const restored=await restoreBrowserCheckoutWallet(s,token,chain)
-  if(!active())throw Error('Your signed-in account changed.')
-  if(!matches(restored.wallet,wallet))throw Error('Your wallet could not be verified. Reconnect and try again.')
   return restored
  }
 })

@@ -757,9 +757,17 @@ export async function resumeCircleArcMainnetWallet(session: CircleEvmEmailSessio
   return { ...session, chain: 'arc', wallet, arcMainnetWallet: wallet }
 }
 
+export type CircleEvmEmailConnectOptions = {
+  /** Reopen an already-linked wallet without running first-time topology setup. */
+  expectedWallet?: CircleEvmWallet
+  getAccessToken?: () => Promise<string | null>
+  onSession?: (session: CircleEvmEmailSession) => void | Promise<void>
+}
+
 export async function connectCircleEvmEmailWallet(
   email: string,
   chain: ChainKey,
+  options: CircleEvmEmailConnectOptions = {},
 ): Promise<CircleEvmEmailSession> {
   if (chain !== 'base' && chain !== 'arbitrum' && chain !== 'arc') throw new Error('Circle email wallet is not enabled for this chain.')
   const appId = await appIdForChainAsync(chain)
@@ -866,6 +874,31 @@ export async function connectCircleEvmEmailWallet(
     }
   }), CIRCLE_EMAIL_VERIFICATION_TIMEOUT_MS, 'Code expired. Request a new code.')
     .finally(() => { removeCircleOtpCancel(); removeLoginListener(); closeCircleSdkModal(); restorePocketViewport() })
+
+  if (options.expectedWallet) {
+    if (chain !== 'base' || !options.getAccessToken) throw new Error('The linked Circle wallet could not be restored.')
+    const pending: CircleEvmEmailSession = {
+      userToken: login.userToken,
+      encryptionKey: login.encryptionKey,
+      refreshToken: login.refreshToken,
+      deviceId,
+      wallet: options.expectedWallet,
+      chain,
+      appId,
+    }
+    // Persist immediately after OTP so a transient restore failure can resume
+    // against this same linked wallet without asking the user for another code.
+    await options.onSession?.(pending)
+    const accessToken = await options.getAccessToken()
+    if (!accessToken) throw new Error('Your Pocket sign-in expired. Sign in again to continue.')
+    const restored = await restoreBrowserCheckoutWallet(pending, accessToken, chain)
+    if (restored.wallet.id !== options.expectedWallet.id
+      || restored.wallet.blockchain !== options.expectedWallet.blockchain
+      || restored.wallet.address.toLowerCase() !== options.expectedWallet.address.toLowerCase()) {
+      throw new Error('The restored Circle wallet does not match your linked Pocket wallet.')
+    }
+    return restored
+  }
 
   const ensured: { wallet: CircleEvmWallet; productionEvmTopology?: PocketProductionEvmTopology } = chain === 'arc'
     ? await ensureArcMainnetWallet(sdk, login.userToken, login.encryptionKey, chain)

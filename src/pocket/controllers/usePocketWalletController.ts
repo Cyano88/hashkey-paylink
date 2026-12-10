@@ -48,6 +48,10 @@ function solanaSessionKey(email: string, walletAddress: string) {
   return `${email.trim().toLowerCase()}:solana:${walletAddress}`
 }
 
+function samePocketWallet(a: { id: string; address: string; blockchain: string }, b: { id: string; address: string; blockchain: string }) {
+  return a.id === b.id && a.blockchain === b.blockchain && a.address.toLowerCase() === b.address.toLowerCase()
+}
+
 function cacheEvmSession(email: string, session: CircleEvmEmailSession) {
   if (session.arcMainnetWallet?.blockchain === 'ARC') {
     const wallet = session.arcMainnetWallet
@@ -70,7 +74,10 @@ function cacheEvmSession(email: string, session: CircleEvmEmailSession) {
 
 export async function restorePocketWalletSession(email: string, webIdentity?: { userId: string; getAccessToken: PocketAccessTokenReader; shouldContinue?: () => boolean }) {
   const key = email.trim().toLowerCase()
-  const pending = sharedSessionRestores.get(key)
+  const restoreKey = webIdentity?.userId
+    ? `${key}:${webIdentity.userId}:${PRIVY_APP_ID || ''}`
+    : key
+  const pending = sharedSessionRestores.get(restoreKey)
   if (pending) return pending
   const request = readPocketSecureWalletSession(email)
     .then(async saved => {
@@ -80,22 +87,39 @@ export async function restorePocketWalletSession(email: string, webIdentity?: { 
         const token = await webIdentity.getAccessToken()
         if (token && active()) {
           const linked = await readPocketWallet({ accessToken: token, network: 'base' })
-          if (linked?.wallet && linked.wallet.blockchain === 'BASE' && isAddress(linked.wallet.address)) {
-            session = await restoreCheckoutCircleSession(
-              { userId: webIdentity.userId, email, walletAppId: PRIVY_APP_ID || '' },
-              token,
-              'base',
-              linked.wallet as CircleEvmEmailSession['wallet'],
-              active,
-            ) ?? null
+          const linkedWallet = linked?.wallet
+          const restored = await restoreCheckoutCircleSession(
+            { userId: webIdentity.userId, email, walletAppId: PRIVY_APP_ID || '' },
+            token,
+            'base',
+            linkedWallet?.blockchain === 'BASE' && isAddress(linkedWallet.address)
+              ? linkedWallet as CircleEvmEmailSession['wallet']
+              : undefined,
+            active,
+          )
+          if (restored && !linkedWallet) {
+            if (restored.chain !== 'base' || restored.wallet.blockchain !== 'BASE' || !isAddress(restored.wallet.address)) {
+              throw new Error('The saved Circle session is not a Base wallet.')
+            }
+            try {
+              await linkPocketWallet({ accessToken: token, network: 'base', circleUserToken: restored.userToken, wallet: restored.wallet })
+            } catch (reason) {
+              const concurrentLink = await readPocketWallet({ accessToken: token, network: 'base' }).catch(() => null)
+              if (!concurrentLink?.wallet || !samePocketWallet(concurrentLink.wallet, restored.wallet)) throw reason
+            }
+            const confirmed = await readPocketWallet({ accessToken: token, network: 'base' })
+            if (!confirmed?.wallet || !samePocketWallet(confirmed.wallet, restored.wallet)) {
+              throw new Error('Pocket could not confirm the restored Base wallet.')
+            }
           }
+          session = restored ?? null
         }
       }
       if (session) cacheEvmSession(email, session)
       return session
     })
-    .finally(() => sharedSessionRestores.delete(key))
-  sharedSessionRestores.set(key, request)
+    .finally(() => sharedSessionRestores.delete(restoreKey))
+  sharedSessionRestores.set(restoreKey, request)
   return request
 }
 
@@ -273,16 +297,30 @@ async function unlockPocketBaseWalletOnce({
   authenticated,
   email,
   getAccessToken,
+  privyUserId,
+  onCircleSession,
   forceReconnect = false,
   shouldContinue = () => true,
 }: {
   authenticated: boolean
   email: string
   getAccessToken: PocketAccessTokenReader
+  privyUserId?: string
+  onCircleSession?: () => void
   forceReconnect?: boolean
   shouldContinue?: () => boolean
 }) {
   let approvedSession: CircleEvmEmailSession | null = null
+  const retainCircleSession = async (session: CircleEvmEmailSession) => {
+    approvedSession = session
+    if (!shouldContinue()) return
+    await savePocketSecureWalletSession(email, session)
+    cacheEvmSession(email, session)
+    if (shouldContinue() && privyUserId && !Capacitor.isNativePlatform()) {
+      saveCheckoutCircleSession({ userId: privyUserId, email, walletAppId: PRIVY_APP_ID || '' }, session)
+    }
+    if (shouldContinue()) onCircleSession?.()
+  }
   const wallet = await ensurePocketWallet({
     network: 'base',
     freshCircleLogin: forceReconnect,
@@ -290,17 +328,26 @@ async function unlockPocketBaseWalletOnce({
     email,
     getAccessToken,
     shouldContinue,
-    onEvmSession: async session => {
-      approvedSession = session
-      await savePocketSecureWalletSession(email, session)
-      cacheEvmSession(email, session)
-    },
+    onEvmSession: retainCircleSession,
   })
   if (!wallet || !shouldContinue()) throw new Error('Circle wallet unlock did not complete.')
   if (forceReconnect) await deletePocketSecureWalletSession(email)
   const storedSession = approvedSession || forceReconnect ? null : await restorePocketWalletSession(email)
   const secured = storedSession ? secureSessionForNetwork(storedSession, 'base', wallet.address) : null
-  let session = approvedSession ?? secured ?? storedSession ?? await connectCircleEvmEmailWallet(email, 'base')
+  let session = approvedSession ?? secured ?? storedSession
+  if (!session) {
+    const expectedWallet = !Capacitor.isNativePlatform() && wallet.walletId && wallet.blockchain
+      ? { id: wallet.walletId, address: wallet.address as `0x${string}`, blockchain: wallet.blockchain }
+      : undefined
+    session = await connectCircleEvmEmailWallet(email, 'base', {
+      ...(expectedWallet ? { expectedWallet, getAccessToken, onSession: retainCircleSession } : {}),
+    })
+  }
+  if (shouldContinue() && privyUserId && !Capacitor.isNativePlatform()) {
+    // Retain the verified Circle session before later wallet-link checks can fail.
+    saveCheckoutCircleSession({ userId: privyUserId, email, walletAppId: PRIVY_APP_ID || '' }, session)
+  }
+  if (shouldContinue()) onCircleSession?.()
   if (!shouldContinue()) throw new Error('Wallet setup cancelled.')
   if (session.wallet.address.toLowerCase() !== wallet.address.toLowerCase() || (wallet.walletId && session.wallet.id !== wallet.walletId)) {
     const token = await getAccessToken()
@@ -325,7 +372,7 @@ export async function unlockPocketBaseWallet(params: {
   getAccessToken: PocketAccessTokenReader
   shouldContinue?: () => boolean
 }) {
-  const key = params.email.trim().toLowerCase()
+  const key = `${params.email.trim().toLowerCase()}:${params.privyUserId || 'native'}`
   const pending = sharedPocketUnlocks.get(key)
   if (pending) return pending
   const request = unlockPocketBaseWalletOnce(params).then(unlocked => {
@@ -391,6 +438,7 @@ export async function preparePocketWalletsAfterSignIn(params: {
 export async function reconnectPocketBaseWallet(params: {
   requireOtp?: boolean
   prepareAdditionalWallets?: boolean
+  onCircleSession?: () => void
   authenticated: boolean
   email: string
   privyUserId?: string
@@ -398,7 +446,7 @@ export async function reconnectPocketBaseWallet(params: {
   shouldContinue?: () => boolean
 }) {
   // Retry an interrupted setup with the retained session, without another OTP.
-  const retained = params.requireOtp ? null : await restorePocketWalletSession(params.email, { userId: params.privyUserId || '', getAccessToken: params.getAccessToken, shouldContinue: params.shouldContinue }).catch(() => null)
+  const retained = params.requireOtp ? null : await restorePocketWalletSession(params.email, { userId: params.privyUserId || '', getAccessToken: params.getAccessToken, shouldContinue: params.shouldContinue })
   const unlocked = await unlockPocketBaseWalletOnce({ ...params, forceReconnect: !retained })
   if (params.privyUserId && !Capacitor.isNativePlatform()) {
     saveCheckoutCircleSession({ userId: params.privyUserId, email: params.email, walletAppId: PRIVY_APP_ID || '' }, unlocked.session)

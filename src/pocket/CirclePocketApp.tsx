@@ -93,7 +93,7 @@ function PocketWalletAccessScreen({ error, busy, onRetry }: { error: string; bus
       ) : (
         <>
           {error && <p className='mx-auto mt-5 max-w-[310px] text-xs font-semibold leading-5 text-gray-500' role='status'>{error}</p>}
-          <button type='button' onClick={onRetry} className='mt-4 min-h-11 px-5 text-sm font-bold text-blue-600'>Retry Circle sign in</button>
+          <button type='button' onClick={onRetry} className='mt-4 min-h-11 px-5 text-sm font-bold text-blue-600'>{error ? 'Retry wallet setup' : 'Continue with Circle'}</button>
         </>
       )}
     </section>
@@ -214,9 +214,22 @@ function PocketAccountApp({ account }: { account: string }) {
     setWalletUnlockBusy(true)
     setWalletUnlockError('')
     try {
-      const unlocked = await reconnectPocketBaseWallet({ requireOtp: true, prepareAdditionalWallets: false, authenticated, email, privyUserId: user?.id || '', getAccessToken, shouldContinue: () => activeIdentity.current === email })
+      const scope = verifiedScope.current || circleLoginScope(await getAccessToken(), user?.id || '', email)
+      verifiedScope.current = scope
+      const unlocked = await reconnectPocketBaseWallet({
+        // Web retries should first reuse a Circle session that already passed OTP.
+        // Native keeps its existing fresh-OTP/biometric recovery behavior.
+        requireOtp: isPocketNativeRuntime() || !mayRestoreCircleLogin(scope),
+        prepareAdditionalWallets: false,
+        onCircleSession: () => rememberCircleLogin(scope),
+        authenticated,
+        email,
+        privyUserId: user?.id || '',
+        getAccessToken,
+        shouldContinue: () => activeIdentity.current === email,
+      })
       if (activeIdentity.current !== email) return
-      rememberCircleLogin(verifiedScope.current)
+      rememberCircleLogin(scope)
       unlockedEmail.current = email
       setWalletUnlockState('ready')
       prepareAdditionalPocketWallets(email, getAccessToken, unlocked, user?.id || '', () => activeIdentity.current === email)
