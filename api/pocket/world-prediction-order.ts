@@ -122,7 +122,10 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
                   !data.subarray(32, 64).equals(wallet.toBuffer())) throw Error('Unexpected token account.')
               return data.readBigUInt64LE(64)
             }
-            if (!before.value[1]) { verificationIssue = 'source_account_missing'; return }
+            if (tokenAmount(before.value[1]?.data, inputMint) < BigInt(order.inputUnits)) {
+              verificationIssue = 'insufficient_source_usdc'
+              return
+            }
 
             // Fee estimate uses World's exact message bytes against a fresh blockhash. The
             // signing envelope is unchanged for the real submission.
@@ -172,6 +175,8 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             const after = estimate.value.accounts
             if (estimate.value.err || feeLamports === null || !after?.[0] || !after[1] || (order.executionMode==='sync'&&!after[2])) {
               verificationIssue = estimate.value.err ? 'simulation_error:' + JSON.stringify(estimate.value.err).slice(0, 160) : 'simulation_accounts_missing'
+              const failedProgram = estimate.value.logs?.map(line => /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) failed:/.exec(line)?.[1]).find(Boolean)
+              if (failedProgram) verificationIssue += ':program=' + failedProgram
               return
             }
             const simulatedData = (index: number) => Buffer.from(after[index]!.data[0], 'base64')
@@ -200,6 +205,9 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         }
         if (feeLamports === null || fundingLamports === null || !economicEffectsVerified) {
           console.warn('world-order-cost-check', {series, verificationIssue, feeSet:feeLamports !== null, fundingSet:fundingLamports !== null, economicEffectsVerified})
+          if (verificationIssue === 'insufficient_source_usdc') {
+            throw Object.assign(Error('Your Solana USDC balance is below this amount. Enter a smaller amount or add USDC.'), {status: 409})
+          }
           throw Object.assign(Error('Order cost could not be verified. Try again shortly.'), {status: 503})
         }
 

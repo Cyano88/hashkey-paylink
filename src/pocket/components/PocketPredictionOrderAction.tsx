@@ -158,23 +158,28 @@ export default function PocketPredictionOrderAction(p: Props) {
     let signed = false
     let activeQuoteToken = quoteToken
     try {
-      const fresh=await api({action:'quote',series:p.ticker.split('-')[0],ticker:p.ticker,side:p.side,inputUnits:p.inputUnits})
-      if(!mounted.current)return
-      const freshReview={...fresh.quote,closesAt:fresh.closesAt,needsSol:Boolean(fresh.needsSol)} as Review&{closesAt:number;needsSol:boolean}
-      const termsNoWorse=quoteTermsNoWorse(review,freshReview)
-      reviewCallback.current(freshReview)
-      setReview(freshReview)
-      setQuoteToken(fresh.quoteToken)
-      activeQuoteToken=fresh.quoteToken
-      if(!fresh.sufficientBalance){
-        setError('Add SOL to your Solana wallet to cover this order.')
-        setStatus('reviewing')
-        return
-      }
-      if(!termsNoWorse){
-        setNotice('The price or fees changed. Review the updated terms, then confirm again.')
-        setStatus('reviewing')
-        return
+      let approvedReview = review
+      if (!(review.expiresAt > Date.now())) {
+        const fresh = await api({action:'quote',series:p.ticker.split('-')[0],ticker:p.ticker,side:p.side,inputUnits:p.inputUnits})
+        if (!mounted.current) return
+        const next = fresh.quote as Review
+        if (next.ticker !== p.ticker || next.side !== p.side || next.inputUnits !== p.inputUnits) throw Error('The order details changed. Reopen this market.')
+        reviewCallback.current({...next, closesAt:fresh.closesAt, needsSol:Boolean(fresh.needsSol)})
+        setReview(next)
+        setQuoteToken(fresh.quoteToken)
+        if (!fresh.sufficientBalance) {
+          setQuoteToken(null)
+          setError('Add SOL to your Solana wallet to cover this order.')
+          setStatus('idle')
+          return
+        }
+        if (!quoteTermsNoWorse(review, next)) {
+          setNotice('Terms changed. Potential payout: ' + displayOutcomeCash(next.outcomeUnits) + ' CASH. Minimum: ' + displayOutcomeCash(next.minimumOutcomeUnits) + ' CASH. SOL cost: ' + ((next.feeLamports + next.fundingLamports) / 1e9).toFixed(9) + '.')
+          setStatus('reviewing')
+          return
+        }
+        approvedReview = next
+        activeQuoteToken = fresh.quoteToken
       }
       const approval = takePocketPaymentApproval()
       if (!approval) { setError('Confirm with your PIN or fingerprint.'); setStatus('reviewing'); return }
@@ -185,7 +190,7 @@ export default function PocketPredictionOrderAction(p: Props) {
       challengeCreated = true
       const signedTransaction = await executeCirclePredictionOrderChallenge({
         session, challengeId: executed.challengeId,
-        prediction: {ticker: marketName(freshReview.ticker), side: freshReview.side, inputUsdc: displayUsdc(freshReview.inputUnits), outcomeCash: displayOutcomeCash(freshReview.outcomeUnits)},
+        prediction: {ticker: marketName(approvedReview.ticker), side: approvedReview.side, inputUsdc: displayUsdc(approvedReview.inputUnits), outcomeCash: displayOutcomeCash(approvedReview.outcomeUnits)},
       })
       signed = true
       if (!mounted.current) return
@@ -227,10 +232,12 @@ export default function PocketPredictionOrderAction(p: Props) {
         onConfirm={() => void confirm()}
         status={busy ? 'pending' : 'idle'}
         disabled={busy}
-        labels={{idle: label, pending: label, disabled: label}}
+        labels={{idle: notice ? 'Confirm updated order' : label, pending: label, disabled: label}}
       />
     ) : (
-      <button type="button" className="pocket-cta-primary w-full" disabled>{label}</button>
+      <button type="button" className="pocket-cta-primary w-full" disabled={busy || !error} onClick={() => void refresh()}>
+        {status === 'idle' && error ? 'Retry review' : label}
+      </button>
     )}
   </div>
 }
