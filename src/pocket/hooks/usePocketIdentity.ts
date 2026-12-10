@@ -1,3 +1,6 @@
+import { clearPocketBrowserSession } from '../lib/pocketBrowserSession'
+import { PRIVY_APP_ID } from '../../lib/authMode'
+import { isPocketNativeRuntime } from '../lib/pocketRoutes'
 import { usePrivy } from '@privy-io/react-auth'
 import { useCallback } from 'react'
 import { readPocketAccessToken } from '../lib/pocketAccessToken'
@@ -24,8 +27,10 @@ export default function usePocketIdentity() {
   const signOut = useCallback(async () => {
     skipSplashAfterSignOut()
     rememberCircleLogin('')
-    await logout()
-  }, [logout])
+    try {
+      if (user?.id && !isPocketNativeRuntime()) await clearPocketBrowserSession({userId:user.id,email:emailFromPocketPrivyUser(user),walletAppId:PRIVY_APP_ID || ''})
+    } finally { await logout() }
+  }, [logout, user])
 
   return {
     ready,
