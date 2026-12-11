@@ -137,7 +137,9 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             needsSol = feeLamports !== null && walletFunds < feeLamports
 
             let systemFundingError = false
-            const simulateWalletEffects = async (creditWallet: boolean) => {
+            let observedDeficit = 0
+            let trialTopUp = 0
+            const simulateWalletEffects = async (creditWallet: boolean, trialCredit?: number) => {
               let simulation = feeTx
               let openingBalance = walletFunds
               let walletPaysFee = true
@@ -151,7 +153,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
                 }))
                 const original = TransactionMessage.decompile(feeTx.message, {addressLookupTableAccounts: tables})
                 if (feeTx.message.getAccountKeys({addressLookupTableAccounts: tables}).keySegments().flat().some(key => key.equals(payer))) return
-                const credit = 10_000_000
+                const credit = trialCredit ?? 10_000_000
                 simulation = new VersionedTransaction(new TransactionMessage({
                   payerKey: payer,
                   recentBlockhash: feeTx.message.recentBlockhash,
@@ -180,6 +182,15 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
                 verificationIssue = estimate.value.err ? 'simulation_error:' + JSON.stringify(estimate.value.err).slice(0, 160) : 'simulation_accounts_missing'
                 const failedProgram = estimate.value.logs?.map(line => /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) failed:/.exec(line)?.[1]).find(Boolean)
                 systemFundingError = Boolean(estimate.value.err && failedProgram === SystemProgram.programId.toBase58() && estimate.value.logs?.some(line => line === 'Program ' + failedProgram + ' failed: custom program error: 0x1'))
+                if (systemFundingError && (!creditWallet || trialCredit !== undefined)) {
+                  const message = estimate.value.logs?.find(line => /^Transfer: insufficient lamports [0-9]+, need [0-9]+$/.test(line))
+                  const amounts = message?.match(/[0-9]+/g)?.map(Number)
+                  if (amounts?.length === 2 && amounts.every(Number.isSafeInteger)) {
+                    const deficit = Math.max(0, amounts[1] - amounts[0])
+                    if (trialCredit === undefined) observedDeficit = deficit
+                    else trialTopUp += deficit
+                  }
+                }
                 if (failedProgram) verificationIssue += ':program=' + failedProgram
                 return
               }
@@ -194,16 +205,32 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               const funding = (after[2]?.lamports ?? 0) - (before.value[2]?.lamports ?? 0)
               if (funding >= 0 && openingBalance - after[0].lamports === (walletPaysFee ? feeLamports : 0) + funding) {
                 const required = feeLamports + funding
-                if (creditWallet && walletFunds >= required) { verificationIssue = 'funding_shortfall_unconfirmed'; return }
-                shortfallLamports = Math.max(0, required - walletFunds)
+                if (creditWallet && trialCredit === undefined && walletFunds >= required) {
+                  verificationIssue = 'funding_shortfall_unconfirmed'
+                  if (observedDeficit > 0) {
+                    const rentFloor = await rpc.getMinimumBalanceForRentExemption(0)
+                    trialTopUp = Math.max(observedDeficit, required + rentFloor - walletFunds)
+                  }
+                  return
+                }
+                shortfallLamports = trialCredit === undefined ? Math.max(0, required - walletFunds) : trialTopUp
                 fundingLamports = funding
-                needsSol = walletFunds < required
+                needsSol = shortfallLamports > 0
                 sufficientBalance = !needsSol
               } else verificationIssue = 'sol_delta_mismatch'
             }
             const initialCredit = needsSol
             await simulateWalletEffects(initialCredit)
-            if (!initialCredit && systemFundingError) await simulateWalletEffects(true)
+            if (!initialCredit && systemFundingError) {
+              await simulateWalletEffects(true)
+              // The simulated sponsor pays the fee. Subtract the original fee from the
+              // trial credit to match the wallet balance during a real funded order.
+              for (let attempt = 0; attempt < 4 && feeLamports !== null && trialTopUp > feeLamports && trialTopUp <= 10_000_000; attempt++) {
+                const candidate = trialTopUp
+                await simulateWalletEffects(true, candidate - feeLamports)
+                if (trialTopUp === candidate || fundingLamports !== null) break
+              }
+            }
           } catch (error) { verificationIssue = 'verification_exception:' + (error instanceof Error ? error.message : String(error)).slice(0, 160) }
         }, missingPayer ? 150 : 0, direction)
 
