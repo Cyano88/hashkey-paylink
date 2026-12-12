@@ -1,6 +1,6 @@
 import type { ArcTradeSessionOwner } from '../../lib/arcTradeSessionPersistence'
 import type { CircleEvmEmailSession } from '../../lib/circleEvmEmailWallet'
-import { createCheckoutSessionPersistence, saveCheckoutCircleSession, restoreCheckoutCircleSession, clearCheckoutCircleSession } from '../../lib/checkoutCircleSession'
+import { createCheckoutSessionPersistence, saveCheckoutCircleSession, updateCheckoutCircleSession, restoreCheckoutCircleSession, clearCheckoutCircleSession } from '../../lib/checkoutCircleSession'
 
 type Owner = ArcTradeSessionOwner
 type RecordEnvelope = { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; ciphertext: ArrayBuffer }
@@ -52,27 +52,36 @@ async function withSession<T>(owner: Owner, action: (sessions: ReturnType<typeof
       setItem(k: string,v: string) { entries.set(k,v); dirty = true },
       removeItem(k: string) { entries.delete(k); dirty = true },
     }
-    const sessions = createCheckoutSessionPersistence({
-      storage: () => store,
-      identity: async chain => (await import('../../lib/circleEvmEmailWallet')).circleEvmEmailSessionIdentity(chain),
-      refresh: async s => (await import('../../lib/circleEvmEmailWallet')).refreshCircleEvmEmailSession(s),
-      resolve: async (s, token, chain) => (await import('../../lib/circleEvmEmailWallet')).restoreBrowserCheckoutWallet(s,token,chain),
-    })
-    try { return await action(sessions) }
-    finally {
+    async function flush() {
       if (dirty && entries.size) {
         const key = (saved?.key?.algorithm?.name === 'AES-GCM' ? saved.key : undefined) ?? await crypto.subtle.generateKey({name:'AES-GCM',length:256}, false, ['encrypt','decrypt'])
         const iv = crypto.getRandomValues(new Uint8Array(12))
         const ciphertext = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad}, key, new TextEncoder().encode(JSON.stringify([...entries])))
         await transact('readwrite', store => store.put({key, iv, ciphertext}, id))
       } else if (dirty) await transact('readwrite', store => store.delete(id))
+      dirty = false
     }
+    const sessions = createCheckoutSessionPersistence({
+      storage: () => store,
+      flush,
+      identity: async chain => (await import('../../lib/circleEvmEmailWallet')).circleEvmEmailSessionIdentity(chain),
+      refresh: async s => (await import('../../lib/circleEvmEmailWallet')).refreshCircleEvmEmailSession(s),
+      resolve: async (s, token, chain) => (await import('../../lib/circleEvmEmailWallet')).restoreBrowserCheckoutWallet(s,token,chain),
+    })
+    try { return await action(sessions) }
+    finally { await flush() }
   })
 }
 
 export function savePocketBrowserSession(owner: Owner, session: CircleEvmEmailSession) {
   if (!navigator.locks || !globalThis.indexedDB || !crypto.subtle) return saveCheckoutCircleSession(owner,session)
   return withSession(owner, async sessions => sessions.save(owner,session))
+}
+
+// Background work may finish after a different tab has renewed or signed out.
+export function updatePocketBrowserSession(owner: Owner, session: CircleEvmEmailSession) {
+  if (!navigator.locks || !globalThis.indexedDB || !crypto.subtle) return updateCheckoutCircleSession(owner,session)
+  return withSession(owner, async sessions => sessions.saveIfCurrent(owner,session))
 }
 
 type RestoreArgs = Parameters<ReturnType<typeof createCheckoutSessionPersistence>['restore']>

@@ -1,7 +1,7 @@
 import React, {type ReactNode} from 'react'
 import {CheckoutFooter,HashPayLinkCheckoutBrand} from './CheckoutChrome'
 
-export default class AppErrorBoundary extends React.Component<{ children: ReactNode; checkout?: boolean }, { error: Error | null }> {
+export default class AppErrorBoundary extends React.Component<{ children: ReactNode; checkout?: boolean; pocketWeb?: boolean }, { error: Error | null }> {
   state: { error: Error | null } = { error: null }
 
   static getDerivedStateFromError(error: Error) {
@@ -9,6 +9,17 @@ export default class AppErrorBoundary extends React.Component<{ children: ReactN
   }
 
   componentDidCatch(error: Error) {
+    if (this.props.pocketWeb && /importing binding name .+ is not found|does not provide an export named|failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module/i.test(error.message)) {
+      // One automatic recovery per tab and release. A broken release must not loop.
+      const key = 'pocket:module-recovery'
+      try {
+        if (sessionStorage.getItem(key) !== import.meta.url) {
+          sessionStorage.setItem(key, import.meta.url)
+          location.reload()
+          return
+        }
+      } catch { /* Keep manual recovery available when browser storage is blocked. */ }
+    }
     if (this.props.checkout && /failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module/i.test(error.message)) {
       // Reload only the current checkout URL, once, when an old tab requests a retired bundle.
       const key = 'hpl:checkout-module-reload'
@@ -26,6 +37,13 @@ export default class AppErrorBoundary extends React.Component<{ children: ReactN
 
   render() {
     if (!this.state.error) return this.props.children
+    if (this.props.pocketWeb) return <main className="flex min-h-screen items-center justify-center bg-[#F5F5F7] px-6 text-center text-gray-950 dark:bg-black dark:text-white">
+      <section>
+        <h1 className="text-xl font-semibold">Pocket couldn’t open this page</h1>
+        <p className="mt-2 text-sm">Reload the page to try again.</p>
+        <button type="button" onClick={() => window.location.reload()} className="mt-5 min-h-12 rounded-full bg-gray-950 px-6 text-sm font-semibold text-white dark:bg-white dark:text-black">Reload Pocket</button>
+      </section>
+    </main>
     if (this.props.checkout) return <main className="min-h-screen bg-white px-4 py-12 text-gray-950">
       <div className="mx-auto w-full max-w-md">
         <HashPayLinkCheckoutBrand/>

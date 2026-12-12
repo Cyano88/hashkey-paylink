@@ -125,7 +125,7 @@ function AppProviders() {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ThemeProvider forcedTheme={surface === 'checkout' ? 'light' : undefined}>
-      <AppErrorBoundary checkout={surface === 'checkout'}>
+      <AppErrorBoundary checkout={surface === 'checkout'} pocketWeb={surface === 'pocket' && !isPocketNativeRuntime()}>
         <AppProviders />
       </AppErrorBoundary>
     </ThemeProvider>

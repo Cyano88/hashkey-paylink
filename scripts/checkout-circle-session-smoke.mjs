@@ -21,3 +21,26 @@ resolveWrong=false;sessions.save(owner,original);during=()=>sessions.clear(owner
 console.log('PASS checkout renewal: no stored encryption key, cross-network refresh rotation, owner/device isolation, missing-link recovery, expiry, outage retention, stale-wallet cleanup and logout race.')
 
 during=()=>{};sessions.save(owner,original);duringResolve=()=>sessions.clear(owner);assert.equal(await sessions.restore(owner,'auth','base',wallet,()=>true),undefined);assert.equal(rows.size,0,'Logout also wins during wallet resolution')
+
+// Model an installed web app resuming while the original tab still holds the old token.
+duringResolve=()=>{}
+sessions.save(owner,original)
+const rotated=await sessions.restore(owner,'auth','base',wallet,()=>true)
+sessions.saveIfCurrent(owner,original)
+assert.equal(JSON.parse([...rows.values()][0]).session.refreshToken,rotated.refreshToken)
+sessions.clear(owner)
+sessions.saveIfCurrent(owner,rotated)
+assert.equal(rows.size,0,'Late work cannot recreate a signed-out session')
+
+let committed
+const checkpoint=createCheckoutSessionPersistence({
+ storage:()=>storage,
+ identity:async()=>({appId:original.appId,deviceId:original.deviceId}),
+ refresh:async()=>rotated,
+ flush:async()=>{committed=JSON.parse([...rows.values()][0]).session.refreshToken},
+ resolve:async()=>{assert.equal(committed,rotated.refreshToken);throw Error('Wallet lookup interrupted')},
+})
+checkpoint.save(owner,original)
+await assert.rejects(checkpoint.restore(owner,'auth','base',wallet,()=>true),/Wallet lookup interrupted/)
+assert.equal(committed,rotated.refreshToken)
+console.log('PASS rotated session is committed before wallet lookup, survives stale writes and respects logout.')

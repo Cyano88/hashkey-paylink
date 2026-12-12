@@ -162,6 +162,7 @@ function PocketAccountApp({ account }: { account: string }) {
   useEffect(() => {
     if (!ready || !authenticated || !email) {
       unlockedEmail.current = ''
+      verifiedScope.current = ''
       automaticWalletSignInEmail.current = ''
       setWalletUnlockError('')
       setWalletUnlockState('checking')
@@ -179,6 +180,7 @@ function PocketAccountApp({ account }: { account: string }) {
       const scope = circleLoginScope(await getAccessToken(), user?.id || '', email)
       if (!active) return null
       verifiedScope.current = scope
+      if (!scope && !isPocketNativeRuntime()) throw new Error('Pocket could not verify your sign-in. Check your connection and try again.')
       return mayRestoreCircleLogin(scope) ? restorePocketWalletSession(email, { userId: user?.id || '', getAccessToken, shouldContinue: () => active }) : null
     })().then(async session => {
         if (!active) return
@@ -199,6 +201,7 @@ function PocketAccountApp({ account }: { account: string }) {
       })
       .catch(reason => {
         if (!active) return
+        if (!isPocketNativeRuntime()) automaticWalletSignInEmail.current = email
         setWalletUnlockError(pocketWalletUnlockError(reason))
         setWalletUnlockState('reconnect')
       })
@@ -215,6 +218,7 @@ function PocketAccountApp({ account }: { account: string }) {
     setWalletUnlockError('')
     try {
       const scope = verifiedScope.current || circleLoginScope(await getAccessToken(), user?.id || '', email)
+      if (!scope && !isPocketNativeRuntime()) throw new Error('Pocket could not verify your sign-in. Check your connection and try again.')
       verifiedScope.current = scope
       const unlocked = await reconnectPocketBaseWallet({
         // Web retries should first reuse a Circle session that already passed OTP.

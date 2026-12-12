@@ -6,7 +6,7 @@ type StorageLike=Pick<Storage,'getItem'|'setItem'|'removeItem'|'key'|'length'>
 const prefix=(owner:ArcTradeSessionOwner)=>'pocket:checkout-session:v1:'+encodeURIComponent(owner.walletAppId)+':'+encodeURIComponent(owner.userId)+':'
 const invalid=(e:unknown)=>/HTTP (401|403)|(?:refresh|user|session) token.{0,60}(?:invalid|expired|revoked|already used)|(?:invalid|expired|revoked).{0,60}(?:refresh|user|session) token|unauthori[sz]ed|did not return a refreshed wallet session/i.test(String((e as Error)?.message||e))
 const matches=(a:Wallet,b:Wallet)=>a.id===b.id&&a.address.toLowerCase()===b.address.toLowerCase()&&a.blockchain===b.blockchain
-export function createCheckoutSessionPersistence(deps:{storage:()=>StorageLike;identity:(chain:CheckoutSessionChain)=>Promise<{appId:string;deviceId:string|null}>;refresh:(s:CircleEvmEmailSession)=>Promise<CircleEvmEmailSession>;resolve:(s:CircleEvmEmailSession,token:string,chain:CheckoutSessionChain,wallet:Wallet,active:()=>boolean)=>Promise<CircleEvmEmailSession>}){
+export function createCheckoutSessionPersistence(deps:{storage:()=>StorageLike;flush?:()=>Promise<void>;identity:(chain:CheckoutSessionChain)=>Promise<{appId:string;deviceId:string|null}>;refresh:(s:CircleEvmEmailSession)=>Promise<CircleEvmEmailSession>;resolve:(s:CircleEvmEmailSession,token:string,chain:CheckoutSessionChain,wallet:Wallet,active:()=>boolean)=>Promise<CircleEvmEmailSession>}){
  const locks=new Map<string,Promise<unknown>>()
  const read=(key:string)=>{try{return deps.storage().getItem(key)}catch{return null}}
  const remove=(key:string)=>{try{deps.storage().removeItem(key)}catch{}}
@@ -15,6 +15,13 @@ export function createCheckoutSessionPersistence(deps:{storage:()=>StorageLike;i
   // Same renewal model as PayStream: no SDK encryption key is persisted.
   const session={chain:s.chain,appId:s.appId,deviceId:s.deviceId,userToken:s.userToken,refreshToken:s.refreshToken,wallet:s.wallet}
   try{deps.storage().setItem(prefix(owner)+s.appId,JSON.stringify({version:1,owner,session}))}catch{}
+ }
+ const saveIfCurrent=(owner:ArcTradeSessionOwner,s:CircleEvmEmailSession)=>{
+  const raw=read(prefix(owner)+s.appId)
+  if(!raw)return
+  let saved
+  try{saved=JSON.parse(raw)}catch{return}
+  if(saved.owner?.email?.toLowerCase()===owner.email.toLowerCase()&&saved.session?.deviceId===s.deviceId&&saved.session.refreshToken===s.refreshToken)save(owner,s)
  }
  const clear=(owner:ArcTradeSessionOwner)=>{try{const storage=deps.storage();for(let i=storage.length-1;i>=0;i--){const key=storage.key(i);if(key?.startsWith(prefix(owner)))storage.removeItem(key)}}catch{}}
  const restore=async(owner:ArcTradeSessionOwner,token:string,chain:CheckoutSessionChain,wallet:Wallet|undefined,active:()=>boolean)=>{
@@ -31,6 +38,7 @@ export function createCheckoutSessionPersistence(deps:{storage:()=>StorageLike;i
    if(!renewed.encryptionKey||!renewed.refreshToken||renewed.appId!==s.appId||renewed.deviceId!==s.deviceId||!matches(renewed.wallet,s.wallet)){if(read(key)===raw)remove(key);return undefined}
    if(read(key)!==raw)return undefined
    save(owner,renewed)
+   await deps.flush?.()
    const renewalRecord=read(key)
    if(!active())return undefined
    // A wallet-link request may have failed after OTP succeeded. In that case
@@ -47,7 +55,7 @@ export function createCheckoutSessionPersistence(deps:{storage:()=>StorageLike;i
   const previous=locks.get(key)||Promise.resolve(),pending=previous.catch(()=>undefined).then(run)
   locks.set(key,pending);try{return await pending}finally{if(locks.get(key)===pending)locks.delete(key)}
  }
- return{save,restore,clear}
+ return{save,saveIfCurrent,restore,clear}
 }
 const sessions=createCheckoutSessionPersistence({
  storage:()=>window.sessionStorage,
@@ -60,5 +68,6 @@ const sessions=createCheckoutSessionPersistence({
  }
 })
 export const saveCheckoutCircleSession=sessions.save
+export const updateCheckoutCircleSession=sessions.saveIfCurrent
 export const restoreCheckoutCircleSession=sessions.restore
 export const clearCheckoutCircleSession=sessions.clear
