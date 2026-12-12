@@ -97,6 +97,15 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const before=await rpc.getMultipleAccountsInfoAndContext(writable,{commitment:'confirmed'})
       const sourceAccounts=cashAccounts.value.map(row=>row.pubkey).filter(key=>writable.some(write=>write.equals(key)))
       if(!sourceAccounts.some(key=>before.value[writable.findIndex(write=>write.equals(key))]))throw Object.assign(Error('CASH account is unavailable.'),{status:409})
+      // The route is unsigned. Use a finalized blockhash from our own RPC for
+      // the fee check, simulation, approval bytes and expiry tracking together.
+      const [lifetime,height]=await Promise.all([
+        rpc.getLatestBlockhashAndContext('finalized'),
+        rpc.getBlockHeight('confirmed'),
+      ])
+      if(height>lastValid)throw Object.assign(Error('The withdrawal estimate expired. Tap Continue for a fresh estimate.'),{status:409})
+      tx.message.recentBlockhash=lifetime.value.blockhash
+      const reviewedTransaction=Buffer.from(tx.serialize()).toString('base64')
       const fee=(await rpc.getFeeForMessage(tx.message,'confirmed')).value
       if(!Number.isSafeInteger(fee)||fee===null||fee<=0)throw Object.assign(Error('Network fee is unavailable.'),{status:503})
       const outputInfo=await rpc.getAccountInfo(new PublicKey(usdcMint),{commitment:'confirmed'})
@@ -104,10 +113,11 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const [destinationAta]=PublicKey.findProgramAddressSync([wallet.toBuffer(),new PublicKey(legacyToken).toBuffer(),new PublicKey(usdcMint).toBuffer()],new PublicKey(associatedToken))
       const destinationExists=await rpc.getAccountInfo(destinationAta,{commitment:'confirmed'})
       const rent=destinationExists?0:await rpc.getMinimumBalanceForRentExemption(165,'confirmed')
-      const simulated=await rpc.simulateTransaction(tx,{commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:false,minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:writable.map(key=>key.toBase58())}})
+      const simulated=await rpc.simulateTransaction(tx,{commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:false,minContextSlot:Math.max(before.context.slot,lifetime.context.slot),accounts:{encoding:'base64',addresses:writable.map(key=>key.toBase58())}})
       const after=simulated.value.accounts
       if(simulated.value.err||!after||after.length!==writable.length){
         console.warn('[world-cash-withdrawal] quote simulation rejected',{reason:simulated.value.err?simulationFailureReason(simulated.value.err):!after?'accounts_omitted':'account_count_mismatch',unitsConsumed:simulated.value.unitsConsumed??null,returnedAccountCount:Array.isArray(after)?after.length:null,expectedAccountCount:writable.length})
+        if(simulated.value.err==='BlockhashNotFound')throw Object.assign(Error('The withdrawal estimate expired. Tap Continue for a fresh estimate.'),{status:409})
         throw Object.assign(Error('Cash withdrawal could not be simulated.'),{status:503})
       }
       const beforeByMint=new Map<string,bigint>(),afterByMint=new Map<string,bigint>()
@@ -124,7 +134,7 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const walletIndex=writable.findIndex(key=>key.equals(wallet)),walletBefore=before.value[walletIndex]?.lamports,walletAfter=after[walletIndex]?.lamports
       const required=fee+rent
       if(typeof walletBefore!=='number'||!Number.isSafeInteger(walletBefore)||typeof walletAfter!=='number'||!Number.isSafeInteger(walletAfter)||walletBefore-walletAfter!==required)throw Object.assign(Error('Solana fee and account cost could not be verified.'),{status:503})
-      const quote:CashWithdrawalQuote={id:randomUUID(),ownerId,walletId:link.circleWalletId,walletAddress:wallet.toBase58(),inputUnits:input.toString(),outputUnits:output.toString(),minimumOutputUnits:minimum.toString(),reviewedTransaction:raw,blockhash:tx.message.recentBlockhash,lastValidBlockHeight:lastValid,feeLamports:fee,fundingLamports:rent,availableSolLamports:walletBefore!,issuedAt:Date.now(),expiresAt:Date.now()+ttl}
+      const quote:CashWithdrawalQuote={id:randomUUID(),ownerId,walletId:link.circleWalletId,walletAddress:wallet.toBase58(),inputUnits:input.toString(),outputUnits:output.toString(),minimumOutputUnits:minimum.toString(),reviewedTransaction,blockhash:lifetime.value.blockhash,lastValidBlockHeight:lifetime.value.lastValidBlockHeight,feeLamports:fee,fundingLamports:rent,availableSolLamports:walletBefore!,issuedAt:Date.now(),expiresAt:Date.now()+ttl}
       return res.json({ok:true,quote:review(quote),quoteToken:seal(quote)})
     }
     const token=String(req.body.quoteToken||'')
