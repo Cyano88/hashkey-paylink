@@ -5,7 +5,6 @@ import bs58 from 'bs58'
 import {getRpc} from '../relay-solana.js'
 import {verifiedPrivyUser,circleLinkKey,readCircleLink} from '../privy-circle-link.js'
 import {claimCirclePocketAction,findCirclePocketAction,listCirclePocketActions,recordCirclePocketAction} from '../circle-pocket-action-journal.js'
-import {consumePocketPaymentApproval} from './payment-security.js'
 import {createCircleNativeSolanaChallenge} from '../circle-solana-email.js'
 import {verifyNativeSolanaSwapSignature} from './native-solana-swap-preflight.js'
 import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
@@ -147,10 +146,12 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       if(existing?.metadata?.txHash)return res.json({ok:true,...await reconcile(rpc,existing,q)})
       return res.json({ok:true,status:'cancelled'})
     }
+    const expiredReview=()=>res.status(409).json({ok:false,code:'withdrawal_review_expired',error:'Your withdrawal estimate expired.'})
     if(action==='execute'){
+      if(existing?.metadata?.approvalOutcome==='expired'&&!existing.metadata.txHash)return expiredReview()
       if(existing&&['cancelled','not_submitted'].includes(existing.status))return res.status(409).json({ok:false,error:'This withdrawal review is closed. Get a fresh estimate.'})
       if(existing)return res.json({ok:true,status:existing.status,challengeId:existing.metadata?.challengeId,txHash:existing.metadata?.txHash})
-      if(Date.now()>=q.expiresAt||!(await rpc.isBlockhashValid(q.blockhash,{commitment:'confirmed'})).value)return res.status(409).json({ok:false,error:'This review expired. Get a fresh estimate.'})
+      if(Date.now()>=q.expiresAt||!(await rpc.isBlockhashValid(q.blockhash,{commitment:'confirmed'})).value)return expiredReview()
 
       // Resolve only this owner's unresolved World orders for the same Solana
       // wallet before claiming a cash withdrawal. Unsigned orders are released
@@ -158,7 +159,7 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       // invalid; signed or still-valid orders continue to hold the lock.
       if(await reconcilePendingWorldOrders(ownerId,q.walletAddress))return res.status(409).json({ok:false,error:'Another action from this wallet is still being confirmed. Check Activity before trying again.'})
 
-      if(!await consumePocketPaymentApproval(String(req.headers['x-pocket-payment-approval']||''),ownerId))return res.status(403).json({ok:false,error:'Confirm with your PIN or fingerprint.'})
+      // Circle verifies the linked signing wallet and authorizes the exact reviewed bytes.
       const metadata={network:'solana',quoteToken:token,walletAddress:q.walletAddress,inputMint:cashMint,outputMint:usdcMint,amount:q.inputUnits,amountOut:q.outputUnits,minimumOutputUnits:q.minimumOutputUnits,feeLamports:String(q.feeLamports),fundingLamports:String(q.fundingLamports),intentFingerprint:'world-cash-withdrawal:'+q.walletId}
       const claim=await claimCirclePocketAction({ownerId,idempotencyKey,action:actionName,metadata,dedupe:{metadataKey:'intentFingerprint',metadataValue:metadata.intentFingerprint,statuses:['started','submitted']}})
       if(!claim.claimed)return res.status(409).json({ok:false,error:'A withdrawal from this wallet is still being checked.'})
@@ -171,6 +172,8 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
     }
     if(!existing)return res.json({ok:true,status:'not_submitted'})
     if(action==='submit'){
+      if(existing.metadata?.approvalOutcome==='expired'&&!existing.metadata.txHash)return expiredReview()
+
       if(['cancelled','not_submitted'].includes(existing.status))return res.status(409).json({ok:false,error:'This withdrawal review is closed. Get a fresh estimate.'})
       if(!existing.metadata?.challengeId)throw Error('Withdrawal approval is not ready.')
       const signedRaw=String(req.body.signedTransaction||'')
@@ -178,6 +181,12 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const signed=verifyNativeSolanaSwapSignature(q.reviewedTransaction,signedRaw,q.walletAddress)
       const hash=bs58.encode(signed.signatures[0])
       if(existing.metadata.txHash&&existing.metadata.txHash!==hash)throw Error('Withdrawal signature changed.')
+      if(existing.metadata?.txHash)return res.json({ok:true,...await reconcile(rpc,existing,q)})
+      if(Date.now()>=q.expiresAt||!(await rpc.isBlockhashValid(q.blockhash,{commitment:'confirmed'})).value){
+        const saved=await recordCirclePocketAction({...existing,status:'not_submitted',metadata:{...existing.metadata,approvalOutcome:'expired'}})
+        if(saved.metadata?.txHash)return res.json({ok:true,...await reconcile(rpc,saved,q)})
+        return expiredReview()
+      }
       existing=await recordCirclePocketAction({...existing,status:'submitted',metadata:{...existing.metadata,signedTransaction:signedRaw,txHash:hash}})
       try{await rpc.sendRawTransaction(Buffer.from(signedRaw,'base64'),{skipPreflight:false,maxRetries:3})}catch{/* A timeout may still have landed; chain reconciliation below is authoritative. */}
       return res.json({ok:true,...await reconcile(rpc,existing,q)})

@@ -2,14 +2,12 @@ import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react'
 import PocketBottomSheet from './PocketBottomSheet'
 import PocketTransactionSheet from './PocketTransactionSheet'
 import PocketAmountKeypad,{pocketAmountKeyDown} from './PocketAmountKeypad'
-import PocketSlideAction from './PocketSlideAction'
 import PocketConfirmationDetails from './PocketConfirmationDetails'
 import PocketAmountShimmer from './PocketAmountShimmer'
 import {Loader2} from './PocketIcons'
 import PocketPoweredByWorld from './PocketPoweredByWorld'
 import PocketWorldCashIcon from './PocketWorldCashIcon'
 import {pocketApiUrl} from '../lib/pocketRoutes'
-import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
 import {executeCirclePredictionWithdrawalChallenge,type SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
 import usePocketFxQuote from '../hooks/usePocketFxQuote'
@@ -27,7 +25,6 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   const [phase,setPhase]=useState<'entry'|'quoting'|'review'|'confirming'|'processing'|'pending'|'success'|'failed'>('entry')
   const [quote,setQuote]=useState<Quote|null>(null)
   const [quoteToken,setQuoteToken]=useState('')
-  const [now,setNow]=useState(Date.now())
   const [refreshingReview,setRefreshingReview]=useState(false)
   const [error,setError]=useState('')
   const [receipt,setReceipt]=useState<{txHash?:string;amountOut:string}|null>(null)
@@ -35,11 +32,10 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   const currency=usePocketDisplayCurrency()
   const fx=usePocketFxQuote(1,currency!=='USDC',currency==='UGX'?'UGX':'NGN',true)
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
-  useEffect(()=>{if(phase!=='review'||!quote)return;const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer)},[phase,quote])
-  const api=useCallback(async(body:Record<string,unknown>,approval?:string)=>{
+  const api=useCallback(async(body:Record<string,unknown>)=>{
     const token=await getAccessToken();if(!token)throw Error('Sign in to Pocket.')
-    const response=await fetch(pocketApiUrl('/api/pocket/world/cash-withdrawal'),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,...(approval?{'x-pocket-payment-approval':approval}:{})},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(30000)})
-    const data=await response.json().catch(()=>({ok:false}));if(!response.ok||!data.ok)throw Object.assign(Error(data.error||'Withdrawal unavailable.'),{status:response.status});return data
+    const response=await fetch(pocketApiUrl('/api/pocket/world/cash-withdrawal'),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(30000)})
+    const data=await response.json().catch(()=>({ok:false}));if(!response.ok||!data.ok)throw Object.assign(Error(data.error||'Withdrawal unavailable.'),{status:response.status,code:data.code});return data
   },[getAccessToken])
   const getQuote=useCallback(async()=>{
     const inputUnits=asUnits(amount)
@@ -53,8 +49,8 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
   },[amount,cashAvailable,api])
   const refreshReviewQuote=useCallback(async(current:Quote)=>{
     if(lock.current)return
-    lock.current=true;setRefreshingReview(true);setError('')
-    try{const data=await api({action:'quote',inputUnits:current.inputUnits});if(!mounted.current)return;setQuote(data.quote);setQuoteToken(data.quoteToken)}
+    lock.current=true;setRefreshingReview(true);setQuoteToken('');setError('')
+    try{const data=await api({action:'quote',inputUnits:current.inputUnits});if(!mounted.current)return;setQuote(data.quote);setQuoteToken(data.quoteToken);setError('Estimate updated. Confirm withdrawal to continue.')}
     catch(reason){if(mounted.current)setError((reason as Error).message||'Could not update the withdrawal estimate. Try again.')}
     finally{lock.current=false;if(mounted.current)setRefreshingReview(false)}
   },[api])
@@ -78,20 +74,21 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
     if(mounted.current){setError('A submitted transaction is still being checked. Follow it in Activity before starting another withdrawal.');setPhase('pending')}
   },[quoteToken,api,finish])
   const confirm=useCallback(async()=>{
-    if(!quote||!quoteToken||lock.current)return
-    if(quote.expiresAt<=Date.now()){await refreshReviewQuote(quote);return}
-    const approval=takePocketPaymentApproval();if(!approval){setError('Confirm with your PIN or fingerprint.');return}
+    if(!quote||lock.current)return
+    if(!quoteToken||quote.expiresAt<=Date.now()){await refreshReviewQuote(quote);return}
+    if(!quote.sufficientSol){setError('Add SOL for the withdrawal fee.');return}
     lock.current=true;setPhase('confirming');setError('')
-    let challengeCreated=false,signed=false
+    let challengeCreated=false,signed=false,needsRefresh=false
     try{
       const session=await getSolanaSession()
-      const started=await api({action:'execute',quoteToken,circleUserToken:session.userToken},approval.token)
+      const started=await api({action:'execute',quoteToken,circleUserToken:session.userToken})
       if(!started.challengeId)throw Error('Withdrawal approval could not start.')
       challengeCreated=true
       const signedTransaction=await executeCirclePredictionWithdrawalChallenge({session,challengeId:started.challengeId,withdrawal:{inputCash:format(quote.inputUnits),outputUsdc:format(quote.outputUnits)}})
       signed=true;if(mounted.current)setPhase('processing')
       let submitted:any
       try{submitted=await api({action:'submit',quoteToken,signedTransaction})}catch(submitReason){
+        if((submitReason as {code?:string}).code==='withdrawal_review_expired')throw submitReason
         // A lost HTTP response can follow a server-side persist/broadcast. Check the
         // journal first; replay only these exact signed bytes if no hash was recorded.
         let state:any
@@ -123,8 +120,20 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
       if(submitted?.status==='completed'){finish({txHash:submitted.txHash,amountOut:submitted.amountOut});return}
       if(submitted&&['failed','not_submitted','cancelled'].includes(submitted.status))throw Error('Withdrawal did not reach Solana.')
       await pollStatus()
-    }catch(reason){if(challengeCreated&&!signed)await api({action:'cancel',quoteToken}).catch(()=>{});if(mounted.current){setError((reason as Error).message||'Withdrawal could not be completed.');setPhase('failed')}}
-    finally{lock.current=false}
+    }catch(reason){
+      needsRefresh=(reason as {code?:string}).code==='withdrawal_review_expired'
+      if(challengeCreated&&!signed){
+        const state=await api({action:'cancel',quoteToken}).catch(()=>null)
+        if(state?.status==='cancelled'&&Date.now()>=quote.expiresAt)needsRefresh=true
+      }
+      if(mounted.current){
+        if(needsRefresh)setPhase('review')
+        else {setError((reason as Error).message||'Withdrawal could not be completed.');setPhase('failed')}
+      }
+    }finally{
+      lock.current=false
+      if(needsRefresh&&mounted.current)await refreshReviewQuote(quote)
+    }
   },[quote,quoteToken,getSolanaSession,api,finish,pollStatus,refreshReviewQuote])
   const retryQuote=()=>{setQuote(null);setQuoteToken('');setError('');setPhase('entry')}
   const localEquivalent=pocketPredictionMoney(Number(amount)||0,currency,fx.quote)
@@ -159,7 +168,7 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
         </>}
       <div className="space-y-3 pt-1">
         {error&&<p role="alert" className="text-center text-sm text-rose-600 dark:text-rose-300">{error}</p>}
-        {phase==='review'?quote&&quote.expiresAt<=now?<button type="button" disabled={refreshingReview} aria-busy={refreshingReview} onClick={()=>void refreshReviewQuote(quote)} className="pocket-cta-primary flex w-full items-center justify-center gap-2">{refreshingReview&&<Loader2 className="h-4 w-4 animate-spin"/>}{refreshingReview?'Updating estimate':'Update estimate'}</button>:<PocketSlideAction approvalRequired onConfirm={()=>void confirm()} onPrepare={async()=>{}} status="idle" disabled={!quote||!quote.sufficientSol} labels={{idle:'Confirm withdrawal',disabled:'Add SOL first',pending:'Confirming withdrawal'}}/>:phase==='confirming'||phase==='processing'?<button type="button" disabled aria-busy="true" className="pocket-cta-primary flex w-full items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{phase==='confirming'?'Confirming withdrawal':'Withdrawing'}</button>:phase==='failed'?<div className="grid grid-cols-2 gap-3"><button type="button" className="pocket-cta-secondary" onClick={retryQuote}>Edit amount</button><button type="button" className="pocket-cta-primary" onClick={()=>{setError('');void getQuote()}}>Try again</button></div>:<button type="button" className="pocket-cta-primary w-full" disabled={phase==='quoting'||!asUnits(amount)||BigInt(asUnits(amount)||'0')<500000n||Number(amount)>cashAvailable} onClick={()=>void getQuote()}>{phase==='quoting'?<><Loader2 className="mr-2 inline h-4 w-4 animate-spin"/>Getting estimate</>: 'Continue'}</button>}
+        {phase==='review'?<button type="button" className="pocket-cta-primary w-full" disabled={!quote||refreshingReview} aria-busy={refreshingReview} onClick={()=>void confirm()}>{refreshingReview?'Updating estimate':'Confirm withdrawal'}</button>:phase==='confirming'||phase==='processing'?<button type="button" disabled aria-busy="true" className="pocket-cta-primary flex w-full items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{phase==='confirming'?'Confirming withdrawal':'Withdrawing'}</button>:phase==='failed'?<div className="grid grid-cols-2 gap-3"><button type="button" className="pocket-cta-secondary" onClick={retryQuote}>Edit amount</button><button type="button" className="pocket-cta-primary" onClick={()=>{setError('');void getQuote()}}>Try again</button></div>:<button type="button" className="pocket-cta-primary w-full" disabled={phase==='quoting'||!asUnits(amount)||BigInt(asUnits(amount)||'0')<500000n||Number(amount)>cashAvailable} onClick={()=>void getQuote()}>{phase==='quoting'?<><Loader2 className="mr-2 inline h-4 w-4 animate-spin"/>Getting estimate</>: 'Continue'}</button>}
       </div>
     </div>
   </PocketBottomSheet>
