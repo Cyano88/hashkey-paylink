@@ -1,6 +1,7 @@
 import {paymentTagline} from '../../lib/brandCopy'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import PocketPasskey from '../components/PocketPasskey'
 import PocketAvatar from '../components/PocketAvatar'
 import PocketEmailLogin from '../components/PocketEmailLogin'
 import usePocketIdentity from '../hooks/usePocketIdentity'
@@ -12,6 +13,7 @@ export default function PocketLandingPage() {
   const { ready, authenticated, email, getAccessToken } = usePocketIdentity()
   const profile = usePocketProfile({ authenticated, email, getAccessToken })
   const [authReadyTimedOut, setAuthReadyTimedOut] = useState(false)
+  const [emailStep, setEmailStep] = useState<'email' | 'code'>('email')
   const enterPocket = () => navigate(`${POCKET_BASE_PATH}${POCKET_ROUTES.home}`)
 
   useEffect(() => {
@@ -61,7 +63,7 @@ export default function PocketLandingPage() {
               )}
             </button>
           ) : (
-            <PocketEmailLogin />
+            <><PocketEmailLogin onStepChange={setEmailStep} />{emailStep === 'email' && <PocketPasskey />}</>
           )}
 
 
