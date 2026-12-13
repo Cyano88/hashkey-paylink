@@ -60,9 +60,9 @@ export async function reservePocketBankAllowance(owner:string,input:{id:string;a
  await refreshReleases(owner)
  const existing=(await readDurableJson<Ledger>(key(owner)))?.charges.find(c=>c.id===input.id&&c.state==='reserved'),binding=JSON.stringify([input.currency,input.amount])
  if(existing){if(existing.binding!==binding)throw failure('KYC_LIMIT_BINDING','This transfer amount changed. Start a new payment.');if(!currentAllowanceCharge(existing,Date.now())){const {getPaycrestPosOrder}=await import('../paycrest-pos.js');const order=await getPaycrestPosOrder(input.id);if(order?.tx_hash)return}}
- if(!['NGN','UGX'].includes(input.currency)||!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(input.amount))throw failure('KYC_LIMIT_UNAVAILABLE','Enter a valid payout amount.')
+ if(!['NGN','UGX','KES'].includes(input.currency)||!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(input.amount))throw failure('KYC_LIMIT_UNAVAILABLE','Enter a valid payout amount.')
  const parts=input.amount.split('.'),amount=existing?.amount??Number(BigInt(parts[0])*100n+BigInt((parts[1]||'').padEnd(2,'0'))),dollarUnits=usdUnits(input.usdc)
- if(checkOnly){const {readPocketBankPayoutLimit}=await import('./spending-limits.js');const capacity=await readPocketBankPayoutLimit(input.currency==='UGX'?'UGX':'NGN');if(dollarUnits>Math.floor(capacity.maxUsdc*1000000))throw failure('KYC_TRANSFER_CAPACITY','This transfer exceeds current bank payout capacity. Choose a lower amount.')}
+ if(checkOnly){const {readPocketBankPayoutLimit}=await import('./spending-limits.js');const capacity=await readPocketBankPayoutLimit(input.currency==='KES'?'KES':input.currency==='UGX'?'UGX':'NGN');if(dollarUnits>Math.floor(capacity.maxUsdc*1000000))throw failure('KYC_TRANSFER_CAPACITY','This transfer exceeds current bank payout capacity. Choose a lower amount.')}
  const next=(r:Ledger|undefined)=>reserveAllowance(r,{id:input.id,amount,usdUnits:dollarUnits,level,now:Date.now(),binding,providerOrderId:input.providerOrderId})
  if(checkOnly){next(await readDurableJson<Ledger>(key(owner)));return}
  await mutateDurableJson<Ledger>(key(owner),next)

@@ -13,7 +13,7 @@ const pending = new Map<string, Promise<{
   asOf: number;
 }>>();
 
-async function readBankPayoutLimit(fiat: 'NGN' | 'UGX' = 'NGN') {
+async function readBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' = 'NGN') {
   const now = Date.now();
   const cached = cache.get(fiat), inFlight = pending.get(fiat);
   if (cached && cached.expiresAt > now) return cached.value;
@@ -55,7 +55,7 @@ async function readBankPayoutLimit(fiat: 'NGN' | 'UGX' = 'NGN') {
   return work;
 }
 
-export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' = 'NGN') {
+export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' = 'NGN') {
   return readBankPayoutLimit(fiat);
 }
 
@@ -69,8 +69,8 @@ export default async function pocketSpendingLimitsHandler(
   try {
     await verifiedPrivyUser(req);
     const country = req.query?.country;
-    if (country !== undefined && country !== 'NG' && country !== 'UG') return res.status(400).json({ok:false,error:'Unsupported payout country.'});
-    const currency = country === 'UG' ? 'UGX' : 'NGN';
+    if (country !== undefined && country !== 'NG' && country !== 'UG' && country !== 'KE') return res.status(400).json({ok:false,error:'Unsupported payout country.'});
+    const currency = country === 'KE' ? 'KES' : country === 'UG' ? 'UGX' : 'NGN';
     const capacity = await readBankPayoutLimit(currency);
     return res.json({ ok: true, bankPayout: capacity, ...(country ? {countryLimits:{country,currency,availableMaximum:Math.floor(capacity.ngnEquivalent*100)/100,asOf:capacity.asOf,estimated:true,network:'base',asset:'USDC'}} : {}) });
   } catch (reason) {

@@ -71,7 +71,7 @@ type MerchantProfile = {
   owner_first_name?: string
   owner_last_name?: string
   display_name: string
-  country: 'NG' | 'UG'
+  country: 'NG' | 'UG' | 'KE'
   payout_preference: PayoutPreference
   encrypted_bank_details?: EncryptedBankDetails
   bank_name?: string
@@ -100,7 +100,7 @@ type Store = {
 type OfframpIntent = {
   source_token?: BaseStablecoin
   xpay_checkout_id?: string
-  fiat_currency?: 'NGN' | 'UGX'
+  fiat_currency?: 'NGN' | 'UGX' | 'KES'
   intent_id: string
   merchant_id: string
   amount_ngn: string
@@ -347,12 +347,12 @@ async function getNgnRate() {
   }
 }
 
-async function getPosFiatRate(currency: 'NGN' | 'UGX') {
+async function getPosFiatRate(currency: 'NGN' | 'UGX' | 'KES') {
   if (currency === 'NGN') return getNgnRate()
   return { rate: await getPaycrestOfframpRate({ network: 'base', token: 'USDC', fiat: currency }), source: 'paycrest' }
 }
 
-async function resolveNgnPayoutQuote(amount: number, amountCurrency: 'NGN' | 'UGX' | 'USDC', fiatCurrency: 'NGN' | 'UGX' = 'NGN') {
+async function resolveNgnPayoutQuote(amount: number, amountCurrency: 'NGN' | 'UGX' | 'KES' | 'USDC', fiatCurrency: 'NGN' | 'UGX' | 'KES' = 'NGN') {
   let amountUsdc = amountCurrency === 'USDC' ? amount : amount / (await getPosFiatRate(fiatCurrency)).rate
   let rate = 0
   for (let attempt = 0; attempt < (amountCurrency === fiatCurrency ? 2 : 1); attempt += 1) {
@@ -745,7 +745,8 @@ export async function listNgPosInstitutions(currency: unknown = 'NGN') {
     throw ngPosRequestError(400, 'Paycrest is not configured. Add PAYCREST_API_KEY before loading banks.')
   }
   const normalizedCurrency = cleanText(currency, 'NGN').toUpperCase()
-  return listPaycrestInstitutions(normalizedCurrency)
+  const institutions = await listPaycrestInstitutions(normalizedCurrency)
+  return normalizedCurrency === 'KES' ? institutions.filter(row => row.type === 'bank') : institutions
 }
 
 export async function verifyNgPosBankAccount(body: Record<string, unknown>) {
@@ -755,12 +756,16 @@ export async function verifyNgPosBankAccount(body: Record<string, unknown>) {
   const bankName = cleanText(body.bank_name, '')
   const accountNumber = normalizePayoutAccount(body.account_number, currency)
   if (!bankCode || !accountNumber) {
-    throw ngPosRequestError(400, currency === 'UGX' ? 'Enter a valid Uganda mobile money number and provider.' : 'Enter a valid bank and 10-digit account number.')
+    throw ngPosRequestError(400, currency === 'KES' ? 'Enter the Kenyan bank and account number.' : currency === 'UGX' ? 'Enter a valid Uganda mobile money number and provider.' : 'Enter a valid bank and 10-digit account number.')
   }
   if (!isPaycrestConfigured()) {
     throw ngPosRequestError(400, 'Paycrest is not configured. Add PAYCREST_API_KEY before verifying bank accounts.')
   }
   const resolvedBankCode = await resolvePaycrestInstitutionCode({ bankCode, bankName, currency })
+  if (currency === 'KES') {
+    const banks = await listNgPosInstitutions('KES')
+    if (!banks.some(bank => bank.code === resolvedBankCode)) throw ngPosRequestError(400, 'Select a supported Kenyan bank.')
+  }
   if (currency === 'UGX' && !['MOMOUGPC', 'AIRTUGPC'].includes(resolvedBankCode)) throw ngPosRequestError(400, 'Select a supported Uganda mobile money provider.')
   if (currency === 'NGN' && ['MOMOUGPC', 'AIRTUGPC'].includes(resolvedBankCode)) throw ngPosRequestError(400, 'Select the matching payout country.')
   const accountName = await verifyPaycrestAccount({ institution: resolvedBankCode, accountIdentifier: accountNumber, currency })
@@ -888,8 +893,9 @@ export async function createNgPosMerchant(req: Request, body: Record<string, unk
 }
 
 export async function createNgPosBankReceive(req: Request, body: Record<string, unknown> = req.body ?? {}) {
-  if (body.country !== undefined && !['NG','UG'].includes(String(body.country))) throw ngPosRequestError(400, 'Unsupported payout country.')
-  const country = body.country === 'UG' ? 'UG' : 'NG'
+  if (body.country !== undefined && !['NG','UG','KE'].includes(String(body.country))) throw ngPosRequestError(400, 'Unsupported payout country.')
+  const country = body.country === 'KE' ? 'KE' : body.country === 'UG' ? 'UG' : 'NG'
+  if (country === 'KE' && body.direct_payout !== true) throw ngPosRequestError(400, 'Kenya is available for direct bank transfers.')
   const currency = pocketFiatCurrency(country)
   const session = await verifiedPrivyUser(req)
   const ownerId = session.userId
@@ -1214,7 +1220,7 @@ export default async function handler(req: Request, res: Response) {
     if (action === 'quote') {
       const merchantId = cleanText(body.merchant_id, '').replace(/[^a-zA-Z0-9_-]/g, '')
       const requestedSettlementType = parseSettlementType(body.settlement_type)
-      const amountCurrency = body.amount_currency === 'USDC' ? 'USDC' : body.amount_currency === 'UGX' ? 'UGX' : 'NGN'
+      const amountCurrency = body.amount_currency === 'USDC' ? 'USDC' : validPayoutCurrency(body.amount_currency) ? body.amount_currency : 'NGN'
       const amount = cleanAmount(body.amount)
       if (!merchantId || !amount) return res.status(400).json({ ok: false, error: 'Missing merchant or amount.' })
 
@@ -1547,7 +1553,7 @@ export async function listPocketBankRecipients(ownerId: string) {
     const timestamp = paycrestActivityTimestamp(order)
     lastUsed.set(order.merchant_id, Math.max(lastUsed.get(order.merchant_id) || 0, timestamp))
   }
-  const recipients = new Map<string, { id: string; country: 'NG' | 'UG'; bankCode: string; bankName: string; accountNumber: string; accountName: string; lastUsedAt: number }>()
+  const recipients = new Map<string, { id: string; country: 'NG' | 'UG' | 'KE'; bankCode: string; bankName: string; accountNumber: string; accountName: string; lastUsedAt: number }>()
   for (const merchant of merchants) {
     const lastUsedAt = lastUsed.get(merchant.merchant_id)
     if (!lastUsedAt) continue
@@ -1556,7 +1562,7 @@ export async function listPocketBankRecipients(ownerId: string) {
     const id = merchant.merchant_id
     const key = bank.bank_code + ':' + bank.account_number
     if ((recipients.get(key)?.lastUsedAt || 0) >= lastUsedAt) continue
-    recipients.set(key, { id, country: merchant.country === 'UG' ? 'UG' : 'NG', bankCode: bank.bank_code, bankName: merchant.bank_name || bank.bank_code, accountNumber: bank.account_number, accountName: bank.account_name, lastUsedAt })
+    recipients.set(key, { id, country: merchant.country || 'NG', bankCode: bank.bank_code, bankName: merchant.bank_name || bank.bank_code, accountNumber: bank.account_number, accountName: bank.account_name, lastUsedAt })
   }
   return [...recipients.values()].sort((a,b) => b.lastUsedAt - a.lastUsedAt).slice(0,500)
 }
@@ -1572,7 +1578,7 @@ export async function listPocketXPayPosDestinations(owner:string) {
  const [store,retired]=await Promise.all([readStore(),readPosRetirements()])
  return Object.values(store.merchants).filter(m=>m.owner_id===owner&&m.source==='pos'&&!retired[m.merchant_id]&&m.settlement_enabled&&m.kyc_status!=='RESTRICTED').flatMap(m=>{
   try { resolvePocketPosCheckout(m,'https://app.hashpaylink.com/pos/ng?merchant_id='+encodeURIComponent(m.merchant_id)+'&n='+encodeURIComponent(m.supported_networks?.[0]||'base')) } catch { return [] }
-  return [{id:m.merchant_id,name:m.display_name,kind:m.payout_preference==='INSTANT_FIAT'?'bank' as const:'stablecoins' as const,currency:m.payout_preference==='INSTANT_FIAT'?(m.country==='UG'?'UGX':'NGN'):'USDC',assets:['USDC'],networks:m.payout_preference==='INSTANT_FIAT'?['base']:normalizePosNetworks(m.supported_networks),revision:m.updated_at}]
+  return [{id:m.merchant_id,name:m.display_name,kind:m.payout_preference==='INSTANT_FIAT'?'bank' as const:'stablecoins' as const,currency:m.payout_preference==='INSTANT_FIAT'?pocketFiatCurrency(m.country):'USDC',assets:['USDC'],networks:m.payout_preference==='INSTANT_FIAT'?['base']:normalizePosNetworks(m.supported_networks),revision:m.updated_at}]
  })
 }
 

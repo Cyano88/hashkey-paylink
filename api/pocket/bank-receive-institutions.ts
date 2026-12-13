@@ -19,7 +19,7 @@ export function createPocketBankInstitutionsHandler(dependencies: PocketBankInst
 
     try {
       const currency = req.query?.currency || 'NGN'
-      if (currency !== 'NGN' && currency !== 'UGX') return fail(400, 'VALIDATION_FAILED', 'Unsupported payout currency.', false)
+      if (currency !== 'NGN' && currency !== 'UGX' && currency !== 'KES') return fail(400, 'VALIDATION_FAILED', 'Unsupported payout currency.', false)
       const data = { institutions: await dependencies.listInstitutions(currency) }
       if (!isPocketBankInstitutionsData(data)) {
         throw Object.assign(new Error('Bank provider returned an invalid institution list.'), { status: 502 })

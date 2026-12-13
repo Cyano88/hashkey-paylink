@@ -9,8 +9,8 @@ const PAYCREST_QUOTE_STORE_KEY = 'hashpaylink:pocket:paycrest-ngn-quote'
 
 export type PocketFxQuote = {
   asset?: 'USDC' | 'USDT'
-  currency: 'NGN' | 'UGX'
-  symbol: '₦' | 'UGX'
+  currency: 'NGN' | 'UGX' | 'KES'
+  symbol: '₦' | 'UGX' | 'KES'
   amount: string
   rate: number
   source: 'paycrest'
@@ -22,7 +22,7 @@ export type PocketFxQuote = {
 
 type PocketFxQuoteReaderDependencies = {
   asset?: 'USDC' | 'USDT'
-  currency?: 'NGN' | 'UGX'
+  currency?: 'NGN' | 'UGX' | 'KES'
   fetcher?: typeof fetch
   now?: () => number
   baseUrl?: string
@@ -79,7 +79,7 @@ export function createPocketFxQuoteReader({
       cached = {
         ...(asset === 'USDT' ? {asset} : {}),
         currency,
-        symbol: currency === 'NGN' ? '₦' : 'UGX',
+        symbol: currency === 'NGN' ? '₦' : currency,
         amount,
         rate,
         source: 'paycrest',
@@ -100,7 +100,7 @@ export function createPocketFxQuoteReader({
 }
 
 type PocketFxQuoteHandlerDependencies = {
-  readQuote: (amount?: string, currency?: 'NGN' | 'UGX', asset?: 'USDC' | 'USDT') => Promise<PocketFxQuote>
+  readQuote: (amount?: string, currency?: 'NGN' | 'UGX' | 'KES', asset?: 'USDC' | 'USDT') => Promise<PocketFxQuote>
 }
 
 export function createPocketFxQuoteHandler({ readQuote }: PocketFxQuoteHandlerDependencies) {
@@ -109,8 +109,8 @@ export function createPocketFxQuoteHandler({ readQuote }: PocketFxQuoteHandlerDe
     if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
 
     const currency = String(req.query.currency ?? 'NGN').trim().toUpperCase()
-    if (currency !== 'NGN' && currency !== 'UGX') {
-      return res.status(400).json({ ok: false, error: 'Choose NGN or UGX for a local currency quote.' })
+    if (currency !== 'NGN' && currency !== 'UGX' && currency !== 'KES') {
+      return res.status(400).json({ ok: false, error: 'Choose NGN, UGX or KES for a local currency quote.' })
     }
 
     const asset = String(req.query.asset ?? 'USDC').trim().toUpperCase()
@@ -132,8 +132,8 @@ export function createPocketFxQuoteHandler({ readQuote }: PocketFxQuoteHandlerDe
 }
 
 const readers = {
-  USDC: { NGN: createPocketFxQuoteReader(), UGX: createPocketFxQuoteReader({ currency: 'UGX' }) },
-  USDT: { NGN: createPocketFxQuoteReader({asset:'USDT'}), UGX: createPocketFxQuoteReader({currency:'UGX',asset:'USDT'}) },
+  USDC: { NGN: createPocketFxQuoteReader(), UGX: createPocketFxQuoteReader({ currency: 'UGX' }), KES: createPocketFxQuoteReader({currency:'KES'}) },
+  USDT: { NGN: createPocketFxQuoteReader({asset:'USDT'}), UGX: createPocketFxQuoteReader({currency:'UGX',asset:'USDT'}), KES: createPocketFxQuoteReader({currency:'KES',asset:'USDT'}) },
 }
-export const readPocketPaycrestQuote = (amount = '1', currency: 'NGN' | 'UGX' = 'NGN', asset:'USDC'|'USDT'='USDC') => readers[asset][currency](amount)
+export const readPocketPaycrestQuote = (amount = '1', currency: 'NGN' | 'UGX' | 'KES' = 'NGN', asset:'USDC'|'USDT'='USDC') => readers[asset][currency](amount)
 export default createPocketFxQuoteHandler({ readQuote: readPocketPaycrestQuote })

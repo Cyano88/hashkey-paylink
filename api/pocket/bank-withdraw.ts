@@ -107,7 +107,7 @@ export function publicOrder(order: any, execution?: PaymentExecutionIntent, rout
     orderId: text(order?.paycrest_order_id),
     merchantId: text(order?.merchant_id),
     amountNgn: text(order?.amount_ngn),
-    fiatCurrency: order?.fiat_currency === 'UGX' ? 'UGX' : 'NGN',
+    fiatCurrency: order?.fiat_currency || 'NGN',
     amountUsdc: text(order?.amount_usdc),
     asset: baseStablecoin(order?.source_token),
     amountAsset: text(order?.amount_usdc),
@@ -298,8 +298,8 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (asset === 'USDT' && !usdtPayoutAllowed({wallet:req.body?.wallet_address,account:req.body?.account_number,bankCode:req.body?.bank_code,amount:req.body?.amount_ngn})) return res.status(503).json({ok:false,error:'USDT bank payouts are not available yet.'})
         const amount = text(req.body?.amount_ngn, 30)
         const walletAddress = text(req.body?.wallet_address, 80)
-        if (req.body?.country !== undefined && !['NG','UG'].includes(req.body.country)) return res.status(400).json({ok:false,error:'Unsupported payout country.'})
-        const country = req.body?.country === 'UG' ? 'UG' : 'NG'
+        if (req.body?.country !== undefined && !['NG','UG','KE'].includes(req.body.country)) return res.status(400).json({ok:false,error:'Unsupported payout country.'})
+        const country = req.body?.country === 'KE' ? 'KE' : req.body?.country === 'UG' ? 'UG' : 'NG'
         if (asset === 'USDT' && country !== 'NG') return res.status(400).json({ok:false,error:'USDT bank payouts currently support Nigeria only.'})
         const currency = pocketFiatCurrency(country)
         if (req.body?.currency && req.body.currency !== currency) return res.status(400).json({ok:false,error:'Payout currency does not match country.'})
@@ -573,7 +573,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
     } catch (reason) {
       const error = reason as Error & { status?: number;code?:string;remainingNgn?:number;dailyLimitNgn?:number;remainingUsd?:number;dailyLimitUsd?:number }
       const message = /no provider available|provider.*amount|conversion with amount/i.test(error.message || '')
-        ? (req.body?.country === 'UG' ? 'This Uganda shilling amount is unavailable right now. Try another amount.' : 'This Naira amount is unavailable right now. Try another amount.')
+        ? (req.body?.country === 'KE' ? 'This Kenya shilling amount is unavailable right now. Try another amount.' : req.body?.country === 'UG' ? 'This Uganda shilling amount is unavailable right now. Try another amount.' : 'This Naira amount is unavailable right now. Try another amount.')
         : error.message || 'Bank payout failed.'
       return res.status(error.status ?? 500).json({ ok: false, error: message,...(error.code?.startsWith('KYC_')?{code:error.code,remainingNgn:error.remainingNgn,dailyLimitNgn:error.dailyLimitNgn,remainingUsd:error.remainingUsd,dailyLimitUsd:error.dailyLimitUsd}:{}) })
     }
