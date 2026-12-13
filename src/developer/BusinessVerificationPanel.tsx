@@ -1,11 +1,17 @@
 import {BUILDER_COUNTRIES} from '../lib/builderCountries'
 import {useEffect,useRef,useState,useImperativeHandle,type Ref} from 'react'
-import {Upload,FileCheck2,Check} from 'lucide-react'
+import {Upload,FileCheck2,Check,Building2,Files,UsersRound,ClipboardCheck,Clock3} from 'lucide-react'
 import {usePrivy} from '@privy-io/react-auth'
-import {isRequiredBusinessDocument,businessDocumentSlots,emptyBusinessApplication,emptyBusinessOwner,verificationLabels,type BusinessApplication,type BusinessOwner,type BusinessVerification,type VerificationDocument} from './verificationTypes'
+import {isRequiredBusinessDocument,businessDocumentSlots,emptyBusinessApplication,emptyBusinessOwner,type BusinessApplication,type BusinessOwner,type BusinessVerification,type VerificationDocument} from './verificationTypes'
 const countries=BUILDER_COUNTRIES.map(({code,name})=>({value:code,label:name}))
+const stages=[
+ {title:'Business details',hint:'Company and registration details',icon:Building2},
+ {title:'Documentation',hint:'Required business documents',icon:Files},
+ {title:'Beneficial owners',hint:'Ownership and identity checks',icon:UsersRound},
+ {title:'Review and submit',hint:'Confirm your information',icon:ClipboardCheck},
+]
 const input='verification-input'
-export default function BusinessVerificationPanel({exitRef,profileCountry,projectId,onDirty,onChanged,onBusy}:{exitRef?:Ref<()=>Promise<boolean>>;profileCountry?:string;projectId:string;onDirty:(dirty:boolean)=>void;onChanged:()=>void;onBusy:(busy:boolean)=>void}){
+export default function BusinessVerificationPanel({exitRef,profileCountry,projectId,onDirty,onChanged,onBusy}:{exitRef?:Ref<{save:()=>Promise<boolean>;readonly:boolean}>;profileCountry?:string;projectId:string;onDirty:(dirty:boolean)=>void;onChanged:()=>void;onBusy:(busy:boolean)=>void}){
  const {getAccessToken,user}=usePrivy()
  const [application,setApplication]=useState<BusinessApplication>(emptyBusinessApplication),[verification,setVerification]=useState<BusinessVerification>()
  const [step,setStep]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[draggedSlot,setDraggedSlot]=useState('')
@@ -18,7 +24,7 @@ export default function BusinessVerificationPanel({exitRef,profileCountry,projec
  useEffect(()=>{void load();return()=>{generation.current++}},[projectId,user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const leave=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',leave);return()=>window.removeEventListener('beforeunload',leave)},[dirty])
  const [changeArea,setChangeArea]=useState('')
- useImperativeHandle(exitRef,()=>async()=>!dirty || await save())
+ useImperativeHandle(exitRef,()=>({readonly,save:async()=>!dirty || await save()}))
  async function requestUpdate(){
   if(!verification||!changeArea||lock.current)return
   lock.current=true;setBusy(true);onBusy(true);setError('')
@@ -53,14 +59,32 @@ export default function BusinessVerificationPanel({exitRef,profileCountry,projec
  function ownerChange(index:number,patch:Partial<BusinessOwner>){changed({...application,owners:application.owners.map((o,i)=>i===index?{...o,...patch}:o)})}
  if(loading)return <div role="status" aria-label="Loading business verification" className="h-80 animate-pulse rounded-2xl bg-gray-100 dark:bg-white/5"/>
  if(!verification)return <div role="alert"><p className="text-sm text-red-600">{error}</p><button className="developer-primary mt-4" onClick={()=>void load()}>Try again</button></div>
+ const approved=verification.status==='approved'
  return <div className="verification-flow">
-  <header><h1 className="text-2xl font-semibold">Business verification</h1><p className="mt-2 text-sm text-gray-500">{readonly?'View the status of your business verification.':'Verify the business behind your app. You can save your progress and return later.'}</p><span className="mt-4 inline-block rounded-full bg-gray-100 px-3 py-1 text-xs dark:bg-white/10">{verificationLabels[verification.status]}</span></header>
-  {verification.feedback&&<p className="mt-5 rounded-xl bg-gray-50 p-4 text-sm leading-6 dark:bg-white/5">{verification.feedback}</p>}
-  {readonly?<section className="mt-8 rounded-2xl border border-gray-200 p-6 dark:border-white/10">
-    {verification.status==='approved'&&<span className="mb-4 inline-flex rounded-full bg-emerald-50 p-3 text-emerald-700"><Check size={24} aria-hidden="true"/></span>}
-    <h2 className="text-xl font-semibold">{verification.status==='approved'?'Your business is verified':'We are reviewing your application'}</h2>
-    <p className="mt-3 text-sm">{application.companyName}</p>
-    <p className="mt-1 text-sm text-gray-500">{verification.documents.length} documents submitted</p>
+  <aside className="kyb-rail">
+    <h1>Business verification</h1>
+    <nav aria-label="Verification steps" className="kyb-steps">
+      {stages.map(({title,hint,icon:Icon},i)=>{
+        const complete=readonly||i<step
+        const content=<><span className="kyb-glyph"><Icon size={17}/></span>
+          <span className="kyb-label">{title}{!readonly&&<small>{hint}</small>}</span>
+          {complete&&<span className="kyb-done"><Check size={13} strokeWidth={2.5}/><span className="sr-only">Completed</span></span>}</>
+        return readonly?<div className="kyb-stage" key={title}>{content}</div>:
+         <button key={title} type="button" className="kyb-stage" disabled={busy||i>step}
+          onClick={()=>{setStep(i);setError('');setNotice('');form.current?.scrollTo(0,0)}} aria-current={step===i?'step':undefined}>{content}</button>
+      })}
+    </nav>
+  </aside>
+  {readonly?<section className="kyb-result" aria-labelledby="kyb-outcome">
+    <div className="kyb-result-content">
+    <div role="status">
+      <span aria-hidden="true" className={approved?'kyb-icon approved':'kyb-icon pending'}>
+        {approved?<Check size={34} strokeWidth={2.6}/>:<Clock3 size={32}/>}
+      </span>
+      <h2 id="kyb-outcome">{approved?'Your business is verified':'Under review'}</h2>
+      <p className="kyb-company">{application.companyName}</p>
+      {!approved&&<p className="kyb-note">We are reviewing your documents. No action is needed right now.</p>}
+    </div>
     {verification.status==='approved'&&(verification.changeRequest
       ? <p role="status" className="mt-6 text-sm">Request received for {verification.changeRequest.area.toLowerCase()}. Your existing details remain verified while our team reviews it.</p>
       : changeArea ? <div className="mt-6 space-y-4">
@@ -72,16 +96,18 @@ export default function BusinessVerificationPanel({exitRef,profileCountry,projec
         <p className="text-sm leading-6 text-gray-500">Sending a request keeps your approval active. If our team reopens verification, live payments will pause until approval.</p>
         <button type="button" className="developer-primary" disabled={busy} onClick={()=>void requestUpdate()}>Send request</button>
         <button type="button" className="ml-4 text-sm" disabled={busy} onClick={()=>setChangeArea('')}>Cancel</button>
-      </div> : <button className="developer-primary mt-6" disabled={busy} onClick={()=>setChangeArea('Business details')}>Request changes</button>)}
-    {!changeArea&&<button disabled={busy} className="mt-5 block min-h-11 text-sm font-medium" onClick={()=>void load()}>Check for updates</button>}
-  </section>:<>
-   <nav aria-label="Verification steps" className="verification-steps">{['Business details','Documents','Owners','Review and submit'].map((label,i)=><button disabled={busy||i>step} key={label} type="button" onClick={()=>{setStep(i);setError('');setNotice('')}} aria-current={step===i?'step':undefined} className={step===i?'is-current':i<step?'is-complete':''}><span className="verification-step-number" aria-hidden="true">{i<step?<Check/>:i+1}</span><span>{label}</span></button>)}</nav>
+      </div> : <button className="kyb-request" disabled={busy} onClick={()=>setChangeArea('Business details')}>Request changes</button>)}
+    {!approved&&<button disabled={busy} className="kyb-request" onClick={()=>void load()}>Check for updates</button>}
+    {error&&<p role="alert" className="mt-5 text-sm text-red-600">{error}</p>}
+    </div>
+  </section>:
    <form ref={form} onSubmit={e=>{e.preventDefault();if(step<3){
      if(step===1 && businessDocumentSlots.some(([slot])=>isRequiredBusinessDocument(slot)&&!verification.documents.some(doc=>doc.slot===slot))){
        setError('Upload the required business documents to continue.')
        return
      }
-     if(step===2&&!application.owners.length){setError('Add an owner or control person.');return}setStep(step+1);setError('');window.requestAnimationFrame(()=>document.getElementById('verification-step')?.scrollIntoView({block:'start',behavior:'smooth'}))}else void save(true)}}>
+     if(step===2&&!application.owners.length){setError('Add an owner or control person.');return}setStep(step+1);setError('');window.requestAnimationFrame(()=>form.current?.scrollTo(0,0))}else void save(true)}}>
+    {verification.feedback&&<p className="mb-5 rounded-xl bg-gray-50 p-4 text-sm leading-6 dark:bg-white/5">{verification.feedback}</p>}
     <fieldset disabled={busy} id="verification-step" className="verification-fields">
      {step===0&&<><div className="verification-section-heading"><h2>About your business</h2><p>Use the details on your registration documents. Fields marked * are required.</p></div><aside className="rounded-2xl border border-gray-200 p-5 text-sm leading-6 dark:border-white/10">
        <h3 className="font-semibold">Documents you’ll need</h3>
@@ -99,8 +125,6 @@ export default function BusinessVerificationPanel({exitRef,profileCountry,projec
     {error&&<p role="alert" className="mt-5 text-sm text-red-600">{error}</p>}
     {notice&&<p role="status" className="mt-5 text-sm text-gray-500">{notice}</p>}
     <div className="verification-actions"><button type="button" disabled={busy} aria-busy={savingAction==='draft'} onClick={()=>void save()} className="inline-flex min-h-11 items-center justify-center gap-2 px-3 text-sm font-medium">{savingAction==='draft'&&<span aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"/>}{savingAction==='draft'?'Saving\u2026':'Save draft'}</button><button disabled={busy} aria-busy={savingAction==='submit'} className="developer-primary inline-flex items-center justify-center gap-2">{savingAction==='submit'&&<span aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"/>}{savingAction==='submit'?'Submitting\u2026':step===3?'Submit for review':'Continue'}</button></div>
-   </form>
-  </>}
-  {readonly&&error&&<p role="alert" className="mt-5 text-sm text-red-600">{error}</p>}
+   </form>}
  </div>
 }

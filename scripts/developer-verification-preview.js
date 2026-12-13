@@ -33,6 +33,7 @@ window.fetch=async(path,options={})=>{
  }
  if(options.method==='POST'){
   const body=JSON.parse(options.body);
+  if(appDemo&&new URLSearchParams(location.search).has('pending')){verification.status='submitted';application={companyName:'Example Limited'}}
   if(appDemo&&new URLSearchParams(location.search).has('approved')){
     verification.status='approved';application={companyName:'Example Limited'};
     if(body.action==='verification-request-change'){verification.changeRequest={area:body.area};return Response.json({ok:true,verification})}

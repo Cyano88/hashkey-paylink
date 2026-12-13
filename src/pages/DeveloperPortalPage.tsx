@@ -37,8 +37,8 @@ import type { XLayerCheckoutConfig } from '../lib/xlayerCheckoutConfig'
 import {needsSettlementRouting, type ProductCapability} from '../lib/developerProducts'
 import { isAgentCheckoutNetwork, developerProductNetworks } from '../lib/developerNetworkPolicy'
 import PaymentActivityPanel from '../developer/PaymentListPanel'
-import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { CliGuide, OverviewPanel, ComingSoonProducts, type PortalSection } from '../developer/PortalPanels'
 import { usePrivy } from '@privy-io/react-auth'
 import { Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, BadgeCheck, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, ShieldCheck, UserRound, Webhook } from 'lucide-react'
@@ -137,8 +137,10 @@ export default function DeveloperPortalPage() {
   const [loading, setLoading] = useState(true)
   const [projectsOwner, setProjectsOwner] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
+  const locationKey=useLocation().key
+  const [verificationTarget,setVerificationTarget]=useState<{id:string;key:string;owner:string}|null>(null)
   const verificationDialog=useRef<HTMLDialogElement>(null)
-  const saveOnExit=useRef<()=>Promise<boolean>>(null)
+  const saveOnExit=useRef<{save:()=>Promise<boolean>;readonly:boolean}>(null)
   const [compact,setCompact]=useState(()=>{try{return localStorage.getItem('hashpaylink:compact-menu')==='1'}catch{return false}})
   const [menuOpen,setMenuOpen]=useState(false)
   useEffect(()=>{setMenuOpen(false)},[params])
@@ -146,7 +148,8 @@ export default function DeveloperPortalPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const selectedTab = params.get('section')
-  const tab: PortalSection = ['app-team','overview','products','activity','marketplace','setup','verification','keys','webhooks','quickstart'].includes(selectedTab ?? '') ? selectedTab as PortalSection : 'overview'
+  const routeTab: PortalSection = ['app-team','overview','products','activity','marketplace','setup','verification','keys','webhooks','quickstart'].includes(selectedTab ?? '') ? selectedTab as PortalSection : 'overview'
+  const tab=routeTab==='verification'?'setup':routeTab
   const sandbox = params.get('environment') === 'test' || (!params.has('environment') && !params.has('project') && !params.has('section'))
   const linkedProfileProject=allProjects.find(p=>p.id===params.get('project'))
   const activeProfileId=linkedProfileProject?projectBuilderProfileId(linkedProfileProject):params.get('profile')??(selectedTab&&!sandbox&&allProjects[0]?projectBuilderProfileId(allProjects[0]):'personal')
@@ -208,6 +211,10 @@ export default function DeveloperPortalPage() {
   }
   async function setTab(value: PortalSection) {
     if (busy || value===tab) return
+    if(value==='verification' && active && !active.removal && active.accountType!=='individual' && user){
+      setVerificationTarget({id:active.id,key:locationKey,owner:user.id})
+      return
+    }
     const sharedDraft=!verificationDirty && ((tab==='setup'&&value==='products')||(tab==='products'&&value==='setup'))
     if (!sharedDraft && hasUnsavedChanges()) {
       if (!await confirmDiscard()) return
@@ -217,6 +224,11 @@ export default function DeveloperPortalPage() {
     setParams(current => { const next = new URLSearchParams(current); next.set('section', value); if(active) next.set('project',active.id); return next }) }
   async function selectProject(value: string, section:PortalSection='setup') {
     if (busy) return
+    const target=projects.find(p=>p.id===value)
+    if(section==='verification' && target && !target.removal && target.accountType!=='individual' && user){
+      setVerificationTarget({id:value,key:locationKey,owner:user.id})
+      return
+    }
     if (hasUnsavedChanges() && !await confirmDiscard()) return
     resetProjectDraft(); setNewKey(null); setNewWebhookSecret(null); setActiveId(value); setCreatingNew(false)
     setParams(current => { const next = new URLSearchParams(current); next.set('project', value); next.set('profile',activeProfile.id); next.set('section', projects.find(p=>p.id===value)?.removal?'activity':section); return next })
@@ -445,7 +457,7 @@ export default function DeveloperPortalPage() {
   if (loadFailed && (!projects.length||projectsOwner!==user?.id) && params.get('continueOnPhone') !== '1') return <main className="mx-auto max-w-xl px-4 py-16"><h1 className="text-2xl font-semibold">Projects could not be loaded</h1><Message tone="error">{error}</Message><button type="button" disabled={loading} onClick={() => void loadProjects()} className="developer-primary mt-6">Try again</button></main>
 
   // A phone continuation must never fall back to another app or previous account's data.
-  if (params.get('continueOnPhone') === '1' && tab === 'verification') {
+  if (params.get('continueOnPhone') === '1' && routeTab === 'verification') {
     if (loadFailed) return <main className="mx-auto max-w-xl px-4 py-16"><h1 className="text-2xl font-semibold">Verification could not load</h1><p className="mt-3 text-sm text-gray-500">We could not check this link. Please try again.</p><button type="button" onClick={()=>void loadProjects()} className="developer-primary mt-6">Try again</button></main>
     if (loading || projectsOwner !== user?.id) return <PortalLoading />
     const requested = allProjects.find(project => project.id === params.get('project'))
@@ -456,24 +468,27 @@ export default function DeveloperPortalPage() {
   if(!allProjects.length&&!builderProfiles.some(builderProfileReady))return <BuilderOnboarding onSignOut={()=>void logout()} onContinue={async(type,name,country)=>{if(type==='business')await createBusinessProfile(name,undefined,country,true);else{await saveProfileCountry(country,name);setParams({profile:'personal',environment:'test',section:'home'})}}}/>
 
 
-  if (tab === 'verification' && active && !active.removal && !sandbox && !creatingNew) {
+  const verificationProject=routeTab==='verification'?active:verificationTarget?.key===locationKey&&verificationTarget.owner===user?.id?projects.find(p=>p.id===verificationTarget.id):undefined
+  let verificationLayer=null
+  if (verificationProject && !verificationProject.removal && !sandbox && !creatingNew) {
+    const active=verificationProject
     const exitVerification = async () => {
       if (busy) return
-      if (verificationDirty && !await saveOnExit.current?.()) {
+      if (saveOnExit.current && !await saveOnExit.current.save()) {
         verificationDialog.current?.close()
         return
       }
       verificationDialog.current?.close()
-      resetProjectDraft()
-      setParams({section:'setup', environment:'live', project:active.id, profile:activeProfile.id})
+      setVerificationTarget(null)
+      if(routeTab==='verification')setParams({section:'setup', environment:'live', project:active.id, profile:activeProfile.id},{replace:true})
     }
-    return <main id="developer-content" className="verification-page mx-auto max-w-6xl px-4 pb-12 pt-6 sm:px-8">
-      <div className="mb-6 flex items-center justify-between gap-4">
-        <span className="min-w-0 truncate text-sm text-gray-500">{active.name}</span>
-        <button type="button" disabled={busy} aria-label="Close verification" title="Back to dashboard" className="verification-close" onClick={()=>{
-          if(active.businessVerification?.status==='approved'||active.businessVerification?.status==='submitted'||(active.accountType==='individual'&&active.personalKycVerified))void exitVerification()
-          else verificationDialog.current?.showModal()
-        }}><X size={19}/></button>
+    const requestExit=()=>{
+      if(busy)return
+      if(saveOnExit.current?.readonly||(active.accountType==='individual'&&active.personalKycVerified))void exitVerification()
+      else verificationDialog.current?.showModal()
+    }
+    verificationLayer=<VerificationOverlay key={active.id} personal={active.accountType==='individual'} close={requestExit}>
+        <button type="button" disabled={busy} aria-label="Close verification" className="verification-close widget-close" onClick={requestExit}><X size={19}/></button>
         <dialog ref={verificationDialog} aria-labelledby="exit-title" aria-describedby="exit-copy" className="verification-exit" onCancel={event=>{if(busy)event.preventDefault()}}>
           <div className="flex items-center justify-between gap-3">
             <h2 id="exit-title" className="text-xl font-semibold">Cancel verification?</h2>
@@ -485,14 +500,12 @@ export default function DeveloperPortalPage() {
             <button className="developer-primary" disabled={busy} onClick={()=>verificationDialog.current?.close()}>Continue verification</button>
           </div>
         </dialog>
-      </div>
       {!builderProfileReady(activeProfile) ? <div className="mx-auto max-w-xl">
         <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={(country,name)=>activeProfile.needsSetup?createBusinessProfile(name||'',activeProfile.id,country):saveProfileCountry(country,activeProfile.type==='individual'?name:undefined)}/>
       </div> : active.accountType === 'individual'
         ? <section className="mx-auto max-w-2xl rounded-3xl bg-white p-5 sm:p-10 dark:bg-[#101114]"><PersonalVerificationPanel/></section>
-        : <BusinessVerificationPanel exitRef={saveOnExit} key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
-      {discardDialog}
-    </main>
+        : <BusinessVerificationPanel exitRef={saveOnExit} key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={()=>{}} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
+    </VerificationOverlay>
   }
   const appTabs = [
     ['setup','Settings',Settings2],['activity','Payment history',Clock3],['products','Payment options',CreditCard],
@@ -559,8 +572,30 @@ export default function DeveloperPortalPage() {
         </section>
       </div>
       {discardDialog}
+      {verificationLayer}
     </main>
   )
+}
+
+function VerificationOverlay({children,close,personal}:{children:ReactNode;close:()=>void;personal:boolean}){
+  const dialog=useRef<HTMLDialogElement>(null)
+  useLayoutEffect(()=>{
+    const modal=dialog.current
+    const previous=document.activeElement
+    const y=window.scrollY
+    const overflow=document.documentElement.style.overflow
+    document.documentElement.style.overflow='hidden'
+    modal?.showModal()
+    return ()=>{
+      modal?.close()
+      document.documentElement.style.overflow=overflow
+      if(previous instanceof HTMLElement)previous.focus({preventScroll:true})
+      window.scrollTo({top:y,behavior:'instant'})
+    }
+  },[])
+  // The camera SDK mounts its own frame on document.body, outside the React tree.
+  if(personal)return <div className="verification-page verification-widget personal-widget" role="dialog" aria-modal="true" aria-label="Personal verification">{children}</div>
+  return <dialog ref={dialog} aria-label="Business verification" className="verification-page verification-widget" onCancel={event=>{event.preventDefault();close()}}>{children}</dialog>
 }
 
 function CapabilityPicker({ business,checkoutMode, value, onChange }: {business:boolean; checkoutMode: CheckoutMode; value: Capability[]; onChange: (value: Capability[]) => void }) {
