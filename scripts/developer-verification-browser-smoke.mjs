@@ -14,7 +14,8 @@ try {
  }
  assert.equal(await page.getByRole('navigation',{name:'Account navigation'}).count(),0)
  assert.equal(await page.getByRole('heading',{name:'Documents you\u2019ll need'}).count(),1)
- assert.deepEqual(await page.locator('.verification-fields aside li').allTextContents(),['Certificate of incorporation','Articles of incorporation','Proof of business address','AML Policy','KYC Policy'])
+ assert.deepEqual(await page.locator('.verification-fields aside li').allTextContents(),['Certificate of incorporation','Articles of incorporation','Proof of business address'])
+ assert.equal(await page.getByText('Optional documents include your AML policy, KYC policy and business license.',{exact:true}).count(),1)
  await page.getByRole('button',{name:'Continue',exact:true}).click()
  await page.getByRole('heading',{name:'Documents for review'}).waitFor()
  const file={name:'example-evidence.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nSynthetic fixture - not a real document')}
@@ -24,14 +25,14 @@ try {
   await page.evaluate(dark=>document.documentElement.classList.toggle('dark',dark),dark)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
   const geometry=await page.evaluate(()=>{const form=document.querySelector('.verification-documents').getBoundingClientRect();return [...document.querySelectorAll('.verification-documents > .verification-document .verification-upload')].map(el=>({width:el.getBoundingClientRect().width,expected:form.width}))})
-  assert.equal(geometry.length,5)
+  assert.equal(geometry.length,3)
   for(const size of geometry)assert.ok(Math.abs(size.width-size.expected)<2,'each company upload spans the form width')
   await page.locator('.verification-section-heading').first().scrollIntoViewIfNeeded()
   await page.screenshot({path:'output/playwright/verification-layout-'+width+(dark?'-dark':'-light')+'.png'})
   if(width===1440){await page.locator('.verification-document').first().scrollIntoViewIfNeeded();await page.screenshot({path:'output/playwright/verification-uploads-'+(dark?'dark':'light')+'.png'})}
  }
  await page.locator('.verification-extras summary').click()
- for(const name of ['AML Policy','KYC Policy','Business license']){const card=page.locator('.verification-document').filter({has:page.getByRole('heading',{name,exact:true})});assert.match(await card.innerText(),name==='Business license'?/Optional/:/Required/)}
+ for(const name of ['AML Policy','KYC Policy','Business license']){const card=page.locator('.verification-document').filter({has:page.getByRole('heading',{name,exact:true})});assert.match(await card.innerText(),/Optional/)}
  await page.locator('.verification-extras summary').click()
  await page.setViewportSize({width:390,height:844})
  await page.evaluate(()=>document.documentElement.classList.remove('dark'))

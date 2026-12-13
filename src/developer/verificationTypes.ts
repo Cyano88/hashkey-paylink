@@ -9,7 +9,7 @@ export function emptyBusinessApplication():BusinessApplication{return {companyNa
 export function emptyBusinessOwner():BusinessOwner{return {id:crypto.randomUUID(),fullName:'',birthDate:'',address:'',ownership:'',pep:null,idType:'',idNumber:'',issuingCountry:'NG',bvn:'',nin:'',controlPerson:false,director:false}}
 
 // Default merchant evidence; review may request additional policy documents.
-export const requiredCompanyDocumentSlots=['incorporation','articles','business-address','aml','kyc'] as const
+export const requiredCompanyDocumentSlots=['incorporation','articles','business-address'] as const
 export function isRequiredBusinessDocument(slot:string){return (requiredCompanyDocumentSlots as readonly string[]).includes(slot)||slot.startsWith('owner-id:')||slot.startsWith('owner-address:')}
 
 export function verificationDocumentLabel(slot:string,owners:BusinessOwner[]=[]):string{

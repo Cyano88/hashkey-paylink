@@ -121,7 +121,7 @@ export default function PocketKycPanel({ getAccessToken, email = '', surface = '
         // V12 collects explicit provider consent; default capture uses smile detection.
         use_strict_mode: false, allow_agent_mode: false, allow_legacy_selfie_fallback: false,
         translation: { language: 'en-GB', locales: { 'en-GB': { selfie: { ess: { alert: { smile: 'Smile with your mouth slightly open', holdStill: 'Hold still and look at the camera', capturing: 'Keep smiling' } }, smart: { alert: { smileRequired: 'Smile with your mouth slightly open', openMouthSmile: 'Keep smiling and open your mouth slightly' } } } } } },
-        partner_details: { partner_id: session.partnerId, name: 'Pocket by Hash PayLink', logo_url: 'https://app.hashpaylink.com/pocket-mark.svg', policy_url: 'https://app.hashpaylink.com/docs/privacy', theme_color: '#171717' },
+        partner_details: { partner_id: session.partnerId, name: surface==='developer' ? 'Hash PayLink' : 'Pocket by Hash PayLink', logo_url: surface==='developer' ? 'https://developer.hashpaylink.com/hash-logo-transparent.png' : 'https://app.hashpaylink.com/pocket-mark.svg', policy_url: 'https://app.hashpaylink.com/docs/privacy', theme_color: '#171717' },
         onSuccess: (submission?: {jobId:string;userId:string}) => {
           if (!mounted.current) return
           setBusy(false)
