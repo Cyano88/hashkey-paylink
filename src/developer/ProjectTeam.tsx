@@ -11,7 +11,7 @@ type Member = {id:string; email:string; role:keyof typeof roles; state:'Active'|
 type Project = {id:string; name:string; owner:boolean; members:Member[]}
 type Payment = {recordId:string; createdAt:string; status:string; product?:string; amount?:string; asset?:string; settlement?:{amount:string; currency:string}}
 const field = 'min-h-12 w-full rounded-xl border border-gray-200 bg-transparent px-3 text-sm dark:border-white/15'
-export default function ProjectTeam({onBack}:{onBack:()=>void}) {
+export default function ProjectTeam({onBack,appId}:{onBack?:()=>void;appId?:string}) {
   const {getAccessToken} = usePrivy()
   const [projects,setProjects] = useState<Project[]>([])
   const [selected,setSelected] = useState('')
@@ -49,7 +49,7 @@ export default function ProjectTeam({onBack}:{onBack:()=>void}) {
     try {
       const data = action ? await request('',{action,projectId:project.id,memberId,email,role}) : await request('?resource=team')
       if(id!==requestId.current)return
-      setProjects(data.projects)
+      setProjects(appId?data.projects.filter((item:Project)=>item.id===appId):data.projects)
       if(action==='team-invite'){setEmail('');setNotice('Invitation created. Share the Team link with the invited address.')}
       if(action==='team-remove')setNotice('Access removed.')
     } catch(reason) {
@@ -78,11 +78,11 @@ export default function ProjectTeam({onBack}:{onBack:()=>void}) {
     return ()=>document.removeEventListener('visibilitychange',refreshVisible)
   },[project?.id,canRead?.id])
 
-  return <main className="portal-console mx-auto max-w-3xl px-5 py-10">
-    <button className="flex min-h-11 items-center gap-2 text-sm" onClick={onBack}><ArrowLeft size={16}/> Dashboard</button>
+  return <section className={appId?"max-w-3xl":"portal-console mx-auto max-w-3xl px-5 py-10"}>
+    {onBack&&<button className="flex min-h-11 items-center gap-2 text-sm" onClick={onBack}><ArrowLeft size={16}/> Dashboard</button>}
     <header className="mt-6 flex flex-wrap items-center justify-between gap-4">
       <h1 className="text-3xl font-semibold tracking-tight">Team</h1>
-      {project&&<select aria-label="App" className={field+' max-w-xs'} disabled={busy} value={project.id} onChange={e=>{
+      {!appId&&project&&<select aria-label="App" className={field+' max-w-xs'} disabled={busy} value={project.id} onChange={e=>{
         setSelected(e.target.value);setPayments([]);setCursor('');setConfirm('');setNotice('');setError('');setEmail('');setRole('viewer')
       }}>{projects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
     </header>
@@ -117,5 +117,5 @@ export default function ProjectTeam({onBack}:{onBack:()=>void}) {
       </div>)}
       {cursor&&<button disabled={busy} className="mt-4 min-h-11" onClick={()=>void loadPayments(cursor)}>Load more</button>}
     </section>}
-  </main>
+  </section>
 }

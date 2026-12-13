@@ -187,3 +187,36 @@
   .verification-page .verification-flow form { grid-column: 2; grid-row: 1 / 5; }
   .verification-page .verification-fields { margin-top: 0; }
 }
+
+.verification-close,.portal-console .menu-fold {align-items:center;justify-content:center;width:44px;height:44px;flex:none;border-radius:50%;color:#64748b}
+.verification-close {display:inline-flex;background:#f1f5f9}
+.verification-close:hover,.portal-console .menu-fold:hover {background:#e2e8f0;color:#0f172a}
+.verification-exit {margin:auto;width:min(450px,calc(100vw - 32px));padding:22px;border-radius:22px;background:white;color:#111827;box-shadow:0 18px 64px #0002}
+.verification-exit::backdrop {background:rgb(15 23 42/.42)}
+.dark .verification-exit,.dark .verification-close {background:#191b21;color:white}
+.app-settings-nav {display:flex;flex-wrap:wrap;gap:0 20px;overflow-x:auto;margin-bottom:24px;border-bottom:1px solid #94a3b833;scrollbar-width:thin}
+.app-settings-nav button {display:flex;align-items:center;gap:7px;flex:none;min-height:48px;font-size:14px;color:#64748b;border-bottom:2px solid transparent}
+.app-settings-nav :is([aria-current=page],[aria-pressed=true]) {color:#2563eb;border-color:currentColor;font-weight:600}
+.dark .app-settings-nav button {color:#cbd5e1}
+.dark .app-settings-nav :is([aria-current=page],[aria-pressed=true]) {color:#93c5fd}
+@media(max-width:1023px){
+ .portal-console:not(.menu-open)>aside>:not(button) {display:none}
+ .portal-console>aside {padding-block:6px}
+ .app-settings-nav {flex-wrap:wrap;gap:0 15px}
+}
+@media(min-width:1024px){
+ .portal-console>aside {top:0;height:100dvh;padding-top:12px}
+ .portal-console .menu-fold {align-self:flex-end;margin-bottom:10px}
+ .portal-console.menu-compact {grid-template-columns:76px minmax(0,1fr)}
+ .portal-console.menu-compact>aside {padding-inline:12px}
+ .portal-console.menu-compact .menu-fold {align-self:center}
+ .portal-console.menu-compact .account-navigation :is(button,a),
+ .portal-console.menu-compact [role=switch] {justify-content:center;padding-inline:0}
+ .portal-console.menu-compact .account-navigation span,
+ .portal-console.menu-compact .env-label,.portal-console.menu-compact aside p {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .portal-console .account-navigation [aria-current=page] {background:#eff6ff;color:#1d4ed8}
+ .dark .portal-console .account-navigation [aria-current=page] {background:#172554;color:#bfdbfe}
+}
+@media(min-width:1024px) and (prefers-reduced-motion:no-preference){
+ .portal-console {transition:grid-template-columns .18s ease}
+}

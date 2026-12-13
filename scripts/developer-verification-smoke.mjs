@@ -48,7 +48,15 @@ identity={userId:'builder',email:'builder@example.test'}
 const key=await call('create-key',{environment:'live'});assert.equal(key.statusCode,201,key.body?.error)
 assert.ok(developerPolicyFromStore(store,key.body.apiKey,secret))
 identity={userId:'admin',email:'admin@example.test'}
+identity={userId:'builder',email:'builder@example.test'}
+assert.equal((await call('verification-request-change',{revision,area:'other'})).statusCode,400)
+const update=await call('verification-request-change',{revision,area:'Business details'})
+assert.equal(update.body.verification.status,'approved');revision++
+assert.equal((await call('verification-request-change',{revision,area:'Company documents'})).statusCode,409)
+assert.ok(developerPolicyFromStore(store,key.body.apiKey,secret))
+identity={userId:'admin',email:'admin@example.test'}
 const accessBefore=await call('admin-verification-read')
+assert.equal(accessBefore.body.verification.changeRequest.area,'Business details')
 assert.equal(accessBefore.body.paymentAccess.operationalStatus,'active')
 const originalKeys=JSON.stringify(store.projects[projectId].keys)
 assert.equal((await call('admin-suspend',{reason:'short'})).statusCode,400)
@@ -68,6 +76,7 @@ assert.equal(developerPolicyFromStore(store,key.body.apiKey,secret),null)
 revision++
 identity={userId:'builder',email:'builder@example.test'}
 const reopened=await call('verification-read');assert.equal(reopened.statusCode,200)
+assert.equal(reopened.body.verification.changeRequest,undefined)
 assert.equal(reopened.body.verification.feedback,'Please provide updated address evidence.')
 assert.equal((await call('verification-save',{application,revision})).statusCode,200);revision++
 assert.equal(store.projects[projectId].businessVerification.feedback,'Please provide updated address evidence.')

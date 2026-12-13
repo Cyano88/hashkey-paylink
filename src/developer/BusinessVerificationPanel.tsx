@@ -1,11 +1,11 @@
 import {BUILDER_COUNTRIES} from '../lib/builderCountries'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useRef,useState,useImperativeHandle,type Ref} from 'react'
 import {Upload,FileCheck2,Check} from 'lucide-react'
 import {usePrivy} from '@privy-io/react-auth'
 import {isRequiredBusinessDocument,businessDocumentSlots,emptyBusinessApplication,emptyBusinessOwner,verificationLabels,type BusinessApplication,type BusinessOwner,type BusinessVerification,type VerificationDocument} from './verificationTypes'
 const countries=BUILDER_COUNTRIES.map(({code,name})=>({value:code,label:name}))
 const input='verification-input'
-export default function BusinessVerificationPanel({profileCountry,projectId,onDirty,onChanged,onBusy}:{profileCountry?:string;projectId:string;onDirty:(dirty:boolean)=>void;onChanged:()=>void;onBusy:(busy:boolean)=>void}){
+export default function BusinessVerificationPanel({exitRef,profileCountry,projectId,onDirty,onChanged,onBusy}:{exitRef?:Ref<()=>Promise<boolean>>;profileCountry?:string;projectId:string;onDirty:(dirty:boolean)=>void;onChanged:()=>void;onBusy:(busy:boolean)=>void}){
  const {getAccessToken,user}=usePrivy()
  const [application,setApplication]=useState<BusinessApplication>(emptyBusinessApplication),[verification,setVerification]=useState<BusinessVerification>()
  const [step,setStep]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[draggedSlot,setDraggedSlot]=useState('')
@@ -17,7 +17,18 @@ export default function BusinessVerificationPanel({profileCountry,projectId,onDi
  async function load(){const current=++generation.current;setLoading(true);setError('');try{const data=await request('verification-read');if(current!==generation.current)return;setVerification(data.verification);setApplication(data.application??{...emptyBusinessApplication(),country:profileCountry||''});setDirty(false);onDirty(false)}catch(e){if(current===generation.current)setError((e as Error).message)}finally{if(current===generation.current)setLoading(false)}}
  useEffect(()=>{void load();return()=>{generation.current++}},[projectId,user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const leave=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',leave);return()=>window.removeEventListener('beforeunload',leave)},[dirty])
- async function save(submit=false){if(lock.current||!verification)return;lock.current=true;setSavingAction(submit?'submit':'draft');setBusy(true);onBusy(true);setError('');setNotice('');try{const data=await request(submit?'verification-submit':'verification-save',{application,revision:verification.revision});setVerification(data.verification);setDirty(false);onDirty(false);setNotice(submit?'Your application has been submitted for review.':'Draft saved.');onChanged()}catch(e){setError((e as Error).message)}finally{setSavingAction(null);lock.current=false;setBusy(false);onBusy(false)}}
+ const [changeArea,setChangeArea]=useState('')
+ useImperativeHandle(exitRef,()=>async()=>!dirty || await save())
+ async function requestUpdate(){
+  if(!verification||!changeArea||lock.current)return
+  lock.current=true;setBusy(true);onBusy(true);setError('')
+  try{
+   const data=await request('verification-request-change',{area:changeArea,revision:verification.revision})
+   setVerification(data.verification);setChangeArea('');onChanged()
+  }catch(e){setError((e as Error).message)}
+  finally{lock.current=false;setBusy(false);onBusy(false)}
+ }
+ async function save(submit=false){if(lock.current||!verification)return false;lock.current=true;setSavingAction(submit?'submit':'draft');setBusy(true);onBusy(true);setError('');setNotice('');try{const data=await request(submit?'verification-submit':'verification-save',{application,revision:verification.revision});setVerification(data.verification);setDirty(false);onDirty(false);setNotice(submit?'Your application has been submitted for review.':'Draft saved.');onChanged();return true}catch(e){setError((e as Error).message);return false}finally{setSavingAction(null);lock.current=false;setBusy(false);onBusy(false)}}
  async function upload(slot:string,file?:File){if(!file||!verification||lock.current)return;if(file.size>5*1024*1024){setError('Choose a file up to 5 MB.');return}lock.current=true;setBusy(true);onBusy(true);setError('');setNotice('');try{const token=await getAccessToken();if(!token)throw Error('Sign in again to upload.');const query=new URLSearchParams({projectId,slot,revision:String(verification.revision)});const response=await fetch('/api/developer-verification/documents?'+query,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/octet-stream','x-file-name':file.name.replace(/[^\x20-\x7E]/g,'_')},body:file,signal:AbortSignal.timeout(60000)});const data=await response.json().catch(()=>null);if(!response.ok||!data?.ok)throw Error(data?.error||'The document could not be uploaded.');setVerification(data.verification);setNotice('Document uploaded.')}catch(e){setError((e as Error).message)}finally{lock.current=false;setBusy(false);onBusy(false)}}
  async function download(doc:VerificationDocument){if(lock.current)return;lock.current=true;setBusy(true);onBusy(true);setError('');try{const token=await getAccessToken();if(!token)throw Error('Sign in again.');const response=await fetch('/api/developer-projects',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({action:'verification-download',projectId,documentId:doc.id}),signal:AbortSignal.timeout(30000)});if(!response.ok)throw Error('Document could not be downloaded.');const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=doc.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){setError((e as Error).message)}finally{lock.current=false;setBusy(false);onBusy(false)}}
  function country(label:string,value:string,onChange:(value:string)=>void){return <label className="verification-field">{label}<span className="verification-required" aria-hidden="true"> *</span><select aria-label={label} className={input} value={value} onChange={e=>onChange(e.target.value)} required>{!countries.some(c=>c.value===value)&&<option value={value}>{value||'Choose country'}</option>}{countries.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>}
@@ -43,9 +54,27 @@ export default function BusinessVerificationPanel({profileCountry,projectId,onDi
  if(loading)return <div role="status" aria-label="Loading business verification" className="h-80 animate-pulse rounded-2xl bg-gray-100 dark:bg-white/5"/>
  if(!verification)return <div role="alert"><p className="text-sm text-red-600">{error}</p><button className="developer-primary mt-4" onClick={()=>void load()}>Try again</button></div>
  return <div className="verification-flow">
-  <header><h1 className="text-2xl font-semibold">Business verification</h1><p className="mt-2 text-sm text-gray-500">Verify the business behind your app. You can save your progress and return later.</p><span className="mt-4 inline-block rounded-full bg-gray-100 px-3 py-1 text-xs dark:bg-white/10">{verificationLabels[verification.status]}</span></header>
+  <header><h1 className="text-2xl font-semibold">Business verification</h1><p className="mt-2 text-sm text-gray-500">{readonly?'View the status of your business verification.':'Verify the business behind your app. You can save your progress and return later.'}</p><span className="mt-4 inline-block rounded-full bg-gray-100 px-3 py-1 text-xs dark:bg-white/10">{verificationLabels[verification.status]}</span></header>
   {verification.feedback&&<p className="mt-5 rounded-xl bg-gray-50 p-4 text-sm leading-6 dark:bg-white/5">{verification.feedback}</p>}
-  {readonly?<section className="mt-8 rounded-2xl border border-gray-200 p-6 dark:border-white/10"><h2 className="font-semibold">{verification.status==='approved'?'Your business is verified':'We are reviewing your application'}</h2><p className="mt-2 text-sm leading-6 text-gray-500">{verification.status==='approved'?'You can finish payment setup and create live API keys.':'We will show the outcome here. You can check for an update at any time.'}</p><p className="mt-5 text-sm">{application.companyName}</p><p className="mt-1 text-xs text-gray-500">{verification.documents.length} documents submitted</p><button disabled={busy} className="developer-primary mt-6" onClick={()=>void load()}>Check for updates</button></section>:<>
+  {readonly?<section className="mt-8 rounded-2xl border border-gray-200 p-6 dark:border-white/10">
+    {verification.status==='approved'&&<span className="mb-4 inline-flex rounded-full bg-emerald-50 p-3 text-emerald-700"><Check size={24} aria-hidden="true"/></span>}
+    <h2 className="text-xl font-semibold">{verification.status==='approved'?'Your business is verified':'We are reviewing your application'}</h2>
+    <p className="mt-3 text-sm">{application.companyName}</p>
+    <p className="mt-1 text-sm text-gray-500">{verification.documents.length} documents submitted</p>
+    {verification.status==='approved'&&(verification.changeRequest
+      ? <p role="status" className="mt-6 text-sm">Request received for {verification.changeRequest.area.toLowerCase()}. Your existing details remain verified while our team reviews it.</p>
+      : changeArea ? <div className="mt-6 space-y-4">
+        <label className="verification-field">What needs to change?
+          <select className={input} disabled={busy} value={changeArea} onChange={e=>setChangeArea(e.target.value)}>
+            <option>Business details</option><option>Company documents</option><option>Beneficial owners</option>
+          </select>
+        </label>
+        <p className="text-sm leading-6 text-gray-500">Sending a request keeps your approval active. If our team reopens verification, live payments will pause until approval.</p>
+        <button type="button" className="developer-primary" disabled={busy} onClick={()=>void requestUpdate()}>Send request</button>
+        <button type="button" className="ml-4 text-sm" disabled={busy} onClick={()=>setChangeArea('')}>Cancel</button>
+      </div> : <button className="developer-primary mt-6" disabled={busy} onClick={()=>setChangeArea('Business details')}>Request changes</button>)}
+    {!changeArea&&<button disabled={busy} className="mt-5 block min-h-11 text-sm font-medium" onClick={()=>void load()}>Check for updates</button>}
+  </section>:<>
    <nav aria-label="Verification steps" className="verification-steps">{['Business details','Documents','Owners','Review and submit'].map((label,i)=><button disabled={busy||i>step} key={label} type="button" onClick={()=>{setStep(i);setError('');setNotice('')}} aria-current={step===i?'step':undefined} className={step===i?'is-current':i<step?'is-complete':''}><span className="verification-step-number" aria-hidden="true">{i<step?<Check/>:i+1}</span><span>{label}</span></button>)}</nav>
    <form ref={form} onSubmit={e=>{e.preventDefault();if(step<3){
      if(step===1 && businessDocumentSlots.some(([slot])=>isRequiredBusinessDocument(slot)&&!verification.documents.some(doc=>doc.slot===slot))){

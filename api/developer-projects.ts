@@ -13,6 +13,7 @@ import {acceptedCheckoutAssets,normalizeCheckoutAcceptance,type CheckoutAcceptan
 import { isValidSolanaAddress } from '../src/lib/solanaAddress.js'
 import {manageAppRemoval} from './developer-app-removal.js'
 import {changeTeam, teamIndex, teamRole, type Membership} from './developer-team.js'
+import {readPaymentTotals} from './developer-payment-totals.js'
 import {listDeveloperPayments} from './developer-payments.js'
 import {verificationEmpty,publicVerification,verificationAllowsLive,assertVerificationEditable,normalizeBusinessApplication,validateBusinessSubmission,sealVerification,openVerification,inspectBusinessDocument,storeBusinessDocument,readBusinessDocument,deleteBusinessDocument,type VerificationRecord} from './developer-verification.js'
 import {operationsPolicy,isOperationsFounder,requestedWorkspace} from './operations-policy.js'
@@ -704,10 +705,16 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           if(sellerId!==undefined&&(typeof sellerId!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9:_.-]{1,159}$/.test(sellerId)))return res.status(400).json({ok:false,error:'Enter a valid seller reference.'})
           return res.json({ok:true,...marketplacePortalBalances(await (dependencies.marketplaceRead??(()=>readDurableJson<import('./marketplace/repository.js').MarketplaceStore>('hashpaylink:marketplace-accounting-foundation:v1')))(),project.id,sellerId as string|undefined,await (dependencies.marketplaceQuoteRead??(()=>readDurableJson<import('./marketplace/bank-quote-service.js').BankQuoteRequests>('hashpaylink:marketplace-bank-quotes:v1')))())})
         }
-        if (resource === 'activity' || resource === 'payments') {
+        if (resource === 'activity' || resource === 'payments' || resource === 'payment-totals') {
           const projectId = clean(req.query?.projectId, 80)
           const project = findOwnedProject(store, projectId, identity.userId)
           if (!project) return res.status(404).json({ ok: false, error: 'Project not found.' })
+          if(resource==='payment-totals'){
+            if(req.query?.environment && req.query.environment!=='live')return res.status(400).json({ok:false,error:'Only live orders are counted.'})
+            return res.json({ok:true,...await readPaymentTotals(project.id,project.capabilities?.includes('marketplace_payments')
+              ? dependencies.marketplaceRead??(()=>readDurableJson<import('./marketplace/repository.js').MarketplaceStore>('hashpaylink:marketplace-accounting-foundation:v1'))
+              : undefined)})
+          }
           if(resource==='payments' && req.query?.environment && req.query.environment!=='live')return res.status(400).json({ok:false,error:'Payments are available in the live environment only.'})
           if(resource==='payments')return res.json({ok:true,...await listDeveloperPayments({projectId:project.id,cursor:req.query?.cursor?String(req.query.cursor):undefined,recordId:req.query?.recordId?String(req.query.recordId):undefined,limit:req.query?.limit?Number(req.query.limit):50})})
           const environment = req.query?.environment
@@ -939,6 +946,17 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           if(previous)await docs.remove(projectId,previous.id).catch(()=>{})
           return res.json({ok:true,verification:publicVerification(next)})
         }
+        if(action==='verification-request-change'){
+          const area=req.body?.area
+          if(!['Business details','Company documents','Beneficial owners'].includes(area))return res.status(400).json({ok:false,error:'Choose the details to update.'})
+          const next=await change(v=>{
+            if(v.status!=='approved'||v.changeRequest||v.revision!==req.body?.revision)
+              throw Object.assign(Error('This verification has changed. Refresh to see its status.'),{status:409})
+            return {...v,changeRequest:{area,requestedAt:now},revision:v.revision+1,
+              history:[...v.history,{action:'owner_requested_change',actor,at:now,revision:v.revision+1,note:area}]}
+          })
+          return res.json({ok:true,verification:publicVerification(next)})
+        }
         if(action==='verification-save' || action==='verification-submit'){
           const application=normalizeBusinessApplication(req.body?.application)
           const profile=await ownedProfile(identity.userId,projectBuilderProfileId(project))
@@ -953,7 +971,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           if(!['approved','changes_requested','rejected'].includes(decision))return res.status(400).json({ok:false,error:'Choose a review decision.'})
           if(decision==='approved'&&(!smileReference||req.body?.checksComplete!==true))return res.status(400).json({ok:false,error:'Record the Smile check reference and confirm the review checks.'})
           if(decision!=='approved'&&feedback.length<10)return res.status(400).json({ok:false,error:'Explain what the applicant needs to address.'})
-          const next=await change(v=>{if((v.status!=='submitted'&&!(v.status==='approved'&&decision==='changes_requested'))||v.revision!==req.body?.revision)throw Object.assign(Error('This submission changed. Reload before reviewing.'),{status:409});return {...v,status:decision,required:decision==='changes_requested'?v.required:true,revision:v.revision+1,feedback,reviewedAt:now,history:[...v.history,{action:decision,actor,at:now,revision:v.revision+1,note:feedback,smileReference}]}})
+          const next=await change(v=>{if((v.status!=='submitted'&&!(v.status==='approved'&&decision==='changes_requested'))||v.revision!==req.body?.revision)throw Object.assign(Error('This submission changed. Reload before reviewing.'),{status:409});return {...v,changeRequest:undefined,status:decision,required:decision==='changes_requested'?v.required:true,revision:v.revision+1,feedback,reviewedAt:now,history:[...v.history,{action:decision,actor,at:now,revision:v.revision+1,note:feedback,smileReference}]}})
           return res.json({ok:true,verification:publicVerification(next),history:next.history})
         }
         return res.status(400).json({ok:false,error:'Unknown verification action.'})

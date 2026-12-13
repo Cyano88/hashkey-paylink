@@ -1,0 +1,63 @@
+﻿import type {MarketplaceStore} from './marketplace/repository.js'
+import {listDeveloperPayments} from './developer-payments.js'
+
+type Row={recordId:string;product:string;status:string;amount:string;asset:string}
+type Page={payments:Row[];nextCursor:string|null}
+type Reader=(input:{projectId:string;limit:number;cursor?:string})=>Promise<Page>
+
+export async function paymentTotals(projectId:string,read:Reader=listDeveloperPayments,store?:MarketplaceStore){
+  const totals=new Map<string,bigint>()
+  const seen=new Set<string>()
+  const books=(store?.books??[]).filter(b=>b.plan.projectId===projectId)
+  const byCheckout=new Map(books.filter(b=>b.collectionCheckout).map(b=>[b.collectionCheckout!.checkoutId,b]))
+  const counted=new Set<string>()
+  const refunded=new Set<string>()
+  let cursor:string|undefined
+  let incomplete=false
+  do {
+    const page=await read({projectId,limit:100,cursor})
+    const previous=seen.size
+    for(const row of page.payments){
+      const key=row.product+':'+row.recordId
+      if(seen.has(key))continue
+      seen.add(key)
+      const book=row.product==='checkout'?byCheckout.get(row.recordId):undefined
+      if(book){
+        counted.add(book.plan.paymentId)
+        if(row.status==='refunded')refunded.add(book.plan.paymentId)
+        if(book.fundingEvidence||row.status==='refunded')continue
+      }
+      if(row.status==='unknown')incomplete=true
+      if(row.status!=='paid')continue
+      const amount=/^(\d{1,40})(?:\.(\d{1,18}))?$/.exec(String(row.amount))
+      if(!amount||!row.asset){incomplete=true;continue}
+      const units=BigInt(amount[1]+(amount[2]??'').padEnd(18,'0'))
+      totals.set(row.asset,(totals.get(row.asset)??0n)+units)
+    }
+    if(page.nextCursor && (page.nextCursor===cursor||seen.size===previous))throw Error('Payment history did not advance.')
+    cursor=page.nextCursor??undefined
+  }while(cursor)
+  for(const book of books){
+    if(!counted.has(book.plan.paymentId))seen.add('marketplace:'+book.plan.paymentId)
+    if(!book.fundingEvidence||refunded.has(book.plan.paymentId))continue
+    if(book.collectionStatus!=='finalized'||book.collectionProof?.evidenceId!==book.fundingEvidence){incomplete=true;continue}
+    const returned=book.operations.filter(op=>op.kind==='refund'&&op.status==='settled').reduce((sum,op)=>sum+BigInt(op.units),0n)
+    const net=BigInt(book.plan.amountUnits)-returned
+    if(net<0n){incomplete=true;continue}
+    if(net>0n)totals.set(book.plan.asset,(totals.get(book.plan.asset)??0n)+net*1000000000000n)
+  }
+  return {orders:seen.size,incomplete,volume:Array.from(totals,([asset,units])=>{
+    const value=String(units).padStart(19,'0')
+    return {asset,amount:(value.slice(0,-18)+'.'+value.slice(-18)).replace(/\.?0+$/,'')}
+  })}
+}
+
+// Share concurrent reads only. Finished requests must see fresh payment status.
+const pending=new Map<string,ReturnType<typeof paymentTotals>>()
+export function readPaymentTotals(projectId:string,marketplace?:()=>Promise<MarketplaceStore|undefined>){
+  const active=pending.get(projectId)
+  if(active)return active
+  const result=Promise.resolve(marketplace?.()).then(store=>paymentTotals(projectId,listDeveloperPayments,store)).finally(()=>pending.delete(projectId))
+  pending.set(projectId,result)
+  return result
+}

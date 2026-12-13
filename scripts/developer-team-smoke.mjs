@@ -36,6 +36,7 @@ for(const role of ['viewer','developer','finance']){
   assert.equal(teamRole(store,project.id,member.userId),role)
   assert.throws(()=>teamRole(store,'dev_teamtest2',member.userId))
   assert.equal((await call(member,null,{resource:'payments',projectId:project.id})).statusCode,404)
+  assert.equal((await call(member,null,{resource:'payment-totals',projectId:project.id})).statusCode,404)
   assert.deepEqual(teamIndex(store,other),[])
   const remove={...accept,action:'team-remove'}
   assert.equal((await call(member,remove)).statusCode,403)

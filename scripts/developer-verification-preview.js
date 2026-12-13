@@ -1,5 +1,10 @@
 // Synthetic browser fixtures only. No provider calls or real identity documents.
 const fixtureFetch=window.fetch;
+const appDemo=new URLSearchParams(location.search).has('appDemo');
+if(appDemo){
+ projects[0].accountType='business';
+ projects[1]={...projects[1],accountType:'business',name:'Seller demo',builderProfileId:'business_'+projects[0].id,capabilities:['marketplace_payments']};
+}
 let application=null;
 let verification={status:'not_started',revision:0,required:true,documents:[]};
 if(new URLSearchParams(location.search).has('verification')) projects[0].businessVerification=verification;
@@ -13,6 +18,8 @@ window.fetch=async(path,options={})=>{
   projects=removalMode==='deleted'?projects.filter(p=>p.id!==body.projectId):projects.map(p=>p.id===body.projectId?{...p,operationalStatus:'suspended',removal:{status:'closed',at:new Date().toISOString()}}:p);
   return Response.json({ok:true,removed:true,mode:removalMode});
  }
+ if(appDemo&&url.searchParams.get('resource')==='team')return Response.json({ok:true,projects:projects.map(({id,name})=>({id,name,owner:true,members:[]}))})
+ if(url.searchParams.get('resource')==='payment-totals')return Response.json({ok:true,orders:url.searchParams.get('projectId')===projects[1]?.id?2:4,volume:[{asset:'USDC',amount:'10'}],incomplete:true})
  if(url.searchParams.get('resource')==='payments'){
   if(new URLSearchParams(location.search).has('activityFail'))return Response.json({ok:false,error:'Synthetic activity unavailable'},{status:503});
   const reference=url.searchParams.get('recordId');
@@ -26,6 +33,10 @@ window.fetch=async(path,options={})=>{
  }
  if(options.method==='POST'){
   const body=JSON.parse(options.body);
+  if(appDemo&&new URLSearchParams(location.search).has('approved')){
+    verification.status='approved';application={companyName:'Example Limited'};
+    if(body.action==='verification-request-change'){verification.changeRequest={area:body.area};return Response.json({ok:true,verification})}
+  }
   if(body.action==='verification-read')return Response.json({ok:true,verification,application});
   if(['verification-save','verification-submit'].includes(body.action)){
    application=body.application;

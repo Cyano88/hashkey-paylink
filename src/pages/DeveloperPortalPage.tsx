@@ -28,6 +28,7 @@ import BusinessDirectory, {DirectoryProfile} from '../developer/BusinessDirector
 import BusinessVerificationPanel from '../developer/BusinessVerificationPanel'
 import type {BusinessVerification} from '../developer/verificationTypes'
 import AccountMenu from '../developer/AccountMenu'
+import AppTotals from '../developer/AppTotals'
 import AppsPanel from '../developer/AppsPanel'
 import CreateProjectCard, { type CreateProjectForm } from '../developer/CreateProjectCard'
 import ProductPicker from '../developer/ProductPicker'
@@ -38,9 +39,9 @@ import { isAgentCheckoutNetwork, developerProductNetworks } from '../lib/develop
 import PaymentActivityPanel from '../developer/PaymentListPanel'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { CliGuide, OverviewPanel, ProductsPanel, portalSections, portalParent, portalSubsections, ComingSoonProducts, type PortalSection } from '../developer/PortalPanels'
+import { CliGuide, OverviewPanel, ProductsPanel, ComingSoonProducts, type PortalSection } from '../developer/PortalPanels'
 import { usePrivy } from '@privy-io/react-auth'
-import { BookOpen, Building2, BadgeCheck, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, ShieldCheck, UserRound, Webhook } from 'lucide-react'
+import { Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, BadgeCheck, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, ShieldCheck, UserRound, Webhook } from 'lucide-react'
 import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
 import PocketSelect from '../pocket/components/PocketSelect'
 import { cn, copyToClipboard } from '../lib/utils'
@@ -136,11 +137,16 @@ export default function DeveloperPortalPage() {
   const [loading, setLoading] = useState(true)
   const [projectsOwner, setProjectsOwner] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
+  const verificationDialog=useRef<HTMLDialogElement>(null)
+  const saveOnExit=useRef<()=>Promise<boolean>>(null)
+  const [compact,setCompact]=useState(()=>{try{return localStorage.getItem('hashpaylink:compact-menu')==='1'}catch{return false}})
+  const [menuOpen,setMenuOpen]=useState(false)
+  useEffect(()=>{setMenuOpen(false)},[params])
   const [verificationDirty,setVerificationDirty]=useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const selectedTab = params.get('section')
-  const tab: PortalSection = ['overview','products','activity','marketplace','setup','verification','keys','webhooks','quickstart'].includes(selectedTab ?? '') ? selectedTab as PortalSection : 'overview'
+  const tab: PortalSection = ['app-team','overview','products','activity','marketplace','setup','verification','keys','webhooks','quickstart'].includes(selectedTab ?? '') ? selectedTab as PortalSection : 'overview'
   const sandbox = params.get('environment') === 'test' || (!params.has('environment') && !params.has('project') && !params.has('section'))
   const linkedProfileProject=allProjects.find(p=>p.id===params.get('project'))
   const activeProfileId=linkedProfileProject?projectBuilderProfileId(linkedProfileProject):params.get('profile')??(selectedTab&&!sandbox&&allProjects[0]?projectBuilderProfileId(allProjects[0]):'personal')
@@ -194,10 +200,10 @@ export default function DeveloperPortalPage() {
   }
   function hasUnsavedChanges() { return Boolean((creatingNew && createForm.name.trim()) || (!sandbox && !accountView && !creatingNew && active && ((verificationDirty) || (tab==='setup' && draft?.id===active.id && editableProjectState(draft)!==editableProjectState(active)) || (tab==='webhooks' && webhookUrl !== (active.webhookUrl ?? ''))))) }
   function resetProjectDraft() { setVerificationDirty(false); if (active) { setDraft({...active, recipients:{...active.recipients}, networks:[...active.networks], allowedOrigins:[...active.allowedOrigins]}); setWebhookUrl(active.webhookUrl ?? '') } }
-  async function startNewProject() {
+  async function startNewProject(marketplace=false) {
     if (busy || (hasUnsavedChanges() && !await confirmDiscard())) return
     resetProjectDraft()
-    setCreateForm({name:'',website:'',useCase:'',checkoutMode:'human',accountType:activeProfile.type,capabilities:['hosted_checkout']})
+    setCreateForm({name:'',website:'',useCase:'',checkoutMode:'human',accountType:activeProfile.type,capabilities:[marketplace===true&&activeProfile.type==='business'?'marketplace_payments':'hosted_checkout']})
     setCreatingNew(true); setError(''); setNotice('')
   }
   async function setTab(value: PortalSection) {
@@ -208,7 +214,7 @@ export default function DeveloperPortalPage() {
     }
     setCreatingNew(false)
     setParams(current => { const next = new URLSearchParams(current); next.set('section', value); if(active) next.set('project',active.id); return next }) }
-  async function selectProject(value: string, section:PortalSection='overview') {
+  async function selectProject(value: string, section:PortalSection='setup') {
     if (busy) return
     if (hasUnsavedChanges() && !await confirmDiscard()) return
     resetProjectDraft(); setNewKey(null); setNewWebhookSecret(null); setActiveId(value); setCreatingNew(false)
@@ -293,7 +299,7 @@ export default function DeveloperPortalPage() {
     const frame = window.requestAnimationFrame(() => {
       const content = document.getElementById('developer-content')
       content?.focus({preventScroll:true})
-      if (window.matchMedia('(max-width: 1023px)').matches) content?.scrollIntoView({block:'start'})
+      if (window.matchMedia('(max-width: 1023px)').matches) window.scrollTo({top:0,behavior:'instant'})
     })
     return () => window.cancelAnimationFrame(frame)
   }, [tab, accountView, creatingNew, activeId])
@@ -329,7 +335,7 @@ export default function DeveloperPortalPage() {
       if (!data.project) throw new Error('Project creation returned no project.')
       setProjects(current => [...current, data.project!])
       setActiveId(data.project.id)
-      setParams(current => { const next = new URLSearchParams(current); next.set('project', data.project!.id); next.set('section','overview'); return next })
+      setParams(current => { const next = new URLSearchParams(current); next.set('project', data.project!.id); next.set('section','setup'); return next })
       setCreatingNew(false)
       setCreateForm({ name: '', website: '', useCase: '', checkoutMode: 'human', accountType: 'individual', capabilities: ['hosted_checkout'] })
       setNotice('Project created. Complete your settings to continue.')
@@ -442,67 +448,105 @@ export default function DeveloperPortalPage() {
   if (selectedTab === 'team') return <ProjectTeam key={user?.id} onBack={()=>setParams({section:'home',environment:'live'})}/>
   if(!allProjects.length&&!builderProfiles.some(builderProfileReady))return <BuilderOnboarding onSignOut={()=>void logout()} onContinue={async(type,name,country)=>{if(type==='business')await createBusinessProfile(name,undefined,country,true);else{await saveProfileCountry(country,name);setParams({profile:'personal',environment:'test',section:'home'})}}}/>
 
-  const parent = portalParent(tab)
+
   if (tab === 'verification' && active && !active.removal && !sandbox && !creatingNew) {
     const exitVerification = async () => {
-      if (busy || (hasUnsavedChanges() && !await confirmDiscard())) return
+      if (busy) return
+      if (verificationDirty && !await saveOnExit.current?.()) {
+        verificationDialog.current?.close()
+        return
+      }
+      verificationDialog.current?.close()
       resetProjectDraft()
-      setParams({section:'overview', environment:'live', project:active.id, profile:activeProfile.id})
+      setParams({section:'setup', environment:'live', project:active.id, profile:activeProfile.id})
     }
     return <main id="developer-content" className="verification-page mx-auto max-w-6xl px-4 pb-12 pt-6 sm:px-8">
       <div className="mb-6 flex items-center justify-between gap-4">
-        <button type="button" disabled={busy} className="min-h-11 text-sm font-medium" onClick={()=>void exitVerification()}>Back to dashboard</button>
         <span className="min-w-0 truncate text-sm text-gray-500">{active.name}</span>
+        <button type="button" disabled={busy} aria-label="Close verification" title="Back to dashboard" className="verification-close" onClick={()=>{
+          if(active.businessVerification?.status==='approved'||active.businessVerification?.status==='submitted'||(active.accountType==='individual'&&active.personalKycVerified))void exitVerification()
+          else verificationDialog.current?.showModal()
+        }}><X size={19}/></button>
+        <dialog ref={verificationDialog} aria-labelledby="exit-title" aria-describedby="exit-copy" className="verification-exit" onCancel={event=>{if(busy)event.preventDefault()}}>
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="exit-title" className="text-xl font-semibold">Cancel verification?</h2>
+            <button className="verification-close" type="button" disabled={busy} aria-label="Close dialog" onClick={()=>verificationDialog.current?.close()}><X size={18}/></button>
+          </div>
+          <p id="exit-copy" className="mb-6 mt-2 text-sm leading-6 text-gray-500 dark:text-gray-300">{active.accountType==='individual'?'Completed checks are saved. You may need to retake unfinished photos when you return.':'We will save your progress. You can return here to finish business verification.'}</p>
+          <div className="grid gap-3 border-t border-gray-200 pt-5 sm:grid-cols-2 dark:border-white/10">
+            <button className="min-h-11 rounded-full border text-sm font-medium" disabled={busy} onClick={()=>void exitVerification()}>{busy?'Saving...':'Leave for now'}</button>
+            <button className="developer-primary" disabled={busy} onClick={()=>verificationDialog.current?.close()}>Continue verification</button>
+          </div>
+        </dialog>
       </div>
       {!builderProfileReady(activeProfile) ? <div className="mx-auto max-w-xl">
         <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={(country,name)=>activeProfile.needsSetup?createBusinessProfile(name||'',activeProfile.id,country):saveProfileCountry(country,activeProfile.type==='individual'?name:undefined)}/>
       </div> : active.accountType === 'individual'
         ? <section className="mx-auto max-w-2xl rounded-3xl bg-white p-5 sm:p-10 dark:bg-[#101114]"><PersonalVerificationPanel/></section>
-        : <BusinessVerificationPanel key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
+        : <BusinessVerificationPanel exitRef={saveOnExit} key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
       {discardDialog}
     </main>
   }
-  const subnav = portalSubsections[parent]
-  const sectionIcons = { activity: CreditCard, overview: LayoutDashboard, products: CreditCard, quickstart: Code2, setup: Settings2 }
+  const appTabs = [
+    ['setup','Settings',Settings2],['activity','Payment history',Clock3],['products','Payment options',CreditCard],
+    ['marketplace','Marketplace',Store],['keys','API keys',KeyRound],['webhooks','Webhooks',Webhook],
+    ['app-team','Team',UserRound],['verification',active?.accountType==='individual'?'Identity verification':'Business verification',ShieldCheck]
+  ] as const
   return (
-    <main className="portal-console min-h-[calc(100dvh-4rem)] w-full lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
+    <main className={cn("portal-console min-h-[calc(100dvh-4rem)] w-full lg:grid lg:grid-cols-[248px_minmax(0,1fr)]",compact&&"menu-compact",menuOpen&&"menu-open")}>
       <aside className="flex flex-col border-b border-gray-200 bg-white px-4 py-4 dark:border-white/10 dark:bg-[#101114] lg:sticky lg:top-0 lg:h-[calc(100dvh-4rem)] lg:overflow-y-auto lg:border-b-0 lg:border-r lg:px-5 lg:py-7">
-        {sandbox && <nav aria-label="Sandbox navigation" className="account-navigation"><a href="#developer-content" aria-current="page"><Home size={17}/>Sandbox</a><a href="https://docs.hashpaylink.com/docs/getting-started" target="_blank" rel="noopener noreferrer"><BookOpen size={17}/>Docs</a></nav>}
+        <button type="button" className="menu-fold hidden lg:flex" aria-label={compact?'Expand menu':'Collapse menu'} aria-expanded={!compact} onClick={()=>{
+          try{localStorage.setItem('hashpaylink:compact-menu',compact?'0':'1')}catch{}
+          setCompact(!compact)
+        }}>{compact?<ChevronsRight size={18}/>:<ChevronsLeft size={18}/>}</button>
+        <button type="button" className="flex min-h-11 items-center gap-2 px-3 text-sm font-medium lg:hidden" aria-expanded={menuOpen} onClick={()=>setMenuOpen(!menuOpen)}>{menuOpen?<X size={18}/>:<Menu size={18}/>}Menu</button>
+        {sandbox && <nav aria-label="Sandbox navigation" className="account-navigation"><a title={compact?"Sandbox":undefined} href="#developer-content" aria-current="page"><Home size={17}/><span>Sandbox</span></a><a title={compact?"Docs":undefined} href="https://docs.hashpaylink.com/docs/getting-started" target="_blank" rel="noopener noreferrer"><BookOpen size={17}/><span>Docs</span></a></nav>}
         {!sandbox && <>
         <nav aria-label="Account navigation" className="account-navigation">
-          <button disabled={busy} onClick={()=>openAccount('home')} aria-current={accountView==='home'&&!creatingNew?'page':undefined}><Home size={17}/>Home</button>
-          <div className="flex items-center"><button disabled={busy} onClick={openApps} aria-current={showingApps&&!creatingNew?'page':undefined} className="flex-1"><LayoutDashboard size={17}/>Apps</button><button aria-label="New app" title="New app" disabled={busy||sandbox} onClick={startNewProject}><Plus size={17}/></button></div>
-          <button disabled={busy} onClick={()=>openAccount('team')}><UserRound size={17}/>Team</button>
-          <a href="https://docs.hashpaylink.com" target="_blank" rel="noopener noreferrer"><BookOpen size={17}/>Docs</a>
-          <button disabled={busy} onClick={()=>openAccount('businesses')} aria-current={accountView==='businesses'&&!creatingNew?'page':undefined}><BadgeCheck size={17} className="fill-blue-500 text-white"/>Verified businesses</button>
+          <button title={compact?"Home":undefined} disabled={busy} onClick={()=>openAccount('home')} aria-current={accountView==='home'&&!creatingNew?'page':undefined}><Home size={17}/><span>Home</span></button>
+          <div className="flex items-center"><button title={compact?"Apps":undefined} disabled={busy} onClick={openApps} aria-current={showingApps||(!accountView&&!!active)?'page':undefined} className="flex-1"><LayoutDashboard size={17}/><span>Apps</span></button></div>
+          <button title={compact?"Team invitations":undefined} disabled={busy} onClick={()=>openAccount('team')}><UserRound size={17}/><span>Team invitations</span></button>
+          <a title={compact?"Docs":undefined} href="https://docs.hashpaylink.com" target="_blank" rel="noopener noreferrer"><BookOpen size={17}/><span>Docs</span></a>
+          <button title={compact?"Verified businesses":undefined} disabled={busy} onClick={()=>openAccount('businesses')} aria-current={accountView==='businesses'&&!creatingNew?'page':undefined}><BadgeCheck size={17} className="fill-blue-500 text-white"/><span>Verified businesses</span></button>
         </nav>
-        {!accountView && !creatingNew && active && <><p className="mt-5 truncate px-3 text-xs font-medium text-gray-400">{active.name}</p>
-        <nav aria-label="Project navigation" className="mt-4 grid grid-cols-4 gap-1 lg:mt-8 lg:grid-cols-1 lg:gap-2">
-          {(active.removal?[['activity','Payments']] as Array<[PortalSection,string]>:portalSections).map(([value,label]) => { const Icon=sectionIcons[value as keyof typeof sectionIcons]; return <button key={value} type="button" disabled={busy} aria-current={parent===portalParent(value)&&!creatingNew?'page':undefined} onClick={()=>setTab(value)} className={cn('flex min-h-11 items-center justify-center gap-3 rounded-lg px-2 text-xs font-medium transition lg:justify-start lg:px-3 lg:text-sm',parent===portalParent(value)&&!creatingNew?'bg-gray-100 text-gray-950 dark:bg-white/10 dark:text-white':'text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5')}><Icon className="hidden h-4 w-4 lg:block"/>{label}</button>})}
-        </nav></>}
         </>}
         <div className="mt-6 border-t border-gray-200 pt-4 dark:border-white/10 lg:mt-auto lg:pt-5">
           <button type="button" role="switch" aria-label="Production" aria-checked={!sandbox} disabled={busy} onClick={()=>switchEnvironment(sandbox)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 text-sm font-medium">
-            <span>Production</span><span aria-hidden="true" className={cn('flex h-6 w-10 items-center rounded-full p-1 transition',sandbox?'bg-gray-300 dark:bg-gray-700':'bg-blue-600')}><span className={cn('h-4 w-4 rounded-full bg-white shadow-sm transition-transform',!sandbox&&'translate-x-4')}/></span>
+            <span className="env-label">Production</span><span aria-hidden="true" className={cn('flex h-6 w-10 items-center rounded-full p-1 transition',sandbox?'bg-gray-300 dark:bg-gray-700':'bg-blue-600')}><span className={cn('h-4 w-4 rounded-full bg-white shadow-sm transition-transform',!sandbox&&'translate-x-4')}/></span>
           </button><p className="mt-1 px-3 text-xs text-gray-500">{sandbox?'Sandbox · No real money':'Production · Real payments'}</p>
         </div>
       </aside>
       <div className="min-w-0 px-5 py-7 sm:px-9 sm:py-10 lg:px-12">
         <div className="mb-6 flex items-center justify-between gap-4">{!accountView && !creatingNew && active && <button type="button" onClick={openApps} disabled={busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-gray-500 transition hover:text-gray-950    dark:hover:text-white"><ArrowLeft size={16}/>Back to apps</button>}<div className="ml-auto"><AccountMenu onLogout={logout} profileSwitcher={<ProfileSwitcher profiles={builderProfiles} active={activeProfile} disabled={busy} onSelect={selectProfile} onCreate={createBusinessProfile}/>}/></div></div>
-        {!sandbox && !accountView && !creatingNew && !active?.removal && subnav && <nav aria-label={parent==='products'?'Payments navigation':'Developer tools'} className="mb-8 flex gap-6 overflow-x-auto border-b border-gray-200 dark:border-white/10">{subnav.map(([value,label])=><button key={value} type="button" disabled={busy} onClick={()=>setTab(value)} aria-current={tab===value?'page':undefined} className={cn('min-h-11 shrink-0 border-b-2 px-1 text-sm font-medium',tab===value?'border-gray-950 text-gray-950 dark:border-white dark:text-white':'border-transparent text-gray-500')}>{label}</button>)}</nav>}
+        {!sandbox&&!accountView&&!creatingNew&&active&&!active.removal&&<>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="truncate text-2xl font-semibold">{active.name}</h1>
+            <div className="flex gap-4 text-sm text-gray-500">
+              <button disabled={busy} onClick={()=>void setTab('overview')}>Setup checklist</button>
+              <button disabled={busy} onClick={()=>void setTab('quickstart')}>Integration guide</button>
+            </div>
+          </div>
+          {active.accountType!=='individual'&&<p className="mb-4 text-sm text-gray-500">{active.capabilities.includes('marketplace_payments')?active.capabilities.length===1?'Marketplace':'Merchant and Marketplace':'Merchant'}</p>}
+          {(tab==='setup'||tab==='overview')&&<AppTotals key={active.id} projectId={active.id}/>}
+          <nav className="app-settings-nav" aria-label="App settings">
+            {appTabs.filter(([value])=>value!=='marketplace'||active.capabilities.includes('marketplace_payments')||active.accountType==='individual').map(([value,label,Icon])=><button type="button" key={value} disabled={busy} onClick={()=>void setTab(value)}
+              aria-current={(tab===value)?'page':undefined}><Icon size={16}/>{label}</button>)}
+          </nav>
+        </>}
         <p className="mb-4 flex items-center gap-2 text-xs font-medium text-gray-500">{activeProfile.type==='business'?<Building2 size={14}/>:<UserRound size={14}/>}<span>{activeProfile.type==='business'?activeProfile.name+' \u00b7 Business':'Personal profile'}</span></p>
         <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={(country,name)=>activeProfile.needsSetup?createBusinessProfile(name||'',activeProfile.id,country):saveProfileCountry(country,activeProfile.type==='individual'?name:undefined)}/>
         <section id="developer-content" tabIndex={-1} className={cn("min-w-0 outline-none",accountView==='home'?'max-w-[1120px]':'max-w-4xl')}>
           {sandbox ? <SandboxPanel key={(user?.id??'')+':'+activeProfile.id} profileId={activeProfile.id}/> : creatingNew
             ? !builderProfileReady(activeProfile) ? <p className="text-sm text-gray-500">Complete your profile name and country above to continue creating your app.</p> : <CreateProjectCard profileName={activeProfile.name} form={createForm} setForm={setCreateForm} busy={busy} error={error} onCreate={createProject} onCancel={async () => {if(!hasUnsavedChanges() || await confirmDiscard())setCreatingNew(false)}} embedded />
-            : accountView==='home' ? <AccountHome key={activeProfile.id} apps={projects} onOpen={selectProject} onCreate={startNewProject} onApps={openApps}/> : accountView==='businesses' ? <BusinessDirectory/> : showingApps || !projects.length ? <AppsPanel apps={projects} onOpen={selectProject} onCreate={startNewProject} disabled={busy}/> : active?.removal ? <><h1 className="text-2xl font-semibold">{active.name}</h1><p className="mb-8 mt-2 text-sm text-gray-500">Closed app. Payment history is retained for your records.</p><PaymentActivityPanel key={active.id} projectId={active.id}/></> : <>
-              {active && tab === 'overview' && <OverviewPanel project={active} onNavigate={setTab} />}
-              {active && tab === 'products' && <><ProductsPanel project={active} onConfigure={() => setTab('setup')} /><MarketplaceAccessRequest key={(user?.id??'')+':'+active.id} projectId={active.id}/></>}
-              {active && tab === 'marketplace' && <MarketplaceBalancesPanel key={(user?.id??'')+':'+active.id} projectId={active.id} />}
+            : accountView==='home' ? <AccountHome key={activeProfile.id} apps={projects} onOpen={selectProject} onCreate={()=>startNewProject()} onApps={openApps}/> : accountView==='businesses' ? <BusinessDirectory/> : showingApps || !projects.length ? <AppsPanel key={activeProfile.id} business={activeProfile.type==='business'} apps={projects} onOpen={selectProject} onCreate={startNewProject} disabled={busy}/> : active?.removal ? <><h1 className="text-2xl font-semibold">{active.name}</h1><p className="mb-8 mt-2 text-sm text-gray-500">Closed app. Payment history is retained for your records.</p><PaymentActivityPanel key={active.id} projectId={active.id}/></> : <>
+              {active && tab==='app-team' && <ProjectTeam appId={active.id} key={active.id}/>}
+      {active && tab === 'overview' && <OverviewPanel project={active} onNavigate={setTab} />}
+              {active && tab === 'products' && <><ProductsPanel project={active} onConfigure={() => setTab('setup')} /></>}
+              {active && tab === 'marketplace' && <div key={(user?.id??'')+':'+active.id} className="space-y-8"><MarketplaceAccessRequest projectId={active.id}/><MarketplaceBalancesPanel projectId={active.id} /></div>}
               {active && tab === 'activity' && <PaymentActivityPanel key={active.id} projectId={active.id} />}
-              {active && draft && tab === 'setup' && <><SetupPanel dirty={editableProjectState(draft)!==editableProjectState(active)} saving={projectSaving} onWalletsReady={setReceivingWallets} onWalletBusy={setBusy} error={error} notice={notice} receivingWallets={receivingWallets} draft={draft} setDraft={setDraft} institutions={institutions} institutionsLoading={institutionsLoading} busy={busy} onSave={() => void saveProject()} /><DirectoryProfile key={active.id} projectId={active.id} profile={active.directoryProfile} appDirty={editableProjectState(draft)!==editableProjectState(active)} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/><RemoveAppPanel key={active.id+':remove'} projectId={active.id} name={active.name} dirty={hasUnsavedChanges()} onBusy={setBusy} onRemoved={appRemoved}/></>}
+              {active && draft?.id===active.id && tab === 'setup' && <><SetupPanel key={active.id} dirty={editableProjectState(draft)!==editableProjectState(active)} saving={projectSaving} onWalletsReady={setReceivingWallets} onWalletBusy={setBusy} error={error} notice={notice} receivingWallets={receivingWallets} draft={draft} setDraft={setDraft} institutions={institutions} institutionsLoading={institutionsLoading} busy={busy} onSave={() => void saveProject()} /><DirectoryProfile key={active.id} projectId={active.id} profile={active.directoryProfile} appDirty={editableProjectState(draft)!==editableProjectState(active)} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/><RemoveAppPanel key={active.id+':remove'} projectId={active.id} name={active.name} dirty={hasUnsavedChanges()} onBusy={setBusy} onRemoved={appRemoved}/></>}
               {active && tab === 'keys' && <KeysPanel project={active} keyNames={keyNames} setKeyNames={setKeyNames} newKey={newKey?.projectId === active.id ? newKey : null} busy={busy} onCreate={createKey} onRevoke={revokeKey} />}
-              {active && draft && tab === 'webhooks' && <WebhookPanel saving={projectSaving} draft={{ ...active, webhookUrl }} setDraft={value => setWebhookUrl(value.webhookUrl)} newSecret={newWebhookSecret?.projectId === active.id ? newWebhookSecret.value : ''} busy={busy} onSave={() => void saveProject({ ...active, webhookUrl })} onRotate={rotateWebhookSecret} savedUrl={active.webhookUrl} />}
+              {active && draft?.id===active.id && tab === 'webhooks' && <WebhookPanel saving={projectSaving} draft={{ ...active, webhookUrl }} setDraft={value => setWebhookUrl(value.webhookUrl)} newSecret={newWebhookSecret?.projectId === active.id ? newWebhookSecret.value : ''} busy={busy} onSave={() => void saveProject({ ...active, webhookUrl })} onRotate={rotateWebhookSecret} savedUrl={active.webhookUrl} />}
               {active && tab === 'quickstart' && <><QuickstartPanel project={active} /><details className="mt-8 border-t border-gray-200 pt-5 dark:border-white/10"><summary className="cursor-pointer text-sm font-medium">Command-line tools</summary><CliGuide projectId={active.id} /></details><details className="mt-6 text-sm text-gray-500"><summary className="cursor-pointer">Coming soon</summary><ComingSoonProducts/></details></>}
             </>}
           {!creatingNew && tab !== 'setup' && error && <Message tone="error">{error}</Message>}
@@ -514,8 +558,8 @@ export default function DeveloperPortalPage() {
   )
 }
 
-function CapabilityPicker({ checkoutMode, value, onChange }: { checkoutMode: CheckoutMode; value: Capability[]; onChange: (value: Capability[]) => void }) {
-  return <ProductPicker mode={checkoutMode} value={value} onChange={onChange}/>
+function CapabilityPicker({ business,checkoutMode, value, onChange }: {business:boolean; checkoutMode: CheckoutMode; value: Capability[]; onChange: (value: Capability[]) => void }) {
+  return <ProductPicker category={!business?undefined:!value.includes('marketplace_payments')?'Merchant':value.length===1?'Marketplace':undefined} mode={checkoutMode} value={value} onChange={onChange}/>
 }
 
 function SetupPanel({ dirty, saving, onWalletsReady, onWalletBusy, receivingWallets, draft, setDraft, institutions, institutionsLoading, busy, onSave, error, notice }: { dirty:boolean; saving:boolean; onWalletsReady:(wallets:Record<string,string>)=>void; onWalletBusy:(busy:boolean)=>void; receivingWallets: Record<string,string>; draft: Project; setDraft: (project: Project) => void; institutions: Institution[]; institutionsLoading: boolean; busy: boolean; onSave: () => void; error?:string; notice?:string }) {
@@ -555,16 +599,21 @@ function SetupPanel({ dirty, saving, onWalletsReady, onWalletBusy, receivingWall
   return <fieldset disabled={busy} className="min-w-0">
     {draft.checkoutMode === 'agentic' && draft.networks.some(network => !isAgentCheckoutNetwork(network)) && <div role="alert" className="mb-4 rounded-xl border border-amber-300 p-4 text-sm">Agent checkout now supports Base and Arc only. Remove unsupported routes, then save your settings. <button type="button" className="ml-2 underline" onClick={() => { const networks = draft.networks.filter(isAgentCheckoutNetwork); if (!networks.length) networks.push('base'); setDraft({ ...draft, networks, defaultNetwork: networks.includes(draft.defaultNetwork as 'base' | 'arc') ? draft.defaultNetwork : networks[0] }) }}>Remove unsupported networks</button></div>}
     {unsupportedNetworks && <div role="alert" className="mb-4 rounded-xl border border-amber-300 p-4 text-sm">Some saved networks do not support the selected products. <button type="button" className="ml-2 underline" onClick={() => updateProducts(draft.capabilities)}>Use supported networks</button></div>}
-    <PanelHeader eyebrow="Project" title="Settings" copy="Your business details and receiving accounts." status={draft.operationalStatus === 'suspended' ? 'Suspended' : draft.settlementStatus === 'ready' ? 'Configured' : 'Setup required'} />
+    <label className="flex flex-wrap items-center gap-3 text-sm font-medium">Settings
+      <select className="min-h-11 rounded-xl border border-gray-200 bg-transparent px-3 dark:border-white/10 dark:bg-[#101114]" value={settingsSection} onChange={e=>setSettingsSection(e.target.value as typeof settingsSection)}>
+        <option value="general">Business details</option><option value="receiving">Receiving accounts</option>
+        <option value="branding">Branding</option><option value="receipts">Receipts &amp; support</option>
+      </select>
+      <span className="text-xs text-gray-500">{draft.operationalStatus==='suspended'?'Suspended':draft.settlementStatus==='ready'?'Configured':'Setup required'}</span>
+    </label>
     {draft.profileCountry==='NG'&&draft.accountType==='business'&&draft.checkoutMode==='human'&&<p className="mt-3 text-sm text-gray-500">Order currency: NGN. Customers pay in stablecoins; your receiving currency is configured below.</p>}
-    <nav aria-label="Settings sections" className="mt-6 flex gap-5 overflow-x-auto whitespace-nowrap border-b border-gray-200 dark:border-white/10">{(['general','receiving','branding','receipts'] as const).map(value=><button key={value} type="button" onClick={()=>setSettingsSection(value)} aria-current={settingsSection===value?'page':undefined} className={cn('min-h-11 border-b-2 text-sm',settingsSection===value?'border-gray-950 font-semibold dark:border-white':'border-transparent text-gray-500')}>{value==='general'?'Business details':value==='receiving'?'Receiving accounts':value==='branding'?'Branding':'Receipts & support'}</button>)}</nav>
     <div hidden={settingsSection!=='general'}>
     <div className="mt-7 grid gap-4 sm:grid-cols-2">
       <Field label="Project name"><input className={fieldClass()} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></Field>
       <Field label="Website"><input className={fieldClass()} value={draft.website} onChange={event => setDraft({ ...draft, website: event.target.value })} /></Field>
     </div>
     <Field label="What customers pay for" className="mt-4"><textarea className={cn(fieldClass(), 'h-24 resize-none py-3')} value={draft.useCase} onChange={event => setDraft({ ...draft, useCase: event.target.value })} /></Field>
-    <CapabilityPicker checkoutMode={draft.checkoutMode} value={draft.capabilities} onChange={updateProducts} />
+    <CapabilityPicker business={draft.accountType!=='individual'} checkoutMode={draft.checkoutMode} value={draft.capabilities} onChange={updateProducts} />
 
     <details className="mt-6 border-t border-gray-200 pt-4 dark:border-white/10"><summary className="cursor-pointer text-sm font-medium">Advanced settings</summary>
       <ProjectIdCard value={draft.id}/>

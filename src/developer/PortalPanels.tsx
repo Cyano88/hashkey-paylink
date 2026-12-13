@@ -4,19 +4,7 @@ import {CHECKOUT_PRODUCTS, productAllowed, isOpenCheckoutProduct} from '../lib/d
 import { Link } from 'react-router-dom'
 import { ArrowRight, Check, ChevronRight, Clock } from 'lucide-react'
 
-export type PortalSection = 'marketplace' | 'overview' | 'products' | 'activity' | 'setup' | 'keys' | 'webhooks' | 'quickstart' | 'verification'
-export const portalSections: Array<[PortalSection, string]> = [['overview','Overview'],['products','Payments'],['quickstart','Developers'],['setup','Settings']]
-export function portalParent(section: PortalSection): PortalSection {
-  if (section === 'verification') return 'setup'
-  if (section === 'activity' || section === 'marketplace') return 'products'
-  if (section === 'keys' || section === 'webhooks') return 'quickstart'
-  return section
-}
-export const portalSubsections: Partial<Record<PortalSection, Array<[PortalSection, string]>>> = {
-  setup: [['setup','App settings'],['verification','Verification']],
-  products: [['products', 'Payment options'], ['activity', 'Activity'], ['marketplace','Marketplace balances']],
-  quickstart: [['quickstart', 'Get started'], ['keys', 'API keys'], ['webhooks', 'Webhooks']],
-}
+export type PortalSection = 'app-team' | 'marketplace' | 'overview' | 'products' | 'activity' | 'setup' | 'keys' | 'webhooks' | 'quickstart' | 'verification'
 export type ProjectSummary = {
   removal?:{status:string}
   accountType?: 'individual'|'business'; settlementMode?: string; personalKycVerified?: boolean; productionAccess?: boolean; enabledCapabilities?: string[];
@@ -61,10 +49,10 @@ export function OverviewPanel({project,onNavigate}:{project:ProjectSummary;onNav
 export function ProductsPanel({project,onConfigure}:{project:ProjectSummary;onConfigure:()=>void}) {
   return <div><SectionTitle title="Payments" copy="Choose the payment flows your app offers."/>
     <div className="mt-6 divide-y divide-gray-100 dark:divide-white/10">{CHECKOUT_PRODUCTS.map(group=>{
-      const options=group.options.filter(option=>productAllowed(project.checkoutMode,option.capability))
+      const options=group.options.filter(option=>productAllowed(project.checkoutMode,option.capability)&&(project.accountType==='individual'||(option.capability==='marketplace_payments'?project.capabilities.includes(option.capability):!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments'))))
       if(!options.length)return null
       return <section key={group.id} className="py-5"><h2 className="text-base font-semibold">Payment options</h2>
-        {options.map(option=><div key={option.capability} className="mt-4 flex items-start justify-between gap-4"><div><h3 className="text-sm font-semibold">{option.title}</h3><p className={muted}>{option.detail}</p></div><span className="shrink-0 rounded-full bg-gray-100 px-3 py-1 text-xs text-gray-500 dark:bg-white/5">{option.capability==='marketplace_payments'?'Early access ? request review below':!isOpenCheckoutProduct(option.capability)?'Under development':!project.capabilities.includes(option.capability)?'Not selected':project.operationalStatus==='suspended'?'Suspended':project.enabledCapabilities&&!project.enabledCapabilities.includes(option.capability)?'Verification required':project.settlementStatus==='ready'?'Configured':'Setup required'}</span></div>)}
+        {options.map(option=><div key={option.capability} className="mt-4 flex items-start justify-between gap-4"><div><h3 className="text-sm font-semibold">{option.title}</h3><p className={muted}>{option.capability==='marketplace_payments'?'Manage seller payments and access requests in Marketplace.':option.detail}</p></div><span className="shrink-0 rounded-full bg-gray-100 px-3 py-1 text-xs text-gray-500 dark:bg-white/5">{option.capability==='marketplace_payments'?'See Marketplace':!isOpenCheckoutProduct(option.capability)?'Under development':!project.capabilities.includes(option.capability)?'Not selected':project.operationalStatus==='suspended'?'Suspended':project.enabledCapabilities&&!project.enabledCapabilities.includes(option.capability)?'Verification required':project.settlementStatus==='ready'?'Configured':'Setup required'}</span></div>)}
       </section>
     })}</div><p className={'mt-4 '+muted}>Payment processing is available after setup and any required approval.</p><button type="button" onClick={onConfigure} className="developer-primary mt-6">Configure payments</button><ComingSoonProducts/></div>
 }
