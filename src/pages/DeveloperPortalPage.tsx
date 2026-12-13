@@ -1,6 +1,6 @@
 import {AssetMark} from '../developer/AssetMark'
 import {useTheme} from '../lib/ThemeContext'
-import {Moon,Sun,Search} from 'lucide-react'
+import {Moon,Sun} from 'lucide-react'
 import MarketplaceBalancesPanel from '../developer/MarketplaceBalancesPanel'
 import {MARKETPLACE_WITHDRAWAL_MINIMUMS} from '../lib/marketplaceWithdrawalPolicy'
 import MarketplaceAccessRequest from '../developer/MarketplaceAccessRequest'
@@ -200,7 +200,7 @@ export default function DeveloperPortalPage() {
     const nav=current?.parentElement
     if(current&&nav&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft+=current.getBoundingClientRect().left-nav.getBoundingClientRect().left-8
   },[tab,activeProfile.id,projects.length])
-  const accountView = selectedTab === 'home' || selectedTab === 'businesses' || (!selectedTab && !params.get('project')) ? 'home' : selectedTab === 'apps' ? 'apps' : null
+  const accountView = selectedTab === 'home' || selectedTab === 'businesses' || (!selectedTab && !params.get('project')) ? 'home' : selectedTab === 'apps' ? 'apps' : selectedTab==='team'?'team':null
   const showingApps = accountView === 'apps'
   function openApps() { openAccount('apps') }
   async function openAccount(section:'home'|'apps'|'team') {
@@ -471,8 +471,7 @@ export default function DeveloperPortalPage() {
     if (!requested || requested.removal || requested.accountType !== 'individual') return <main className="mx-auto max-w-xl px-4 py-16"><h1 className="text-2xl font-semibold">Check your account or verification link</h1><p className="mt-3 text-sm leading-6 text-gray-500">Use the same account as on your computer. If you are already using it, open Personal verification there and create a new phone link.</p><button type="button" onClick={()=>void logout()} className="developer-primary mt-6">Change account</button><Link to="/" className="mt-4 block text-sm font-semibold">Back to dashboard</Link></main>
   }
 
-  if (selectedTab === 'team') return <ProjectTeam key={user?.id} onBack={()=>setParams({section:'home',environment:'live'})}/>
-  if(!allProjects.length&&!builderProfiles.some(builderProfileReady))return <BuilderOnboarding onSignOut={()=>void logout()} onContinue={async(type,name,country)=>{if(type==='business')await createBusinessProfile(name,undefined,country,true);else{await saveProfileCountry(country,name);setParams({profile:'personal',environment:'test',section:'home'})}}}/>
+  if(accountView!=='team'&&!allProjects.length&&!builderProfiles.some(builderProfileReady))return <BuilderOnboarding onSignOut={()=>void logout()} onContinue={async(type,name,country)=>{if(type==='business')await createBusinessProfile(name,undefined,country,true);else{await saveProfileCountry(country,name);setParams({profile:'personal',environment:'test',section:'home'})}}}/>
 
 
   const verificationProject=routeTab==='verification'?active:verificationTarget?.key===locationKey&&verificationTarget.owner===user?.id?projects.find(p=>p.id===verificationTarget.id):undefined
@@ -520,8 +519,8 @@ export default function DeveloperPortalPage() {
     ['app-team','Team',UserRound],['verification',active?.accountType==='individual'?'Identity verification':'Business verification',ShieldCheck]
   ] as const
   return (
-    <main className={cn("portal-console min-h-[calc(100dvh-4rem)] w-full lg:grid lg:grid-cols-[248px_minmax(0,1fr)]",compact&&"menu-compact",menuOpen&&"menu-open")}>
-      <aside className="flex flex-col border-b border-gray-200 bg-white px-4 py-4 dark:border-white/10 dark:bg-[#101114] lg:sticky lg:top-0 lg:h-[calc(100dvh-4rem)] lg:overflow-y-auto lg:border-b-0 lg:border-r lg:px-5 lg:py-7">
+    <main className={cn("portal-console min-h-dvh w-full lg:grid lg:grid-cols-[248px_minmax(0,1fr)]",compact&&"menu-compact",menuOpen&&"menu-open")}>
+      <aside className="flex flex-col border-b lg:sticky lg:top-0 lg:h-dvh lg:overflow-y-auto lg:border-b-0 lg:border-r">
         <div className="rail-brand"><a href="/" aria-label="Hash PayLink home" onClick={e=>{e.preventDefault();void openAccount('home')}}><img src="/hash-logo-transparent.png" alt="" className="h-7 w-7 dark:invert"/><span>Hash PayLink</span></a>
         <button type="button" className="menu-fold hidden lg:flex" aria-label={compact?'Expand menu':'Collapse menu'} aria-expanded={!compact} onClick={()=>{
           try{localStorage.setItem('hashpaylink:compact-menu',compact?'0':'1')}catch{}
@@ -533,7 +532,7 @@ export default function DeveloperPortalPage() {
         <nav aria-label="Account navigation" className="account-navigation">
           <button title={compact?"Home":undefined} disabled={busy} onClick={()=>openAccount('home')} aria-current={accountView==='home'&&!creatingNew?'page':undefined}><Home size={17}/><span>Home</span></button>
           <div className="flex items-center"><button title={compact?"Apps":undefined} disabled={busy} onClick={openApps} aria-current={showingApps||(!accountView&&!!active)?'page':undefined} className="flex-1"><LayoutDashboard size={17}/><span>Apps</span></button></div>
-          <button title={compact?"Team invitations":undefined} disabled={busy} onClick={()=>openAccount('team')}><UserRound size={17}/><span>Team invitations</span></button>
+          <button title={compact?"Team invitations":undefined} aria-current={accountView==='team'?'page':undefined} disabled={busy} onClick={()=>openAccount('team')}><UserRound size={17}/><span>Team invitations</span></button>
           <a title={compact?"Docs":undefined} href="https://docs.hashpaylink.com" target="_blank" rel="noopener noreferrer"><BookOpen size={17}/><span>Docs</span></a>
         </nav>
         </>}
@@ -545,7 +544,6 @@ export default function DeveloperPortalPage() {
       </aside>
       <div className="min-w-0 px-5 py-7 sm:px-9 sm:py-10 lg:px-12">
         <div className="workspace-tools">{!accountView && !creatingNew && active && <button type="button" onClick={openApps} disabled={busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-gray-500 transition hover:text-gray-950    dark:hover:text-white" aria-label="Back to apps"><ArrowLeft size={16}/>Apps</button>}
-          {!sandbox&&!accountView&&!creatingNew&&active&&!active.removal&&tab!=='activity'&&<button className="lookup" type="button" disabled={busy} aria-label="Search payments" onClick={async()=>{await setTab('activity');requestAnimationFrame(()=>document.getElementById('payment-lookup')?.focus())}}><Search size={16}/><span>Search payments</span></button>}
           <div className="ml-auto flex items-center"><AccountMenu inline onLogout={logout} profileSwitcher={<ProfileSwitcher profiles={builderProfiles} active={activeProfile} disabled={busy} onSelect={selectProfile} onCreate={createBusinessProfile}/>}/>
           <button type="button" className="flex h-11 w-11 items-center justify-center" onClick={toggle} aria-label={theme==='dark'?'Switch to light theme':'Switch to dark theme'}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button></div></div>
         {!sandbox&&!accountView&&!creatingNew&&active&&!active.removal&&<>
@@ -559,10 +557,10 @@ export default function DeveloperPortalPage() {
               aria-current={(tab===value)?'page':undefined}><Icon size={16}/>{label}</button>)}
           </nav>
         </>}
-        {(accountView==='home'||creatingNew||!builderProfileReady(activeProfile)||(!accountView&&tab==='setup'))&&<><p className="mb-4 flex items-center gap-2 text-xs font-medium text-gray-500">{activeProfile.type==='business'?<Building2 size={14}/>:<UserRound size={14}/>}<span>{activeProfile.type==='business'?activeProfile.name+' \u00b7 Business':'Personal profile'}</span></p>
+        {accountView!=='team'&&(accountView==='home'||creatingNew||!builderProfileReady(activeProfile)||(!accountView&&tab==='setup'))&&<><p className="mb-4 flex items-center gap-2 text-xs font-medium text-gray-500">{activeProfile.type==='business'?<Building2 size={14}/>:<UserRound size={14}/>}<span>{activeProfile.type==='business'?activeProfile.name+' \u00b7 Business':'Personal profile'}</span></p>
         <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={(country,name)=>activeProfile.needsSetup?createBusinessProfile(name||'',activeProfile.id,country):saveProfileCountry(country,activeProfile.type==='individual'?name:undefined)}/></>}
         <section id="developer-content" tabIndex={-1} className={cn("min-w-0 outline-none",accountView==='home'||tab==='activity'?'max-w-[1120px]':'max-w-4xl')}>
-          {sandbox ? <SandboxPanel key={(user?.id??'')+':'+activeProfile.id} profileId={activeProfile.id}/> : creatingNew
+          {accountView==='team'?<ProjectTeam key={user?.id}/>:sandbox ? <SandboxPanel key={(user?.id??'')+':'+activeProfile.id} profileId={activeProfile.id}/> : creatingNew
             ? !builderProfileReady(activeProfile) ? <p className="text-sm text-gray-500">Complete your profile name and country above to continue creating your app.</p> : <CreateProjectCard profileName={activeProfile.name} form={createForm} setForm={setCreateForm} busy={busy} error={error} onCreate={createProject} onCancel={async () => {if(!hasUnsavedChanges() || await confirmDiscard())setCreatingNew(false)}} embedded />
             : accountView==='home' ? <AccountHome key={activeProfile.id} apps={projects} onOpen={selectProject} onCreate={()=>startNewProject()} onApps={openApps}/> : showingApps || !projects.length ? <AppsPanel key={activeProfile.id} business={activeProfile.type==='business'} apps={projects} onOpen={selectProject} onCreate={startNewProject} disabled={busy}/> : active?.removal ? <><h1 className="text-2xl font-semibold">{active.name}</h1><p className="mb-8 mt-2 text-sm text-gray-500">Closed app. Payment history is retained for your records.</p><PaymentActivityPanel key={active.id} projectId={active.id}/></> : <>
               {active && tab==='app-team' && <ProjectTeam appId={active.id} key={active.id}/>}

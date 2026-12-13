@@ -221,7 +221,6 @@ button.kyb-stage:not(:disabled):hover,.kyb-stage[aria-current] {background:var(-
  .app-settings-nav {flex-wrap:wrap;gap:0 15px}
 }
 @media(min-width:1024px){
- .portal-console>aside {top:0;height:100dvh;padding-top:12px}
  .portal-console .menu-fold {align-self:flex-end;margin-bottom:10px}
  .portal-console.menu-compact {grid-template-columns:76px minmax(0,1fr)}
  .portal-console.menu-compact>aside {padding-inline:12px}
@@ -266,18 +265,16 @@ button.kyb-stage:not(:disabled):hover,.kyb-stage[aria-current] {background:var(-
 
 /* The account workspace owns its navigation. Other developer routes keep the shared header. */
 .developer-surface:has(.portal-console)>header {display:none}
-.portal-console {padding:16px;gap:16px;background:#f3f5f8;min-height:100dvh;--line:#e3e8f0;--paper:white;--soft:#f7f9fc;--muted:#586579}
-.dark .portal-console {background:#090a0c;--line:#30343a;--paper:#141518;--soft:#1c2026;--muted:#b3bccb}
-.portal-console>aside,.portal-console>div:not(.verification-widget) {border:1px solid var(--line);background:var(--paper);border-radius:18px}
-.portal-console>aside {top:16px;height:calc(100dvh - 32px);padding:18px 14px}
-.portal-console>aside+div {padding:22px clamp(18px,2.5vw,42px);min-height:calc(100dvh - 32px)}
-.rail-brand,.rail-brand a,.workspace-tools,.lookup,.history-controls,.reference-box,.history-filter button,.icon-stack {display:flex;align-items:center;gap:9px}
+.portal-console {background:var(--paper);--rail:#f7f8fa;--line:#e3e8f0;--paper:white;--soft:#f7f9fc;--muted:#586579}
+.dark .portal-console {--rail:#101114;--line:#30343a;--paper:#141518;--soft:#1c2026;--muted:#b3bccb}
+.portal-console>aside {background:var(--rail);border-color:var(--line);padding:18px 14px;overscroll-behavior-y:contain}
+.portal-console>aside+div {padding:22px clamp(18px,2.5vw,42px);min-height:100dvh}
+.rail-brand,.rail-brand a,.workspace-tools,.history-controls,.reference-box,.history-filter button,.icon-stack {display:flex;align-items:center;gap:9px}
 .rail-brand {justify-content:space-between;padding-left:10px;margin-bottom:28px}
 .rail-brand a {font-weight:600;white-space:nowrap}
 .portal-console .rail-brand .menu-fold {margin:0}
 .workspace-tools {margin-bottom:22px;flex-wrap:wrap;row-gap:4px}
-.lookup,.history-filter>button,.reference-box {border:1px solid var(--line);border-radius:10px;font-size:13px;min-height:42px;color:var(--muted);padding:0 12px}
-.lookup {background:var(--soft)}
+.history-filter>button,.reference-box {border:1px solid var(--line);border-radius:10px;font-size:13px;min-height:42px;color:var(--muted);padding:0 12px}
 .history-controls {flex-wrap:wrap}
 .reference-box {flex:1 1 230px;padding-right:0;min-width:0}
 .reference-box input {min-width:0;flex:1;height:40px;outline:none}
@@ -306,11 +303,10 @@ details[open]>.payment-line>svg {transform:rotate(90deg)}
  .menu-compact .rail-brand {justify-content:center;padding:0}
 }
 @media(max-width:1023px){
- .portal-console {padding:9px}
- .portal-console>aside {height:auto;padding:6px 10px;margin-bottom:10px}
+ .portal-console>aside {padding:6px 10px}
  .portal-console:not(.menu-open)>aside>.rail-brand {display:flex}
  .rail-brand {margin:0}
- .portal-console>aside+div {padding:12px 16px;min-height:calc(100dvh - 88px)}
+ .portal-console>aside+div {padding:12px 16px;min-height:calc(100dvh - 57px)}
 }
 @media(max-width:1120px){
  .history-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -319,7 +315,7 @@ details[open]>.payment-line>svg {transform:rotate(90deg)}
 }
 @media(max-width:760px){
  .workspace-tools {margin-bottom:10px}
- .lookup span,.payment-labels,.payment-line>svg,.icon-stack {display:none}
+ .payment-labels,.payment-line>svg,.icon-stack {display:none}
  .payment-line:not(.payment-labels) {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:0}
  .payment-line>:first-child {grid-column:span 2}
  .payment-line>:nth-child(3),.payment-line time {text-align:right;justify-content:flex-end}
@@ -331,3 +327,10 @@ details[open]>.payment-line>svg {transform:rotate(90deg)}
  .portal-console .app-settings-nav {flex-wrap:nowrap;scrollbar-width:thin;margin-bottom:16px}
  .workspace-loading {grid-template-rows:auto 1fr}
 }
+
+.team-invite {width:min(720px,calc(100vw - 28px));max-width:none;max-height:calc(100dvh - 32px);padding:clamp(18px,3vw,32px);border-radius:18px;background:var(--paper);color:inherit;overscroll-behavior:contain}
+.team-invite::backdrop {background:rgb(15 23 42/.38);backdrop-filter:blur(3px)}
+.team-role {padding:16px;border-radius:12px;cursor:pointer;border:1px solid var(--line);font-size:14px;background:var(--soft)}
+.team-role:has(input:checked) {border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
+.dark .team-role:has(input:checked) {background:#172554;color:#bfdbfe}
+.team-role:has(input:focus-visible) {outline:2px solid #2563eb;outline-offset:3px}

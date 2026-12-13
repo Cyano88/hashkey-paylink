@@ -6,7 +6,10 @@ try{
  page.setDefaultTimeout(5000)
  const button=name=>page.getByRole('button',{name,exact:true})
  await page.goto('http://127.0.0.1:4319/?appDemo&verification&environment=live&section=setup')
- await button('Search payments').click()
+ await button('Payment history').waitFor()
+ assert.equal(await button('Search payments').count(),0)
+ await button('Payment history').click()
+ assert.equal(await page.getByLabel('Payment reference',{exact:true}).count(),1)
  await page.locator('summary.payment-line').first().waitFor()
  await page.evaluate(()=>{
   const original=window.fetch
@@ -37,5 +40,5 @@ try{
  await page.keyboard.press('Escape')
  assert.equal(await button('All tokens').getAttribute('aria-expanded'),'false')
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
- console.log('PASS app lookup, sparse history continuation, combined filters, reset, keyboard dismissal and mobile width')
+ console.log('PASS single payment search, sparse history continuation, combined filters, reset, keyboard dismissal and mobile width')
 }finally{await browser.close()}

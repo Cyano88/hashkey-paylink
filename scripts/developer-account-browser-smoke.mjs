@@ -17,7 +17,12 @@ try{
  assert.deepEqual(await nav.getByRole('button').allTextContents(),['Home','Apps','Team invitations'])
  assert.equal(await nav.getByRole('link',{name:'Docs'}).getAttribute('href'),'https://docs.hashpaylink.com')
  assert.equal(await page.getByRole('navigation',{name:'Project navigation'}).count(),0)
- assert.equal(await page.locator('main.portal-console>aside').evaluate(el=>el.getBoundingClientRect().left),16)
+ const rail=page.locator('main.portal-console>aside')
+ assert.equal(await rail.evaluate(el=>{
+  const left=el.getBoundingClientRect(),right=el.nextElementSibling.getBoundingClientRect()
+  return left.left===0&&left.top===0&&left.height===innerHeight&&left.right===right.left&&right.top===0&&
+    right.right===document.documentElement.clientWidth&&[el,el.nextElementSibling].every(node=>getComputedStyle(node).borderRadius==='0px')
+ }),true)
  await page.locator('.account-payment').first().waitFor()
  assert.ok(await page.locator('.account-payment').filter({hasText:'Builder demo'}).count()>0)
  assert.equal(await page.locator('.account-payment').filter({hasText:'Funding demo'}).count(),0) // Another business profile must not leak into this activity list.

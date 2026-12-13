@@ -3,9 +3,9 @@ import './developer-loading-skeleton.css'
 const Block = ({ className = '' }: { className?: string }) => <div className={`developer-shimmer rounded-lg ${className}`} />
 
 export default function DeveloperLoadingSkeleton({ fullPage = false, workspace=false }: { fullPage?: boolean;workspace?:boolean }) {
-  if(workspace)return <div role="status" aria-label="Loading dashboard" aria-busy="true" className="workspace-loading grid min-h-screen gap-4 bg-[#f3f5f8] p-4 dark:bg-[#090a0c] lg:grid-cols-[248px_minmax(0,1fr)]">
-    <div className="rounded-2xl bg-white p-5 dark:bg-[#141518]"><Block className="h-5 w-36"/><div className="mt-10 hidden space-y-7 lg:block">{[0,1,2,3].map(i=><Block key={i} className="h-4 w-28"/>)}</div></div>
-    <div className="min-w-0 rounded-2xl bg-white p-6 dark:bg-[#141518]"><Block className="ml-auto h-10 w-36"/><Block className="mt-9 h-7 w-44"/><Block className="mt-8 h-12 w-full"/><Block className="mt-6 h-64 w-full"/></div>
+  if(workspace)return <div role="status" aria-label="Loading dashboard" aria-busy="true" className="workspace-loading grid min-h-screen bg-white dark:bg-[#141518] lg:grid-cols-[248px_minmax(0,1fr)]">
+    <div className="border-b border-gray-200 bg-[#f7f8fa] p-5 dark:border-white/10 dark:bg-[#101114] lg:border-b-0 lg:border-r"><Block className="h-5 w-36"/><div className="mt-10 hidden space-y-7 lg:block">{[0,1,2,3].map(i=><Block key={i} className="h-4 w-28"/>)}</div></div>
+    <div className="min-w-0 p-6"><Block className="ml-auto h-10 w-36"/><Block className="mt-9 h-7 w-44"/><Block className="mt-8 h-12 w-full"/><Block className="mt-6 h-64 w-full"/></div>
   </div>
   return <div role="status" aria-label="Loading dashboard" aria-busy="true" className={`${fullPage ? 'min-h-screen' : 'min-h-[calc(100dvh-4rem)]'} bg-[#f5f5f7] dark:bg-[#0a0a0a]`}>
     <span className="sr-only">Loading dashboard</span>
