@@ -15,6 +15,7 @@ const legacy=(await api({action:'create',name:'Legacy app name',checkoutMode:'hu
 const business=(await api({action:'create-builder-profile',name:'Business One',country:'NG'})).builderProfile
 await api({action:'create',name:'Business app',checkoutMode:'human',accountType:'business',builderProfileId:business.id})
 stores.get('hashpaylink:developer-projects:v1').projects[legacy.id].webhookUrl='https://example.test/webhook'
+stores.get('hashpaylink:developer-projects:v1').projects[legacy.id].businessVerification.status='approved'
 const sandbox=createDeveloperSandboxHandler(verify,{read:async k=>sandboxStores.get(k),mutate:async(k,fn)=>{const v=fn(sandboxStores.get(k));sandboxStores.set(k,v);return v},resolveProfile:async(_owner,id)=>{if(!(await api()).builderProfiles.some(p=>p.id===id))throw Object.assign(Error('Unknown profile'),{status:404});return id}})
 const browser=await chromium.launch({channel:'chrome',headless:true})
 try{
@@ -79,7 +80,26 @@ try{
  // An existing project deep link selects its own business, including Back to apps.
  await page.goto('http://127.0.0.1:4319/?section=overview&project='+created.id)
  await page.getByRole('button',{name:'Back to apps',exact:true}).click()
+ await page.waitForURL(/section=apps/)
  await page.getByText('Business second app',{exact:true}).waitFor()
+ await company.click()
+ const menu=page.getByLabel('Business profiles',{exact:true})
+ await menu.getByRole('img',{name:'Business verified'}).waitFor()
+ for(const width of [320,390,640,768,1440]){
+  await page.setViewportSize({width,height:800})
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  const box=await menu.boundingBox()
+  assert.ok(box.x>=0&&box.x+box.width<=width,'business menu fits '+width)
+ }
+ await page.getByRole('button',{name:'Legacy app name',exact:true}).click()
+ await page.waitForURL(url=>url.searchParams.get('project')===legacy.id&&url.searchParams.get('section')==='setup')
+ await page.getByRole('heading',{name:'Legacy app name',exact:true}).waitFor()
+ await page.getByRole('img',{name:'Business verified'}).waitFor()
+ await company.click()
+ await page.getByRole('button',{name:'Business second app',exact:true}).click()
+ await page.waitForURL(url=>url.searchParams.get('project')===created.id&&url.searchParams.get('profile')===business.id&&url.searchParams.get('section')==='setup')
+ await page.getByRole('heading',{name:'Business second app',exact:true}).waitFor()
+ assert.equal(await page.getByRole('img',{name:'Business verified'}).count(),0)
  assert.equal(await page.getByText('Personal app',{exact:true}).count(),0)
  await page.goto('http://127.0.0.1:4319/?section=overview&project='+legacy.id)
  await page.getByRole('button',{name:'Business profile',exact:true}).click()
@@ -89,6 +109,7 @@ try{
  assert.equal(await page.getByLabel('Country of registration').count(),0)
  assert.equal((await api()).projects.find(p=>p.id===legacy.id).name,'Legacy app name')
  await page.getByRole('button',{name:'Apps',exact:true}).click()
+ await page.waitForURL(/section=apps/)
  await page.getByText('Legacy app name',{exact:true}).waitFor()
  assert.equal(await page.getByRole('dialog').count(),0)
  await page.getByRole('button',{name:'Create app',exact:true}).click()

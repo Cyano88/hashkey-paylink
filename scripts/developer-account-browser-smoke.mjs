@@ -3,7 +3,30 @@ const {chromium}=await import('file:///C:/Users/USER/AppData/Local/npm-cache/_np
 const browser=await chromium.launch({channel:'chrome',headless:true})
 try{
  const page=await browser.newPage({viewport:{width:1920,height:1080}}),errors=[];page.on('pageerror',e=>errors.push(e.message))
- await page.goto('http://127.0.0.1:4319/?environment=live&section=home')
+ await page.goto('http://127.0.0.1:4319/?environment=live&section=apps')
+ await page.getByRole('heading',{name:'Apps',exact:true}).waitFor()
+ await page.evaluate(()=>{
+  const original=window.fetch
+  window.greetings=[]
+  new MutationObserver(()=>{
+   const text=document.querySelector('.account-heading h1')?.textContent
+   if(text)window.greetings.push(text)
+  }).observe(document.body,{subtree:true,childList:true,characterData:true})
+  window.fetch=async(url,options)=>{
+   if(String(url).includes('resource=profile')){
+    await new Promise(resolve=>{window.releaseProfile=resolve})
+    window.fetch=original
+    return Response.json({ok:true,profile:{name:'Onoja Example'}})
+   }
+   return original(url,options)
+  }
+ })
+ await page.getByRole('button',{name:'Home',exact:true}).click()
+ await page.locator('.account-heading h1[aria-busy=true]').waitFor()
+ await page.locator('.account-payment').first().waitFor()
+ await page.evaluate(()=>window.releaseProfile())
+ await page.getByRole('heading',{name:'Hello, Onoja',exact:true}).waitFor()
+ assert.deepEqual(await page.evaluate(()=>[...new Set(window.greetings)]),['Hello, Onoja'])
  await page.getByRole('heading',{name:'Recent payments',exact:true}).waitFor()
  assert.equal(await page.getByRole('region',{name:'Account setup'}).getByText(/Builder demo|Funding demo/).count(),0)
  assert.equal(await page.getByRole('region',{name:'Account setup'}).getByRole('button').count(),3)

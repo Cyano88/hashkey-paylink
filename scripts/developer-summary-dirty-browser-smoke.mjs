@@ -5,7 +5,6 @@ try{
  for(const saved of [false,true]){
  const page=await browser.newPage({viewport:{width:390,height:844}})
  await page.goto('http://127.0.0.1:4319/?receiptSettings&section=setup'+(saved?'&savedSummary':''))
- await page.getByRole('button',{name:'Receipts & support',exact:true}).click()
  const save=page.getByRole('button',{name:'Save changes',exact:true}),toggle=page.getByRole('checkbox',{name:/Email my activity summary/})
  const frequency=page.getByRole('combobox',{name:/^Frequency/}),zone=page.getByRole('combobox',{name:/^Reporting timezone/})
  assert(await save.isDisabled())

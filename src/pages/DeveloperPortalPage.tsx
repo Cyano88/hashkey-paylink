@@ -11,6 +11,8 @@ import EnablePocketWallets from '../developer/EnablePocketWallets'
 import PersonalVerificationPanel from '../developer/PersonalVerificationPanel'
 import PocketReceivingWallet from '../developer/PocketReceivingWallet'
 import useDiscardChanges from '../developer/useDiscardChanges'
+import {useGreeting} from '../developer/useGreeting'
+import VerifiedMark,{verifiedLabel,VerificationIcon} from '../developer/VerifiedMark'
 import ProfileSwitcher from '../developer/ProfileSwitcher'
 import {PERSONAL_PROFILE,builderProfileReady,builderProfilesForProjects,projectBuilderProfileId,type BuilderProfile} from '../lib/builderProfiles'
 import SandboxPanel from '../developer/SandboxPanel'
@@ -42,7 +44,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { CliGuide, OverviewPanel, ComingSoonProducts, type PortalSection } from '../developer/PortalPanels'
 import { usePrivy } from '@privy-io/react-auth'
-import { ArrowRight, Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, ShieldCheck, UserRound, Webhook } from 'lucide-react'
+import { ArrowRight, Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, UsersRound, UserRound, Webhook } from 'lucide-react'
 import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
 import PocketSelect from '../pocket/components/PocketSelect'
 import { cn, copyToClipboard } from '../lib/utils'
@@ -158,16 +160,18 @@ export default function DeveloperPortalPage() {
   const activeProfile=builderProfiles.find(p=>p.id===activeProfileId)??PERSONAL_PROFILE
   const projects=allProjects.filter(p=>projectBuilderProfileId(p)===activeProfile.id)
   const {confirmDiscard,discardDialog}=useDiscardChanges()
-  function applyProfileChoice(id:string) {
-    const next=allProjects.find(project=>projectBuilderProfileId(project)===id)
+  function applyProfileChoice(id:string,appId?:string,showApps=false) {
+    const next=allProjects.find(project=>projectBuilderProfileId(project)===id&&(!appId||project.id===appId))
     setVerificationDirty(false);setDraft(next?{...next,recipients:{...next.recipients},networks:[...next.networks],allowedOrigins:[...next.allowedOrigins]}:null);setWebhookUrl(next?.webhookUrl??'');setNewKey(null);setNewWebhookSecret(null);setCreatingNew(false);setActiveId('');setError('');setNotice('')
-    setParams({profile:id,environment:sandbox?'test':'live',section:'home'})
+    setParams(appId&&next&&!sandbox?{profile:id,environment:'live',project:next.id,section:'setup'}:
+      {profile:id,environment:sandbox?'test':'live',section:!sandbox&&showApps?'apps':'home'})
   }
-  async function selectProfile(id:string) {
+  async function selectProfile(id:string,appId?:string,showApps=false) {
     if(busy||!builderProfiles.some(p=>p.id===id))return false
-    if(id===activeProfile.id)return true
+    if(appId&&(sandbox||!allProjects.some(p=>!p.removal&&p.id===appId&&projectBuilderProfileId(p)===id)))return false
+    if(!appId&&!showApps&&id===activeProfile.id)return true
     if(hasUnsavedChanges()&&!await confirmDiscard())return false
-    applyProfileChoice(id);return true
+    applyProfileChoice(id,appId,showApps);return true
   }
   async function createBusinessProfile(name:string) {
     if(busy)return
@@ -202,6 +206,7 @@ export default function DeveloperPortalPage() {
   },[tab,activeProfile.id,projects.length])
   const accountView = selectedTab === 'home' || selectedTab === 'businesses' || (!selectedTab && !params.get('project')) ? 'home' : selectedTab === 'apps' ? 'apps' : selectedTab==='team'?'team':null
   const showingApps = accountView === 'apps'
+  const greeting=useGreeting(authenticated?user?.id:undefined,!sandbox&&accountView==='home',getAccessToken)
   function openApps() { openAccount('apps') }
   async function openAccount(section:'home'|'apps'|'team') {
     if (busy || (hasUnsavedChanges() && !await confirmDiscard())) return
@@ -518,7 +523,7 @@ export default function DeveloperPortalPage() {
   const appTabs = [
     ['setup','Settings',Settings2],['activity','Payment history',Clock3],['products','Payment options',CreditCard],
     ['marketplace','Marketplace',Store],['keys','API keys',KeyRound],['webhooks','Webhooks',Webhook],
-    ['app-team','Team',UserRound],['verification',active?.accountType==='individual'?'Identity verification':'Business verification',ShieldCheck]
+    ['app-team','Team',UsersRound],['verification',active?.accountType==='individual'?'Identity verification':'Business verification',VerificationIcon]
   ] as const
   return (
     <main className={cn("portal-console min-h-dvh w-full lg:grid lg:grid-cols-[248px_minmax(0,1fr)]",compact&&"menu-compact",menuOpen&&"menu-open")}>
@@ -546,30 +551,30 @@ export default function DeveloperPortalPage() {
       </aside>
       <div className="min-w-0 px-5 py-7 sm:px-9 sm:py-10 lg:px-12">
         <div className="workspace-tools">{!accountView && !creatingNew && active && <button type="button" onClick={openApps} disabled={busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-gray-500 transition hover:text-gray-950    dark:hover:text-white" aria-label="Back to apps"><ArrowLeft size={16}/>Apps</button>}
-          <div className="ml-auto flex items-center"><AccountMenu inline onLogout={logout} profileSwitcher={<ProfileSwitcher profiles={builderProfiles} active={activeProfile} disabled={busy} onSelect={selectProfile} onCreate={createBusinessProfile}/>}/>
+          <div className="ml-auto flex items-center"><AccountMenu inline onLogout={logout} profileSwitcher={<ProfileSwitcher apps={sandbox?undefined:allProjects.filter(p=>!p.removal).map(p=>({id:p.id,name:p.name,profile:projectBuilderProfileId(p),verified:verifiedLabel(p)}))} profiles={builderProfiles} active={activeProfile} disabled={busy} onSelect={selectProfile} onCreate={createBusinessProfile}/>}/>
           <button type="button" className="flex h-11 w-11 items-center justify-center" onClick={toggle} aria-label={theme==='dark'?'Switch to light theme':'Switch to dark theme'}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button></div></div>
         {!sandbox&&!accountView&&!creatingNew&&active&&!active.removal&&<>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="truncate text-2xl font-semibold">{active.name}</h1>
+            <div className="flex min-w-0 items-center gap-2"><h1 className="truncate text-2xl font-semibold">{active.name}</h1><VerifiedMark size={22} label={verifiedLabel(active)}/></div>
           </div>
           {active.accountType!=='individual'&&<p className="mb-4 text-sm text-gray-500">{active.capabilities.includes('marketplace_payments')?active.capabilities.length===1?'Marketplace':'Merchant and Marketplace':'Merchant'}</p>}
           {(tab==='setup'||tab==='overview')&&<AppTotals key={active.id} projectId={active.id}/>}
           <nav className="app-settings-nav" aria-label="App settings">
             {appTabs.filter(([value])=>value!=='marketplace'||active.capabilities.includes('marketplace_payments')||active.accountType==='individual').map(([value,label,Icon])=><button type="button" key={value} disabled={busy} onClick={()=>void setTab(value)}
-              aria-current={(tab===value)?'page':undefined}><Icon size={16}/>{label}</button>)}
+              aria-current={(tab===value)?'page':undefined}>{value==='verification'?<VerificationIcon size={18} approved={!!verifiedLabel(active)}/>:<Icon size={16}/>}{label}</button>)}
           </nav>
         </>}
         {!sandbox&&!accountView&&!creatingNew&&active&&!active.removal&&tab==='setup'&&active.verificationBeforeLive&&
           (active.accountType==='individual'?!active.personalKycVerified||!active.profileCountry:active.businessVerification?.status!=='approved')&&
           <div className="account-notice mb-6">
-            <ShieldCheck size={17}/>
+            {active.businessVerification?.status==='submitted'?<Clock3 size={17}/>:<VerificationIcon size={18}/>}
             <p>{active.businessVerification?.status==='submitted'?'Your business verification is under review.':active.accountType==='individual'?'Verify your identity to start accepting live payments.':'Complete business verification to start accepting live payments.'}</p>
             <button disabled={busy} onClick={()=>void setTab('verification')}>{active.businessVerification?.status==='submitted'?'View verification':'Start verification'}<ArrowRight size={14}/></button>
           </div>}
         <section id="developer-content" tabIndex={-1} className={cn("min-w-0 outline-none",accountView==='home'||tab==='activity'?'max-w-[1120px]':'max-w-4xl')}>
           {accountView==='team'?<ProjectTeam key={user?.id}/>:sandbox ? <SandboxPanel key={(user?.id??'')+':'+activeProfile.id} profileId={activeProfile.id}/> : creatingNew
             ? <CreateProjectCard profileName={activeProfile.needsSetup?activeProfile.legacyAppName||"Business":activeProfile.name} form={createForm} setForm={setCreateForm} busy={busy} error={error} onCreate={createProject} onCancel={async () => {if(!hasUnsavedChanges() || await confirmDiscard())setCreatingNew(false)}} embedded />
-            : accountView==='home' ? <AccountHome key={activeProfile.id} apps={projects} onOpen={selectProject} onCreate={()=>startNewProject()} onApps={openApps}/> : showingApps || !projects.length ? <AppsPanel key={activeProfile.id} business={activeProfile.type==='business'} apps={projects} onOpen={selectProject} onCreate={startNewProject} disabled={busy}/> : active?.removal ? <><h1 className="text-2xl font-semibold">{active.name}</h1><p className="mb-8 mt-2 text-sm text-gray-500">Closed app. Payment history is retained for your records.</p><PaymentActivityPanel key={active.id} projectId={active.id}/></> : <>
+            : accountView==='home' ? <AccountHome greeting={greeting} key={activeProfile.id} apps={projects} onOpen={selectProject} onCreate={()=>startNewProject()} onApps={openApps}/> : showingApps || !projects.length ? <AppsPanel workspace={activeProfile.type==='individual'?'Personal':activeProfile.needsSetup?activeProfile.legacyAppName||'Business':activeProfile.name} key={activeProfile.id} business={activeProfile.type==='business'} apps={projects} onOpen={selectProject} onCreate={startNewProject} disabled={busy}/> : active?.removal ? <><h1 className="text-2xl font-semibold">{active.name}</h1><p className="mb-8 mt-2 text-sm text-gray-500">Closed app. Payment history is retained for your records.</p><PaymentActivityPanel key={active.id} projectId={active.id}/></> : <>
               {active && tab==='app-team' && <ProjectTeam appId={active.id} key={active.id}/>}
       {active && tab === 'overview' && <OverviewPanel project={active} onNavigate={setTab} />}
 
@@ -753,7 +758,7 @@ function SetupPanel({ payments,onNavigate,dirty, saving, onWalletsReady, onWalle
       <Field label={mobileMoney ? "Mobile money number" : "Account number"}><input className={fieldClass()} inputMode="numeric" value={bankAccountNumber} onChange={event => setDraft({ ...draft, bankAccountNumber: mobileMoney ? event.target.value : event.target.value.replace(/\D/g,'').slice(0,10), bankAccountName: '', bankVerifiedAt: undefined })} placeholder={draft.bankAccountLast4 ? `••••••${draft.bankAccountLast4}` : mobileMoney ? '2567XXXXXXXX' : '10-digit account'} /></Field>
       {mobileMoney ? <Field label="Registered account name"><input className={fieldClass()} value={draft.bankAccountName} readOnly={Boolean(draft.bankVerifiedAt && !bankAccountNumber)} onChange={event => setDraft({ ...draft, bankAccountName: event.target.value, bankVerifiedAt: undefined })} placeholder="Name registered with the provider" /></Field> : <BankAccountName projectId={draft.id} bankCode={draft.bankCode} accountNumber={bankAccountNumber} savedName={draft.bankVerifiedAt ? draft.bankAccountName : ''} />}
       <Field label="Bank settlement fallback refund address (Base USDC)" className="sm:col-span-2"><input className={fieldClass()} value={draft.refundAddress} onChange={event => setDraft({ ...draft, refundAddress: event.target.value })} placeholder="0x..." /></Field>
-      {draft.bankVerifiedAt && <p className="sm:col-span-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-300"><ShieldCheck className="h-4 w-4" /> Payout details checked</p>}
+      {draft.bankVerifiedAt && <p className="sm:col-span-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-300"><VerificationIcon approved size={17}/> Payout details checked</p>}
     </div>}
     </section></div>}
     {settingsError && <p role="alert" className="mt-4 text-sm text-red-600">{settingsError} {payments&&<button type="button" className="underline" onClick={()=>onNavigate('setup')}>Edit in Settings</button>}</p>}
@@ -813,7 +818,7 @@ function WebhookPanel({ saving, draft, setDraft, newSecret, busy, onSave, onRota
     {newSecret && <SecretReveal label="Copy this signing secret now" value={newSecret} />}
     <button type="button" disabled={busy || !savedUrl || draft.webhookUrl !== savedUrl} onClick={onRotate} className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gray-950 text-xs font-semibold text-white disabled:opacity-40 dark:bg-white dark:text-gray-950"><RotateCw className="h-4 w-4" /> {draft.webhookConfigured ? 'Rotate signing secret' : 'Create signing secret'}</button>
     <div className="mt-6 grid gap-2 sm:grid-cols-2">{webhookEvents.map(event => <div key={event} className="rounded-xl border border-gray-200 px-3 py-2 font-mono text-xs text-gray-500 dark:border-white/10 dark:text-gray-400">{event}</div>)}</div>
-    <div className="mt-7"><p className="text-xs font-semibold text-gray-900 dark:text-white">Recent deliveries</p><div className="mt-3 space-y-2">{draft.webhookDeliveries?.length ? [...draft.webhookDeliveries].reverse().slice(0, 8).map(delivery => <div key={delivery.id} className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2.5 dark:border-white/10"><span className={cn('flex h-7 w-7 items-center justify-center rounded-lg', delivery.status === 'delivered' ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-300' : 'bg-red-50 text-red-500 dark:bg-red-400/10 dark:text-red-300')}>{delivery.status === 'delivered' ? <ShieldCheck className="h-3.5 w-3.5" /> : <Webhook className="h-3.5 w-3.5" />}</span><div className="min-w-0 flex-1"><p className="truncate font-mono text-xs text-gray-700 dark:text-gray-200">{delivery.event}</p><p className="mt-0.5 text-xs text-gray-400">{delivery.responseStatus ? `HTTP ${delivery.responseStatus}` : delivery.status}</p></div></div>) : <EmptyState icon={Webhook} text="No webhook deliveries yet." />}</div></div>
+    <div className="mt-7"><p className="text-xs font-semibold text-gray-900 dark:text-white">Recent deliveries</p><div className="mt-3 space-y-2">{draft.webhookDeliveries?.length ? [...draft.webhookDeliveries].reverse().slice(0, 8).map(delivery => <div key={delivery.id} className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2.5 dark:border-white/10"><span className={cn('flex h-7 w-7 items-center justify-center rounded-lg', delivery.status === 'delivered' ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-300' : 'bg-red-50 text-red-500 dark:bg-red-400/10 dark:text-red-300')}>{delivery.status === 'delivered' ? <Check className="h-3.5 w-3.5" /> : <Webhook className="h-3.5 w-3.5" />}</span><div className="min-w-0 flex-1"><p className="truncate font-mono text-xs text-gray-700 dark:text-gray-200">{delivery.event}</p><p className="mt-0.5 text-xs text-gray-400">{delivery.responseStatus ? `HTTP ${delivery.responseStatus}` : delivery.status}</p></div></div>) : <EmptyState icon={Webhook} text="No webhook deliveries yet." />}</div></div>
   </div>
 }
 

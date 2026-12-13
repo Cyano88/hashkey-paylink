@@ -32,8 +32,6 @@ export function OverviewPanel({project,onNavigate}:{project:ProjectSummary;onNav
   const next=steps.find(step=>!step.done)
   const suspended=project.operationalStatus==='suspended'
   return <div>
-    <p className="text-sm text-gray-500">Your app</p>
-    <h1 className="mt-2 text-3xl font-semibold tracking-tight">{project.name}</h1>
     <div className="mt-4 inline-flex items-center gap-2 text-sm text-gray-500"><span className={'h-2 w-2 rounded-full '+(suspended?'bg-red-500':next?'bg-amber-400':'bg-emerald-500')}/>{suspended?'Payments paused':next?'Setup in progress':'Setup complete'}</div>
     <section className="mt-10 rounded-2xl border border-gray-200 p-6 dark:border-white/10 sm:p-8">
       <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">{suspended?'Action needed':next?'Next step':'Ready to integrate'}</p>

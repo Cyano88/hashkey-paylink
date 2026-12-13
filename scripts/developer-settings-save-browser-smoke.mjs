@@ -4,7 +4,6 @@ const browser=await chromium.launch({channel:'chrome',headless:true})
 try{for(const tab of ['receipts','webhooks']){
  const p=await browser.newPage({viewport:{width:390,height:844}})
  await p.goto('http://127.0.0.1:4319/?receiptSettings&section='+(tab==='receipts'?'setup':'webhooks'))
- if(tab==='receipts')await p.getByRole('button',{name:'Receipts & support',exact:true}).click()
  const field=tab==='receipts'?p.getByRole('textbox',{name:/Merchant support email/}):p.getByLabel('Webhook URL',{exact:true})
  const save=p.getByRole('button',{name:'Save changes',exact:true}),original=await field.inputValue(),changed=tab==='receipts'?'support@example.test':'https://example.test/changed'
  assert(await save.isDisabled());await field.fill(changed);assert(await save.isEnabled());await field.fill(original);assert(await save.isDisabled())

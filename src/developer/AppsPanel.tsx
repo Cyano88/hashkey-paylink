@@ -1,10 +1,11 @@
+import VerifiedMark,{verifiedLabel} from './VerifiedMark'
 import AppTotals from './AppTotals'
 import {useState} from 'react'
 import { ArrowRight, AppWindow, Plus } from 'lucide-react'
 
-type App = { capabilities?:string[]; removal?:{status:string}; id: string; name: string; website: string; settlementStatus: string; operationalStatus?: string }
-export default function AppsPanel({business,apps, onOpen, onCreate, disabled}: {
-  business?:boolean; apps: App[]; onOpen: (id: string) => void; onCreate: (marketplace:boolean) => void; disabled: boolean
+type App = Parameters<typeof verifiedLabel>[0] & { capabilities?:string[]; removal?:{status:string}; id: string; name: string; website: string; settlementStatus: string; operationalStatus?: string }
+export default function AppsPanel({workspace,business,apps, onOpen, onCreate, disabled}: {
+  workspace?:string; business?:boolean; apps: App[]; onOpen: (id: string) => void; onCreate: (marketplace:boolean) => void; disabled: boolean
 }) {
   const [showClosed,setShowClosed]=useState(false)
   const [category,setCategory]=useState<'Merchant'|'Marketplace'|null>(null)
@@ -19,7 +20,7 @@ export default function AppsPanel({business,apps, onOpen, onCreate, disabled}: {
   const listed=matches.filter(app=>(app.name+' '+(app.website||'')).toLowerCase().includes(search.trim().toLowerCase()))
   return <div>
     <header className="flex items-start justify-between gap-4">
-      <div><h1 className="text-2xl font-semibold tracking-tight">Apps</h1><p className="mt-2 text-sm text-gray-500">Manage payments for your apps.</p></div>
+      <div><h1 className="text-2xl font-semibold tracking-tight">Apps</h1><p className="mt-2 text-sm text-gray-500">{workspace||'Personal'} · {available.length} {showClosed?'closed ':''}{available.length===1?'app':'apps'}</p></div>
       {matches.length > 0 && <button disabled={disabled} onClick={()=>onCreate(!!business&&current==='Marketplace')} className="developer-primary shrink-0 whitespace-nowrap"><Plus className="h-4 w-4"/>Create app</button>}
     </header>
     {business&&<div className="mt-6">
@@ -38,7 +39,7 @@ export default function AppsPanel({business,apps, onOpen, onCreate, disabled}: {
     </section> : <div className="mt-8 grid gap-4 sm:grid-cols-2">{listed.map(app => <button key={app.id} disabled={disabled} onClick={()=>onOpen(app.id)} className="app-summary">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate font-semibold">{app.name}</h2>
+          <div className="flex items-center gap-1.5"><h2 className="truncate font-semibold">{app.name}</h2><VerifiedMark label={verifiedLabel(app)}/></div>
           <p className="mt-1 truncate text-xs text-gray-500">{app.website?.replace(/^https?:\/\//,'').replace(/\/$/,'') || 'Complete your app setup'}</p>
         </div>
         <ArrowRight size={17} className="mt-1 shrink-0 text-gray-400"/>

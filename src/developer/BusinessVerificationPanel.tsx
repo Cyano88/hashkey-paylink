@@ -1,3 +1,4 @@
+import VerifiedMark from './VerifiedMark'
 import {BUILDER_COUNTRIES} from '../lib/builderCountries'
 import {useEffect,useRef,useState,useImperativeHandle,type Ref} from 'react'
 import {Upload,FileCheck2,Check,Building2,Files,UsersRound,ClipboardCheck,Clock3} from 'lucide-react'
@@ -79,7 +80,7 @@ export default function BusinessVerificationPanel({exitRef,profileCountry,projec
     <div className="kyb-result-content">
     <div role="status">
       <span aria-hidden="true" className={approved?'kyb-icon approved':'kyb-icon pending'}>
-        {approved?<Check size={34} strokeWidth={2.6}/>:<Clock3 size={32}/>}
+        {approved?<VerifiedMark size={54} label="Business verified"/>:<Clock3 size={32}/>}
       </span>
       <h2 id="kyb-outcome">{approved?'Your business is verified':'Under review'}</h2>
       <p className="kyb-company">{application.companyName}</p>
