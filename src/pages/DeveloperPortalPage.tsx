@@ -44,7 +44,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { CliGuide, OverviewPanel, ComingSoonProducts, type PortalSection } from '../developer/PortalPanels'
 import { usePrivy } from '@privy-io/react-auth'
-import { ArrowRight, Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, UsersRound, UserRound, Webhook } from 'lucide-react'
+import { ArrowRight, Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, LogOut, Plus, RotateCw, UsersRound, UserRound, Webhook } from 'lucide-react'
 import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
 import PocketSelect from '../pocket/components/PocketSelect'
 import { cn, copyToClipboard } from '../lib/utils'
@@ -444,21 +444,13 @@ export default function DeveloperPortalPage() {
 
   if (!authenticated) {
     return (
-      <main className="mx-auto flex min-h-[calc(100dvh-7rem)] max-w-6xl items-center px-4 py-12">
-        <section className="grid w-full overflow-hidden rounded-[2rem] border border-gray-200 bg-white shadow-[0_32px_100px_rgba(15,23,42,.12)] dark:border-white/10 dark:bg-[#101114] lg:grid-cols-[1.05fr_.95fr]">
-          <div className="bg-[#050609] p-7 text-white sm:p-10 lg:p-12">
-            <Link to="/" className="text-sm font-semibold text-white/60 transition hover:text-white">Hash PayLink</Link>
-            <p className="mt-16 text-xs font-bold uppercase tracking-[0.24em] text-blue-300">Developer platform</p>
-            <h1 className="mt-4 max-w-lg text-4xl font-semibold leading-[1.2] tracking-normal sm:text-5xl">One API for payments your users understand.</h1>
-            <p className="mt-5 max-w-lg text-sm leading-6 text-white/55">Configure settlement once. Create secure hosted checkouts from your backend and verify every payment before fulfillment.</p>
+      <main id="developer-content" tabIndex={-1} className="developer-signin mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-md items-center px-5 py-8">
+        <section className="w-full min-w-0">
+          <div className="signin-intro">
+            <h1 className="text-3xl font-semibold tracking-tight">{params.get('continueOnPhone')==='1'?'Continue verification':'Sign in to Hash PayLink'}</h1>
+            <p className="mt-3 text-sm leading-6 text-gray-600 dark:text-gray-300">{params.get('continueOnPhone')==='1'?'Use the same email address you used on your computer to continue your identity check.':'Manage your apps, payments and API keys in the developer dashboard.'}</p>
           </div>
-          <div className="flex flex-col justify-center p-7 sm:p-10 lg:p-12">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-400/10 dark:text-blue-300"><KeyRound className="h-5 w-5" /></span>
-            <h2 className="mt-5 text-2xl font-semibold leading-[1.3] tracking-normal text-gray-950 dark:text-white">{params.get('continueOnPhone')==='1'?'Continue verification':'Build with Hash PayLink'}</h2>
-            <p className="mt-2 text-sm leading-6 text-gray-500 dark:text-gray-400">{params.get('continueOnPhone')==='1'?'Sign in with the same account you used on your computer to continue your identity check.':'Sign in to configure your products, connect your backend and track project events.'}</p>
-            <div className="mt-7"><PocketEmailLogin context="developer" /></div>
-            <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-gray-400"><Lock className="h-3 w-3" /> Keep API keys on your backend.</p>
-          </div>
+          <div className="mt-7"><PocketEmailLogin context="developer" /></div>
         </section>
       </main>
     )
@@ -583,7 +575,7 @@ export default function DeveloperPortalPage() {
               {active && draft?.id===active.id && (tab==='setup'||tab==='products') && <><SetupPanel payments={tab==='products'} onNavigate={setTab} key={active.id+tab} dirty={editableProjectState(draft)!==editableProjectState(active)} saving={projectSaving} onWalletsReady={setReceivingWallets} onWalletBusy={setBusy} error={error} notice={notice} receivingWallets={receivingWallets} draft={draft} setDraft={setDraft} institutions={institutions} institutionsLoading={institutionsLoading} busy={busy} onSave={() => void saveProject()} />{tab==='setup'&&<>
                 <button className="mt-6 min-h-11 text-sm font-medium text-blue-600 dark:text-blue-300" onClick={()=>void setTab('overview')}>View setup checklist</button>
                 <RemoveAppPanel key={active.id+':remove'} projectId={active.id} name={active.name} dirty={hasUnsavedChanges()} onBusy={setBusy} onRemoved={appRemoved}/></>}</>}
-              {active && tab === 'keys' && <><button className="mb-4 min-h-11 text-sm font-medium text-blue-600 dark:text-blue-300" onClick={()=>void setTab('quickstart')}>View integration guide</button><KeysPanel project={active} keyNames={keyNames} setKeyNames={setKeyNames} newKey={newKey?.projectId === active.id ? newKey : null} busy={busy} onCreate={createKey} onRevoke={revokeKey} /></>}
+              {active && tab === 'keys' && <><button className="mb-4 min-h-11 text-sm font-medium text-blue-600 dark:text-blue-300" onClick={()=>void setTab('quickstart')}>View integration guide</button><KeysPanel onNavigate={setTab} project={active} keyNames={keyNames} setKeyNames={setKeyNames} newKey={newKey?.projectId === active.id ? newKey : null} busy={busy} onCreate={createKey} onRevoke={revokeKey} /></>}
               {active && draft?.id===active.id && tab === 'webhooks' && <WebhookPanel saving={projectSaving} draft={{ ...active, webhookUrl }} setDraft={value => setWebhookUrl(value.webhookUrl)} newSecret={newWebhookSecret?.projectId === active.id ? newWebhookSecret.value : ''} busy={busy} onSave={() => void saveProject({ ...active, webhookUrl })} onRotate={rotateWebhookSecret} savedUrl={active.webhookUrl} />}
               {active && tab === 'quickstart' && <><QuickstartPanel project={active} /><details className="mt-8 border-t border-gray-200 pt-5 dark:border-white/10"><summary className="cursor-pointer text-sm font-medium">Command-line tools</summary><CliGuide projectId={active.id} /></details><details className="mt-6 text-sm text-gray-500"><summary className="cursor-pointer">Coming soon</summary><ComingSoonProducts/></details></>}
             </>}
@@ -768,7 +760,7 @@ function SetupPanel({ payments,onNavigate,dirty, saving, onWalletsReady, onWalle
   </fieldset>
 }
 
-function KeysPanel({ project, keyNames, setKeyNames, newKey, busy, onCreate, onRevoke }: { project: Project; keyNames: Record<'test' | 'live', string>; setKeyNames: (value: Record<'test' | 'live', string>) => void; newKey: { value: string; environment: 'test' | 'live' } | null; busy: boolean; onCreate: (environment: 'test' | 'live') => void; onRevoke: (id: string) => void }) {
+function KeysPanel({ onNavigate, project, keyNames, setKeyNames, newKey, busy, onCreate, onRevoke }: { onNavigate:(tab:PortalSection)=>void; project: Project; keyNames: Record<'test' | 'live', string>; setKeyNames: (value: Record<'test' | 'live', string>) => void; newKey: { value: string; environment: 'test' | 'live' } | null; busy: boolean; onCreate: (environment: 'test' | 'live') => void; onRevoke: (id: string) => void }) {
   function keyEnvironment(key: Project['keys'][number]): 'test' | 'live' {
     return key.environment ?? (key.prefix.startsWith('hpl_test_') ? 'test' : 'live')
   }
@@ -787,9 +779,14 @@ function KeysPanel({ project, keyNames, setKeyNames, newKey, busy, onCreate, onR
     </section>
   }
 
-  return <div>{!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&!productionVerificationAllows(project) && <p className="mb-5 text-sm text-gray-500">Open the Verification tab to finish setting up live payments.</p>}<PanelHeader eyebrow="Credentials" title="API keys" copy="Keys authenticate your backend for this project. Keep their values in your server secret manager." />
+  return <div><PanelHeader eyebrow="Credentials" title="API keys" copy="Keys authenticate your backend for this project. Keep their values in your server secret manager." />
 
-    {project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments'?<p className="mt-5 text-xs text-gray-500">Marketplace keys require approved access and current identity verification. Seller destinations are registered separately; no ordinary-checkout receiving account is needed.</p>:project.settlementStatus!=='ready'&&<p className="mt-5 text-xs text-amber-600 dark:text-amber-300">Complete and save the active settlement configuration before creating a key.</p>}
+    {!verificationComplete(project)&&project.operationalStatus!=='suspended'&&<p className="mt-4 text-sm text-gray-600 dark:text-gray-300">
+      {project.accountType==='individual'?'Complete Basic verification to create a live key.':project.businessVerification?.status==='submitted'?'Your business verification is under review.':'Verify your business to create a live key.'}{' '}
+      <button type="button" disabled={busy} className="font-medium text-blue-600 underline dark:text-blue-300" onClick={()=>onNavigate('verification')}>{project.businessVerification?.status==='submitted'?'View status':'Continue verification'}</button>
+    </p>}
+    {verificationComplete(project)&&project.operationalStatus!=='suspended'&&!productionVerificationAllows(project)&&!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&<p className="mt-4 text-sm">Live access is unavailable for these payment options. <button type="button" disabled={busy} className="underline" onClick={()=>onNavigate('verification')}>Check verification status</button></p>}
+    {project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments'?<p className="mt-5 text-xs text-gray-500">Marketplace keys require approved access and current identity verification. Seller destinations are registered separately; no ordinary-checkout receiving account is needed.</p>:project.settlementStatus!=='ready'&&<p className="mt-4 text-sm text-gray-600 dark:text-gray-300">Set up a receiving account in <button type="button" disabled={busy} className="font-medium text-blue-600 underline dark:text-blue-300" onClick={()=>onNavigate('products')}>Payment options</button> before creating a live key.</p>}
     {project.operationalStatus === 'suspended' && <p className="mt-5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-200">This project is suspended. {project.suspensionReason || 'Contact Hash PayLink operations before creating new credentials.'}</p>}
     <div className="mt-6 grid gap-4 lg:grid-cols-2">
       {project.keys.some(key => key.environment === 'test') && environmentSection('test', 'Existing test keys', `These legacy test keys cannot execute payments. Create simulation keys in Sandbox. Project mode: ${project.checkoutMode === 'agentic' ? 'agentic x402' : 'human checkout'}.`)}

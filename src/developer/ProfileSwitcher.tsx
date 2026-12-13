@@ -1,6 +1,6 @@
 import VerifiedMark from './VerifiedMark'
 ﻿import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {Building2,UserRound,Plus,X,ChevronDown} from 'lucide-react'
+import {Building2,Contact,Plus,X,ChevronDown} from 'lucide-react'
 import type {BuilderProfile} from '../lib/builderProfiles'
 export default function ProfileSwitcher({apps,profiles,active,disabled,onSelect,onCreate}:{apps?:{id:string;profile:string;name:string;verified?:string}[];profiles:BuilderProfile[];active:BuilderProfile;disabled:boolean;onSelect:(id:string,appId?:string,showApps?:boolean)=>Promise<boolean>;onCreate:(name:string)=>Promise<void>}){
  const [menu,setMenu]=useState(false),[creating,setCreating]=useState(false),[name,setName]=useState(''),[saving,setSaving]=useState(false),[error,setError]=useState('')
@@ -31,8 +31,8 @@ export default function ProfileSwitcher({apps,profiles,active,disabled,onSelect,
  const idle='text-gray-500 hover:text-gray-950 dark:hover:text-white'
  return <div ref={root} className="relative shrink-0" onKeyDown={e=>{if(e.key==='Escape')setMenu(false)}}>
   <div role="group" aria-label="Active profile" className="inline-flex rounded-xl bg-gray-100 p-1 dark:bg-white/5">
-   <button type="button" aria-label="Business profile" aria-expanded={active.type==='business'?menu:undefined} aria-pressed={active.type==='business'} title={active.type==='business'&&!active.needsSetup?active.name:'Business profile'} disabled={disabled||saving} onClick={business} className={button+' '+(active.type==='business'?selected:idle)}><Building2 className="h-4 w-4"/><span className="hidden md:inline">Business</span>{active.type==='business'&&<ChevronDown className="h-3 w-3"/>}</button>
-   <button type="button" aria-label="Personal profile" aria-pressed={active.type==='individual'} title="Personal profile" disabled={disabled||saving} onClick={()=>onSelect('personal')} className={button+' '+(active.type==='individual'?selected:idle)}><UserRound className="h-4 w-4"/><span className="hidden md:inline">Personal</span></button>
+   <button type="button" aria-label="Business profile" aria-expanded={active.type==='business'?menu:undefined} aria-pressed={active.type==='business'} title={active.type==='business'&&!active.needsSetup?active.name:'Business profile'} disabled={disabled||saving} onClick={business} className={button+' '+(active.type==='business'?selected:idle)}><Building2 className="h-4 w-4"/><span className="hidden min-[430px]:inline">Business</span>{active.type==='business'&&<ChevronDown className="h-3 w-3"/>}</button>
+   <button type="button" aria-label="Personal profile" aria-pressed={active.type==='individual'} title="Personal profile" disabled={disabled||saving} onClick={()=>onSelect('personal')} className={button+' '+(active.type==='individual'?selected:idle)}><Contact className="h-4 w-4"/><span className="hidden min-[430px]:inline">Personal</span></button>
   </div>
   {menu&&<div ref={popup} aria-label="Business profiles" className="absolute right-0 top-full z-40 mt-2 max-h-80 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-gray-200 bg-white p-2 shadow-lg dark:border-white/10 dark:bg-[#17181b]">
    <p className="px-3 py-2 text-xs font-medium text-gray-500">Business profiles</p>

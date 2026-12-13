@@ -60,7 +60,7 @@ try{
  await page.getByLabel('Full legal name').fill('Example Builder')
  await page.getByLabel('Country of residence').selectOption('NG')
  await page.getByRole('button',{name:'Continue',exact:true}).click()
- await page.getByText(/We will check for an existing verification/).waitFor()
+ await page.getByText(/Basic verification is enough for your personal account/).waitFor()
  assert.equal((await api()).builderProfiles.find(p=>p.id==='personal').country,'NG')
  await page.goto('http://127.0.0.1:4319/?environment=live&section=home&profile=personal')
  await production.click();await page.getByRole('article').waitFor()

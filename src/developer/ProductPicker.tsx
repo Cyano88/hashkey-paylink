@@ -15,12 +15,12 @@ export default function ProductPicker({category,mode,value,onChange,disabled=fal
             onClick={()=>{if(!isSelectableDeveloperProduct(option.capability))return;const next=selected?value.filter(v=>v!==option.capability):[...value,option.capability];if(next.some(isSelectableDeveloperProduct))onChange(next)}}
             className="disabled:cursor-not-allowed flex min-h-20 w-full items-center gap-3 border-b border-gray-100 p-4 text-left last:border-b-0 hover:bg-gray-50    dark:border-white/10 dark:hover:bg-white/5">
             <span className={'grid h-5 w-5 shrink-0 place-items-center rounded-md border '+(selected?'border-blue-600 bg-blue-600 text-white':'border-gray-300 dark:border-gray-600')}>{selected&&<Check className="h-3 w-3"/>}</span>
-            <span><span className="block text-sm font-semibold">{option.title}{option.capability==='marketplace_payments'&&<span className="ml-2 text-xs font-normal text-gray-500">Early access</span>}</span><span className="mt-1 block text-xs leading-5 text-gray-500">{option.capability==='marketplace_payments'?'Request approval in the Marketplace tab after creating your app.':option.detail}</span></span>
+            <span><span className="block text-sm font-semibold">{option.title}{option.capability==='marketplace_payments'&&<span className="ml-2 text-xs font-normal text-gray-500">Early access</span>}</span><span className="mt-1 block text-xs leading-5 text-gray-500">{option.capability==='marketplace_payments'?'Request approval in the Marketplace tab.':option.detail}</span></span>
           </button>
         })}</div>
       </fieldset>
     })}
     {value.some(capability=>!isSelectableDeveloperProduct(capability)) && <p className="pt-4 text-xs leading-5 text-gray-500">Existing legacy product settings are preserved.</p>}
-    {!compact&&<p className="pt-4 text-xs leading-5 text-gray-500">Keep at least one product selected. For Marketplace Payments, save your app and request whitelist review from Products.</p>}
+    {!compact&&<p className="pt-4 text-xs leading-5 text-gray-500">Keep at least one payment option selected.</p>}
   </div>
 }

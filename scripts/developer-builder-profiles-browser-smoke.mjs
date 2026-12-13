@@ -67,7 +67,8 @@ try{
  await production.click();await page.getByRole('heading',{name:'Personal sandbox payment',exact:true}).waitFor()
  await page.getByRole('button',{name:'Create sandbox key',exact:true}).click()
  await page.getByText('Copy this key now. It will not be shown again.',{exact:true}).waitFor()
- await company.click();await page.getByRole('button',{name:'Create test payment',exact:true}).waitFor()
+ await company.click();await page.waitForURL(url=>url.searchParams.get('profile')?.startsWith('business_'))
+ await page.getByRole('button',{name:'Create test payment',exact:true}).waitFor()
  assert.equal(await page.getByText('Copy this key now. It will not be shown again.',{exact:true}).count(),0)
  for(const width of [320,390,640,768,1440])for(const dark of [false,true]){
   await page.setViewportSize({width,height:960});await page.evaluate(d=>{document.documentElement.classList.toggle('dark',d);scrollTo(0,0)},dark)
