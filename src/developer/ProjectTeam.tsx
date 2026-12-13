@@ -36,23 +36,48 @@ export default function ProjectTeam({appId}:{appId?:string}) {
   link.searchParams.set('section','team')
   link.searchParams.set('environment','live')
 
-  async function request(path:string,body?:object) {
+  async function request(path:string,body?:object,signal?:AbortSignal) {
     const token = await getAccessToken()
     if (!token) throw Error('Sign in to view your team.')
-    const response = await fetch('/api/developer-projects'+path,{
-      method:body?'POST':'GET',
-      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-      body:body?JSON.stringify(body):undefined, cache:'no-store',signal:AbortSignal.timeout(20000)
-    })
-    const result = await response.json().catch(()=>null)
-    if (!response.ok || !result?.ok) throw Error(result?.error || 'Could not load your team. Try again.')
-    return result
+    const directory=!body&&path==='?resource=team'
+    const delays=[900,2400]
+    for(let attempt=0;;attempt++){
+      signal?.throwIfAborted()
+      const timeout=AbortSignal.timeout(20000)
+      let response:Response|undefined
+      let result
+      try {
+        response=await fetch('/api/developer-projects'+path,{
+          method:body?'POST':'GET',
+          headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+          body:body?JSON.stringify(body):undefined,cache:'no-store',
+          signal:signal?AbortSignal.any([signal,timeout]):timeout
+        })
+        result=await response.json().catch(()=>null)
+      }catch{
+        signal?.throwIfAborted()
+      }
+      if(response?.ok&&result?.ok&&(!directory||Array.isArray(result.projects)))return result
+      const status=response?.status
+      if(status===401)throw Error('Sign in again to view your team.')
+      if(status===403)throw Error('You do not have access to this team. Check the account and app you selected.')
+      if(status===429)throw Error('Too many requests. Wait a minute, then try again.')
+      // A write may already have succeeded even if its response was lost.
+      const temporary=!response||response.status>=500||status===408||(response.ok&&!result)
+      if(directory&&temporary&&attempt<delays.length&&!timeout.aborted){
+        await new Promise(resolve=>setTimeout(resolve,delays[attempt]))
+        continue
+      }
+      if(!temporary&&typeof result?.error==='string')throw Error(result.error)
+      if(body)throw Error('We could not confirm this change. Close this dialog and refresh the team before trying again.')
+      throw Error(directory?'Team members are temporarily unavailable. Check your connection and try again.':'Team payments are temporarily unavailable. Try again shortly.')
+    }
   }
-  async function refresh(action?:string,memberId?:string) {
+  async function refresh(action?:string,memberId?:string,signal?:AbortSignal) {
     const id=++requestId.current
     setBusy(true);setError('');setNotice('');setConfirm('')
     try {
-      const data = action ? await request('',{action,projectId:project.id,memberId,email,role}) : await request('?resource=team')
+      const data = action ? await request('',{action,projectId:project.id,memberId,email,role}) : await request('?resource=team',undefined,signal)
       if(id!==requestId.current)return
       setProjects(appId?data.projects.filter((item:Project)=>item.id===appId):data.projects.filter((item:Project)=>!item.owner))
       if(action==='team-invite'){invite.current?.close();setEmail('');setNotice('Invitation created. Copy the link and share it with the invited person.')}
@@ -61,7 +86,11 @@ export default function ProjectTeam({appId}:{appId?:string}) {
       if(id===requestId.current)setError((reason as Error).message)
     } finally { if(id===requestId.current)setBusy(false) }
   }
-  useEffect(()=>{void refresh();return()=>{requestId.current++}},[])
+  useEffect(()=>{
+    const controller=new AbortController()
+    void refresh(undefined,undefined,controller.signal)
+    return()=>{requestId.current++;controller.abort()}
+  },[])
   async function loadPayments(next='') {
     const id=++requestId.current
     setBusy(true);setError('')
@@ -91,10 +120,11 @@ export default function ProjectTeam({appId}:{appId?:string}) {
         setSelected(e.target.value);setPayments([]);setCursor('');setConfirm('');setNotice('');setError('');setEmail('');setRole('viewer')
       }}>{projects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
     </header>
-    {busy&&<p role="status" className="mt-5 text-sm">Updating…</p>}
+    {busy&&!project?<div role="status" aria-label="Loading team" className="mx-auto mt-16 h-40 max-w-sm rounded-xl bg-gray-50 dark:bg-white/5"/>:busy&&<p role="status" className="mt-5 text-sm">Updating…</p>}
     {error&&!invite.current?.open&&<div role="alert" className="mt-5 text-sm text-red-600">{error} <button className="underline" onClick={()=>void (canRead?loadPayments():refresh())}>Refresh</button></div>}
     {notice&&<p role="status" className="mt-5 text-sm">{notice}</p>}
-    {!busy&&!project&&!error&&<p className="mt-6">No invitations for this account. Sign in with the email your team invited.</p>}
+    {!busy&&!project&&!error&&appId&&<p role="alert" className="mt-6">This app is no longer listed for your account. Return to Apps and select it again.</p>}
+    {!busy&&!project&&!error&&!appId&&<p className="mt-6">No invitations for this account. Sign in with the email your team invited.</p>}
     {project?.owner&&<>
       {!project.members.length&&<div className="mx-auto flex max-w-sm flex-col items-center px-3 py-16 text-center sm:py-28">
         <span className="rounded-2xl bg-gray-50 p-4 text-gray-500 dark:bg-white/5"><Users size={32}/></span>

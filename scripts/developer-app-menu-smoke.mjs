@@ -25,7 +25,18 @@ try{
  await page.getByText('2',{exact:true}).first().waitFor()
  await tabs.getByRole('button',{name:'Marketplace'}).waitFor()
  assert.equal(await page.getByText(/Some saved networks/).count(),0)
+ await page.evaluate(()=>{
+   const previous=window.fetch
+   window.teamReads=0
+   window.fetch=async(path,options)=>{
+     if(String(path).endsWith('?resource=team')&&++window.teamReads===1)return new Response('Gateway failure',{status:502})
+     return previous(path,options)
+   }
+ })
  await tabs.getByRole('button',{name:'Team'}).click()
+ await page.getByRole('status',{name:'Loading team'}).waitFor()
+ await button('Invite').waitFor()
+ assert.equal(await page.evaluate(()=>window.teamReads),2)
  await button('Invite').click()
  const invite=page.getByRole('dialog',{name:'Invite team member'})
  await invite.getByText('Choose access for Seller demo only.',{exact:true}).waitFor()
