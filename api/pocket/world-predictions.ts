@@ -38,6 +38,9 @@ async function readWorld(url: URL) {
     if(url.origin===orderApi&&url.pathname==='/order'&&[400,422].includes(response.status)&&/amount[_ -]?(?:is[_ -]?)?too[_ -]?small|below (?:the )?minimum (?:trade|order|amount)/i.test(reason)){
       throw Object.assign(Error('This amount is below the current market minimum. Enter a larger amount.'),{status:422,code:'amount_too_small'})
     }
+    if(url.origin===orderApi&&url.pathname==='/order'&&response.status===400&&reason==='route_not_found'){
+      throw Object.assign(Error('There is no quote for this amount right now. Change the amount or choose another market.'),{status:422,code:'route_not_found'})
+    }
     throw Error('World '+url.pathname+' returned HTTP '+response.status+(reason?' ('+reason+')':'')+'.')
   }
   return response.json()

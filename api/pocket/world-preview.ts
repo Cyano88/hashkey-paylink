@@ -147,7 +147,8 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
     const status = Number((e as {status?:number}).status)
     const detail = e instanceof Error ? e.message : 'Unknown preview error'
     console.warn('Pocket World preview failed', detail.replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g,'[address]'))
-    if(status===422&&(e as {code?:string}).code==='amount_too_small')return res.status(422).json({code:'amount_too_small'})
+    const code=(e as {code?:string}).code
+    if(status===422&&(code==='amount_too_small'||code==='route_not_found'))return res.status(422).json({code})
     return res.status([400,401,403,409].includes(status)?status:503).json({error:status===409?'Market closed.':status===400?'Invalid preview.':'Preview unavailable.'})
   }
 }

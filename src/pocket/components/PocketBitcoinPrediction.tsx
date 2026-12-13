@@ -23,7 +23,7 @@ import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 import PocketConfirmationDetails from './PocketConfirmationDetails'
 import {ChevronDown,Loader2} from './PocketIcons'
 
-export class MarketMinimumError extends Error {}
+export class MarketQuoteError extends Error {}
 export class MarketExpiredError extends Error {}
 
 type Observation = {ts:number;percentage:number}
@@ -115,7 +115,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
     }catch(cause){
       if(request.signal.aborted)return
       if(cause instanceof MarketExpiredError||Date.now()>=market.closesAt*1000){setMarket(null);setRotating(true);reload(n=>n+1);return}
-      setError(cause instanceof MarketMinimumError?'This amount is below the current market minimum. Enter a larger amount.':'Pocket could not get a price. Tap Continue to try again while the market is open.')
+      setError(cause instanceof MarketQuoteError?cause.message:'Pocket could not get a price. Tap Continue to try again while the market is open.')
     }
     finally{if(!request.signal.aborted)setLoading(false)}
   }

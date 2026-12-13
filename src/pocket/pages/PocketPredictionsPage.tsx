@@ -2,7 +2,7 @@ import {useCallback,useState} from 'react'
 import {useNavigate,useSearchParams} from 'react-router-dom'
 import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'
-import PocketBitcoinPrediction, {MarketExpiredError, MarketMinimumError} from '../components/PocketBitcoinPrediction'
+import PocketBitcoinPrediction, {MarketExpiredError, MarketQuoteError} from '../components/PocketBitcoinPrediction'
 import usePocketIdentity from '../hooks/usePocketIdentity'
 import usePocketWalletController from '../controllers/usePocketWalletController'
 import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
@@ -41,7 +41,11 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
       signal,cache:'no-store',headers:{authorization:'Bearer '+token},
     })
     if(result.status===409)throw new MarketExpiredError()
-    if(result.status===422&&(await result.json().catch(()=>null))?.code==='amount_too_small')throw new MarketMinimumError()
+    if(result.status===422){
+      const code=(await result.json().catch(()=>null))?.code
+      if(code==='amount_too_small')throw new MarketQuoteError('This amount is below the current market minimum. Enter a larger amount.')
+      if(code==='route_not_found')throw new MarketQuoteError('There is no quote for this amount right now. Change the amount or choose another market.')
+    }
     if(!result.ok)throw Error('Market preview unavailable.')
     const data=await result.json()
     if(typeof data.ticker!=='string')throw Error('Market preview unavailable.')
