@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePrivy } from '@privy-io/react-auth'
 import { UserRound, X, LogOut } from 'lucide-react'
@@ -22,7 +22,7 @@ export default function AccountMenu({onLogout,profileSwitcher,inline}:{inline?:b
     if(!response.ok||!data.ok)throw Error(data.error||'Your profile could not be saved.')
     return {name:data.profile?.name||'',role:data.profile?.role||'',email:data.profile?.email||''}
   }
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!open)return
     dialog.current?.showModal()
     let cancelled=false

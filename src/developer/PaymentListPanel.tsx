@@ -2,7 +2,7 @@ import {AssetMark,HistoryFilter,networkNames} from './AssetMark'
 import {Search,ChevronRight} from 'lucide-react'
 import {MoneyText,MoneyAmount} from '../components/MoneyText'
 import {merchantFeeTotal} from '../lib/merchantPaymentFees'
-import {useEffect,useRef,useState} from 'react'
+import {useLayoutEffect,useRef,useState} from 'react'
 import {usePrivy} from '@privy-io/react-auth'
 import {readActivityResponse} from './activityResponse'
 type Payment={network?:string;merchantFees?:import('../lib/merchantPaymentFees').MerchantPaymentFees;merchantSettlement?:{amount:string;currency:string};recordId:string;product:string;amount:string;asset:string;status:string;note:string;createdAt:string;updatedAt:string;expiresAt?:string;transactions:string[];events:Array<{event:string;occurredAt:string;details:Record<string,string>}>}
@@ -10,7 +10,7 @@ type Page={payments:Payment[];nextCursor:string|null;coverage:string}
 const empty:Page={payments:[],nextCursor:null,coverage:''}
 const labels:Record<string,string>={paid:'Paid',pending:'Pending',expired:'Expired',processing:'Processing',failed:'Failed',refunded:'Refunded',unknown:'Status unavailable'}
 export default function PaymentListPanel({projectId}:{projectId:string}){
- const {getAccessToken,user}=usePrivy(),[page,setPage]=useState<Page>(empty),[loading,setLoading]=useState(false),[error,setError]=useState(''),[reference,setReference]=useState(''),[filter,setFilter]=useState('')
+ const {getAccessToken,user}=usePrivy(),[page,setPage]=useState<Page>(empty),[loading,setLoading]=useState(true),[error,setError]=useState(''),[reference,setReference]=useState(''),[filter,setFilter]=useState('')
  const [network,setNetwork]=useState(''),[asset,setAsset]=useState(''),[status,setStatus]=useState(''),[days,setDays]=useState('')
  const filtered=Boolean(network||asset||status||days)
  const generation=useRef(0)
@@ -47,7 +47,7 @@ export default function PaymentListPanel({projectId}:{projectId:string}){
   }catch(e){if(current===generation.current)setError((e as Error).message)}
   finally{if(current===generation.current)setLoading(false)}
  }
- useEffect(()=>{setPage(empty);void load();return()=>{generation.current++}},[projectId,filter,user?.id,network,asset,status,days]) // eslint-disable-line react-hooks/exhaustive-deps
+ useLayoutEffect(()=>{setPage(empty);void load();return()=>{generation.current++}},[projectId,filter,user?.id,network,asset,status,days]) // eslint-disable-line react-hooks/exhaustive-deps
  function download(){const url=URL.createObjectURL(new Blob([JSON.stringify({projectId,exportedAt:new Date().toISOString(),scope:'loaded_payments',hasMore:Boolean(page.nextCursor),...page},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=projectId+'-payments.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
  return <div className="history-panel">
   <form className="history-controls" onSubmit={e=>{e.preventDefault();if(reference.trim()===filter)void load();else setFilter(reference.trim())}}>

@@ -8,7 +8,26 @@ try{
  await page.goto('http://127.0.0.1:4319/?appDemo&verification&environment=live&section=setup')
  await button('Payment history').waitFor()
  assert.equal(await button('Search payments').count(),0)
+ await page.evaluate(()=>{
+  const original=window.fetch
+  window.emptyFlashed=false
+  new MutationObserver(records=>{
+   if(records.some(record=>[...record.addedNodes].some(node=>node.textContent?.includes('Your payments will appear here.'))))window.emptyFlashed=true
+  }).observe(document.body,{childList:true,subtree:true})
+  window.fetch=async(path,options)=>{
+   if(String(path).includes('resource=payments')){
+    await new Promise(resolve=>{window.releaseHistory=resolve})
+    window.fetch=original
+   }
+   return original(path,options)
+  }
+ })
  await button('Payment history').click()
+ await page.getByRole('status',{name:'Loading payments'}).waitFor()
+ await page.waitForFunction(()=>!!window.releaseHistory)
+ await page.evaluate(()=>window.releaseHistory())
+ await page.locator('summary.payment-line').first().waitFor()
+ assert.equal(await page.evaluate(()=>window.emptyFlashed),false)
  assert.equal(await page.getByLabel('Payment reference',{exact:true}).count(),1)
  await page.locator('summary.payment-line').first().waitFor()
  await page.evaluate(()=>{

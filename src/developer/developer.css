@@ -242,12 +242,13 @@ button.kyb-stage:not(:disabled):hover,.kyb-stage[aria-current] {background:var(-
 .app-state {display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#64748b}
 .app-state:before {content:'';width:7px;height:7px;border-radius:50%;background:#f59e0b}
 .app-state[data-ready=true]:before {background:#10b981}
-.app-metrics {max-width:760px;margin:16px 0 24px}
+.app-metrics {max-width:760px;margin:16px 0 8px}
+.metric-notes {min-height:26px;padding-top:7px}
 .app-metrics dl {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px}
 .app-metrics dl>div {min-width:0;border:1px solid #e5e7eb;border-radius:15px;padding:18px 20px}
 .app-metrics dt,.volume-note {color:#64748b;font-size:13px;font-weight:400}
 .app-metrics dd {margin-top:8px;font-size:22px;line-height:1.4;font-weight:600;letter-spacing:-.025em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.app-metrics .volume-note {font-size:12px;margin-top:9px}
+.app-metrics .volume-note {font-size:12px;line-height:18px}
 .app-summary .app-metrics {border-top:1px solid #94a3b833;padding-top:16px;margin:auto 0 0}
 .app-summary .app-metrics dl>div {border:0;padding:0}
 .app-summary .app-metrics dd {font-size:19px}

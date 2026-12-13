@@ -65,7 +65,9 @@ export default function AppTotals({projectId}:{projectId:string}){
       <div><dt>Total orders</dt><dd>{value?value.orders.toLocaleString():placeholder}</dd></div>
       <div><dt>Paid volume (USD)</dt><dd>{value?value.paidUsd===null?'Unconfirmed':dollars(value.paidUsd):placeholder}</dd></div>
     </dl>
-    {value?.incomplete&&<p className="volume-note">Only confirmed amounts are included.</p>}
-    {failed&&value&&<p className="volume-note">Last known totals. Refresh failed.</p>}
+    <div className="metric-notes">
+      {value?.incomplete&&<p className="volume-note">Only confirmed amounts are included.</p>}
+      {failed&&value&&<p className="volume-note">Last known totals. Refresh failed.</p>}
+    </div>
   </div>
 }
