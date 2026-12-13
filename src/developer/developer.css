@@ -360,3 +360,17 @@ details[open]>.payment-line>svg {transform:rotate(90deg)}
 .dark .developer-signin input[type=email] {background:#17181b;color:#fff;border-color:#ffffff38}
 .dark .developer-signin button[type=submit] {background:#f8fafc;color:#111827}
 .dark .developer-signin [role=alert] {color:#fca5a5}
+.dev-chat-panel {isolation:isolate;overscroll-behavior:contain}
+.dev-chat-head {flex:none;background:linear-gradient(165deg,#36373a,#1e1f22);color:#fff;text-align:center;padding:6px 8px 16px;border-radius:0 0 18px 18px}
+.dev-chat-messages {display:flex;align-items:center;gap:7px;padding:7px 14px;background:#14151880;box-shadow:inset 0 1px 2px #ffffff24;border-radius:24px;font-size:12px;font-weight:600}
+.dev-chat-head h2 {margin-top:5px}
+.dev-chat-panel .pocket-support-input-wrap {border:1px solid #94a3b852;border-radius:18px;background:transparent}
+.dev-chat-panel .pocket-support-input-wrap:focus-within {border-color:#64748b}
+.dev-chat-panel .pocket-support-input {font-size:16px}
+.dev-chat-panel button:focus-visible {outline:2px solid #60a5fa;outline-offset:-2px}
+@media(max-width:600px){
+ .dev-chat-panel {position:fixed;inset:0;width:100%;height:100dvh;border:0;border-radius:0;padding-bottom:env(safe-area-inset-bottom)}
+ .dev-chat-panel:not([hidden])+.dev-chat-launcher {display:none}
+ body:has(.dev-chat-panel:not([hidden])) {overflow:hidden}
+ .dev-chat-head {padding-top:max(6px,env(safe-area-inset-top))}
+}
