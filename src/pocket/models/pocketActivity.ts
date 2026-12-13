@@ -46,7 +46,7 @@ export type PocketActivityRow = {
   merchantId?: string
   contextLabel?: string
   settlementType?: string
-  fiatCurrency?: 'NGN' | 'UGX' | 'KES'
+  fiatCurrency?: 'NGN' | 'UGX' | 'KES' | 'TZS'
   amountNgn?: string
   bridgeSettlementPending?: boolean
   handoffVerified?: boolean
