@@ -348,6 +348,7 @@ details[open]>.payment-line>svg {transform:rotate(90deg)}
 :is(.portal-console,.verification-widget) :is(select,button,a,[role=combobox]):focus-visible {outline:2px solid #2563eb;outline-offset:2px}
 .dark :is(.portal-console,.verification-widget) :is(select,button,a,[role=combobox]):focus-visible {outline-color:#93c5fd}
 @media(forced-colors:active){:is(.portal-console,.verification-widget) select:not([multiple]):not([size]) {appearance:auto;background-image:none}}
+.developer-surface:has(.developer-signin)>header {display:none}
 .developer-signin:focus {outline:none}
 .developer-signin button[type=submit]>span.absolute {background:transparent}
 .dark .developer-signin button[type=submit] .animate-spin {border-color:#11182740;border-top-color:#111827}

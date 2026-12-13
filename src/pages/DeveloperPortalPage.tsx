@@ -145,6 +145,7 @@ export default function DeveloperPortalPage() {
   const verificationDialog=useRef<HTMLDialogElement>(null)
   const saveOnExit=useRef<{save:()=>Promise<boolean>;readonly:boolean}>(null)
   const {theme,toggle}=useTheme()
+
   const [compact,setCompact]=useState(()=>{try{return localStorage.getItem('hashpaylink:compact-menu')==='1'}catch{return false}})
   const [menuOpen,setMenuOpen]=useState(false)
   useEffect(()=>{setMenuOpen(false)},[params])
@@ -444,13 +445,28 @@ export default function DeveloperPortalPage() {
 
   if (!authenticated) {
     return (
-      <main id="developer-content" tabIndex={-1} className="developer-signin mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-md items-center px-5 py-8">
-        <section className="w-full min-w-0">
-          <div className="signin-intro">
-            <h1 className="text-3xl font-semibold tracking-tight">{params.get('continueOnPhone')==='1'?'Continue verification':'Sign in to Hash PayLink'}</h1>
-            <p className="mt-3 text-sm leading-6 text-gray-600 dark:text-gray-300">{params.get('continueOnPhone')==='1'?'Use the same email address you used on your computer to continue your identity check.':'Manage your apps, payments and API keys in the developer dashboard.'}</p>
+      <main id="developer-content" tabIndex={-1} className="developer-signin mx-auto flex min-h-dvh w-full max-w-6xl items-center justify-center px-3 pb-8 pt-16 sm:px-5 sm:pb-16 sm:pt-20">
+        <button type="button" className="absolute right-3 top-2 grid h-11 w-11 place-items-center rounded-full text-gray-600 hover:bg-gray-200 focus-visible:outline-blue-600 dark:text-gray-300 dark:hover:bg-white/10 sm:right-6 sm:top-4" onClick={toggle} aria-label={theme==='dark'?'Switch to light theme':'Switch to dark theme'}>{theme==='dark'?<Sun size={19}/>:<Moon size={19}/>}</button>
+        <section className="relative grid w-full min-w-0 max-w-md overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-sm dark:border-white/10 dark:bg-[#101114] lg:max-w-none lg:grid-cols-[1.05fr_.95fr] lg:rounded-[2rem] lg:shadow-[0_32px_100px_rgba(15,23,42,.12)]">
+          <div className="px-5 pt-5 sm:px-10 sm:pt-8 lg:bg-[#050609] lg:p-12 lg:text-white">
+            <div className="flex min-h-11 items-center gap-2 text-base font-semibold">
+              <img src="/hash-logo-transparent.png" alt="" className="h-8 w-8 object-contain dark:invert lg:invert"/>
+              Hash PayLink
+            </div>
+            <div className="hidden lg:block">
+              <p className="mt-16 text-xs font-bold uppercase tracking-[0.24em] text-blue-300">Developer platform</p>
+              <p className="mt-4 max-w-lg text-5xl font-semibold leading-[1.2] tracking-normal">One API for payments your users understand.</p>
+              <p className="mt-5 max-w-lg text-sm leading-6 text-white/70">Configure settlement once. Create secure hosted checkouts from your backend and verify every payment before fulfillment.</p>
+            </div>
           </div>
-          <div className="mt-7"><PocketEmailLogin context="developer" /></div>
+          <div className="flex min-w-0 flex-col justify-center px-5 pb-8 pt-6 sm:px-10 sm:pb-10 lg:p-12 lg:pt-16">
+            <div className="signin-intro">
+              <span className="mb-5 hidden h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-400/10 dark:text-blue-300 lg:flex"><KeyRound size={20}/></span>
+              <h1 className="text-2xl font-semibold leading-[1.3]">{params.get('continueOnPhone')==='1'?'Continue verification':'Developer sign in'}</h1>
+              <p className="mt-2 text-sm leading-6 text-gray-600 dark:text-gray-300">{params.get('continueOnPhone')==='1'?'Use the same email address you used on your computer to continue your identity check.':'Manage your apps, payments and API keys.'}</p>
+            </div>
+            <div className="mt-6"><PocketEmailLogin context="developer" /></div>
+          </div>
         </section>
       </main>
     )
