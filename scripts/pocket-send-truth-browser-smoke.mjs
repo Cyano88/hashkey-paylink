@@ -46,6 +46,10 @@ try {
   const attempt=await page.evaluate(()=>JSON.parse(localStorage[Object.keys(localStorage).find(k=>k.startsWith('pocket:send-attempt:'))]))
   assert.equal(attempt.state,afterRelay?'submitted':'failed')
   if(afterRelay){
+    const reason=await page.evaluate(()=>window.send.prepare().catch(e=>e.message))
+    assert.match(reason,/already being checked/)
+    await page.waitForFunction(()=>window.send.blockedReference)
+    assert.equal(await page.evaluate(()=>window.send.blockedReference),'send:'+attempt.idempotencyKey)
     await page.evaluate(()=>window.send.withdraw())
     assert.equal(await page.evaluate(()=>window.submissions),1)
   }else assert.match(attempt.error,/Fees changed/)
