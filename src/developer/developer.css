@@ -88,10 +88,10 @@
 .account-notice {display:flex;align-items:center;gap:10px;padding:13px 16px;border:1px solid #dbeafe;background:#f8faff;border-radius:10px;font-size:13px;color:#374151}
 .account-notice>svg {flex-shrink:0;color:#2563eb}
 .account-notice p {flex:1}
-.account-notice button,.account-section-heading button,.directory-card a {display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500}
+.account-notice button,.account-section-heading button {display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500}
 .account-notice button {color:#2563eb;flex-shrink:0}
-.account-setup,.directory-card {padding:24px;border:1px solid #e5e7eb;border-radius:16px}
-.account-setup h2,.account-recent h2,.directory-card h2 {font-size:16px;font-weight:600}
+.account-setup {padding:24px;border:1px solid #e5e7eb;border-radius:16px}
+.account-setup h2,.account-recent h2 {font-size:16px;font-weight:600}
 .account-onboarding-heading,.account-section-heading {display:flex;justify-content:space-between;align-items:center;gap:24px}
 .account-onboarding h2 {font-size:19px;font-weight:600;letter-spacing:-.3px}
 .account-onboarding-heading p {margin-top:7px;font-size:14px;line-height:1.6;color:#6b7280}
@@ -132,12 +132,7 @@
 .account-payment-empty h3 {font-size:14px;font-weight:600}
 .account-payment-empty p {font-size:13px;color:#6b7280;margin-top:8px;line-height:1.6}
 .account-payment-empty button {display:flex;align-items:center;gap:8px;font-size:13px;margin-top:20px}
-.directory-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.directory-card p {font-size:14px;color:#6b7280;line-height:1.6;margin:20px 0;overflow-wrap:anywhere}
-.directory-logo {width:40px;height:40px;display:grid;place-items:center;flex-shrink:0}
-.directory-logo img {max-width:100%;max-height:100%;object-fit:contain}
-.directory-card h2 {overflow-wrap:anywhere}
-.dark .account-setup,.dark .directory-card,.dark .account-payment,.dark .account-checklist>button,.dark .account-payment-table,.dark .account-payment-icon,.dark .account-payment-empty {border-color:rgb(255 255 255/.1)}
+.dark .account-setup,.dark .account-payment,.dark .account-checklist>button,.dark .account-payment-table,.dark .account-payment-icon,.dark .account-payment-empty {border-color:rgb(255 255 255/.1)}
 .dark .portal-console .account-navigation [aria-current="page"],.dark .portal-console .account-navigation button:hover,.dark .portal-console .account-navigation a:hover {background:rgb(255 255 255/.07);color:white}
 .dark .account-notice {border-color:rgb(96 165 250/.15);background:rgb(59 130 246/.04);color:#d1d5db}
 .dark .account-notice button,.dark .account-notice>svg {color:#93c5fd}
@@ -153,7 +148,7 @@
 .dark .account-progress progress::-webkit-progress-bar {background:rgb(255 255 255/.1)}
 @media(max-width:1023px){.portal-console .account-navigation {grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:800px){.account-payment-columns,.account-payment {grid-template-columns:minmax(110px,1fr) minmax(80px,1fr) minmax(80px,.8fr) 15px;gap:10px;padding-left:16px;padding-right:16px}.account-payment-date,.account-payment-columns>span:nth-child(3) {display:none}.account-checklist {gap:10px}.account-checklist>button {padding:20px 15px}.account-progress progress {width:80px}}
-@media(max-width:600px){.account-home {gap:28px}.account-heading {align-items:flex-start;gap:16px}.account-heading h1,.account-home .account-heading h1 {font-size:25px;letter-spacing:-.5px}.account-home .account-heading {flex-wrap:wrap}.account-home .account-heading p {font-size:13px}.account-onboarding-heading {align-items:flex-start;flex-wrap:wrap;gap:12px}.account-onboarding-heading p {font-size:13px}.account-onboarding h2,.account-section-heading h2 {font-size:17px}.account-checklist {grid-template-columns:1fr;gap:10px;margin-top:18px}.account-checklist>button {display:flex;align-items:center;gap:15px;padding:19px 16px}.account-step-icon {margin:0;flex-shrink:0}.account-step-state {position:static;margin-left:auto;flex-shrink:0}.account-checklist p {font-size:12px;margin-top:3px}.account-notice {flex-wrap:wrap;gap:8px;font-size:12px}.account-notice p {flex-basis:calc(100% - 30px)}.account-notice button {margin-left:25px;font-size:12px}.account-setup {padding:20px}.account-payment-columns {display:none}.account-payment {grid-template-columns:minmax(0,1fr) auto 14px;gap:10px;padding:16px;position:relative}.account-payment:first-of-type {border-top:0}.account-payment-icon {display:none}.account-payment-app {grid-column:1;grid-row:2;font-size:11px;max-width:100%}.account-payment-status {grid-column:2;grid-row:1 / span 2;max-width:100px;justify-self:end}.account-payment-arrow {grid-column:3;grid-row:1 / span 2}.account-payment-amount small {display:block;color:#6b7280;font-size:10px;margin-top:4px}.directory-grid {grid-template-columns:1fr}}
+@media(max-width:600px){.account-home {gap:28px}.account-heading {align-items:flex-start;gap:16px}.account-heading h1,.account-home .account-heading h1 {font-size:25px;letter-spacing:-.5px}.account-home .account-heading {flex-wrap:wrap}.account-home .account-heading p {font-size:13px}.account-onboarding-heading {align-items:flex-start;flex-wrap:wrap;gap:12px}.account-onboarding-heading p {font-size:13px}.account-onboarding h2,.account-section-heading h2 {font-size:17px}.account-checklist {grid-template-columns:1fr;gap:10px;margin-top:18px}.account-checklist>button {display:flex;align-items:center;gap:15px;padding:19px 16px}.account-step-icon {margin:0;flex-shrink:0}.account-step-state {position:static;margin-left:auto;flex-shrink:0}.account-checklist p {font-size:12px;margin-top:3px}.account-notice {flex-wrap:wrap;gap:8px;font-size:12px}.account-notice p {flex-basis:calc(100% - 30px)}.account-notice button {margin-left:25px;font-size:12px}.account-setup {padding:20px}.account-payment-columns {display:none}.account-payment {grid-template-columns:minmax(0,1fr) auto 14px;gap:10px;padding:16px;position:relative}.account-payment:first-of-type {border-top:0}.account-payment-icon {display:none}.account-payment-app {grid-column:1;grid-row:2;font-size:11px;max-width:100%}.account-payment-status {grid-column:2;grid-row:1 / span 2;max-width:100px;justify-self:end}.account-payment-arrow {grid-column:3;grid-row:1 / span 2}.account-payment-amount small {display:block;color:#6b7280;font-size:10px;margin-top:4px}}
 
 /* Keep verification actions clear of the fixed support launcher on phones. */
 @media (max-width: 639px) { .verification-actions { padding-right:64px; } }
@@ -268,3 +263,71 @@ button.kyb-stage:not(:disabled):hover,.kyb-stage[aria-current] {background:var(-
 .app-preferences input:focus-visible,.app-preferences textarea:focus-visible {outline:2px solid #3b82f6;outline-offset:1px}
 .dark .app-preferences>section,.dark .app-metrics dl>div {border-color:#ffffff25}
 .dark .app-metrics dt,.dark .app-metrics dd small {color:#a3aec0}
+
+/* The account workspace owns its navigation. Other developer routes keep the shared header. */
+.developer-surface:has(.portal-console)>header {display:none}
+.portal-console {padding:16px;gap:16px;background:#f3f5f8;min-height:100dvh;--line:#e3e8f0;--paper:white;--soft:#f7f9fc;--muted:#586579}
+.dark .portal-console {background:#090a0c;--line:#30343a;--paper:#141518;--soft:#1c2026;--muted:#b3bccb}
+.portal-console>aside,.portal-console>div:not(.verification-widget) {border:1px solid var(--line);background:var(--paper);border-radius:18px}
+.portal-console>aside {top:16px;height:calc(100dvh - 32px);padding:18px 14px}
+.portal-console>aside+div {padding:22px clamp(18px,2.5vw,42px);min-height:calc(100dvh - 32px)}
+.rail-brand,.rail-brand a,.workspace-tools,.lookup,.history-controls,.reference-box,.history-filter button,.icon-stack {display:flex;align-items:center;gap:9px}
+.rail-brand {justify-content:space-between;padding-left:10px;margin-bottom:28px}
+.rail-brand a {font-weight:600;white-space:nowrap}
+.portal-console .rail-brand .menu-fold {margin:0}
+.workspace-tools {margin-bottom:22px;flex-wrap:wrap;row-gap:4px}
+.lookup,.history-filter>button,.reference-box {border:1px solid var(--line);border-radius:10px;font-size:13px;min-height:42px;color:var(--muted);padding:0 12px}
+.lookup {background:var(--soft)}
+.history-controls {flex-wrap:wrap}
+.reference-box {flex:1 1 230px;padding-right:0;min-width:0}
+.reference-box input {min-width:0;flex:1;height:40px;outline:none}
+.reference-box:focus-within {outline:2px solid #3877ed}
+.reference-box button {display:grid;place-items:center;width:42px;height:42px}
+.history-filter {position:relative}
+.history-filter button {min-height:44px;padding:0 11px;font-size:13px;width:100%;text-align:left}
+.history-filter button svg {margin-left:auto}
+.history-filter button:hover,.history-filter button[aria-pressed=true] {background:var(--soft)}
+.history-filter button[aria-pressed=true] {color:#2563eb}
+.dark .history-filter button[aria-pressed=true] {color:#93c5fd}
+.filter-choices {position:absolute;top:calc(100% + 5px);right:0;z-index:12;padding:5px;border-radius:13px;border:1px solid var(--line);background:var(--paper);box-shadow:0 10px 26px #0001;min-width:178px;max-height:280px;overflow:auto}
+.filter-choices button {border-radius:8px}
+.icon-stack {gap:0}
+.icon-stack img {width:17px;height:17px;outline:1px solid var(--paper)}
+.icon-stack span+span {margin-left:-6px}
+.payment-line {display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1.3fr) 1fr 1fr 1fr 18px;gap:14px;align-items:center;font-size:13px;padding-inline:12px;list-style:none;overflow-wrap:anywhere}
+summary.payment-line {cursor:pointer}
+.payment-line::-webkit-details-marker {display:none}
+.payment-line>span:nth-child(2),.payment-line>span:nth-child(3) {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.payment-labels {background:var(--soft);color:var(--muted);padding-block:13px;border-radius:9px}
+.payment-line time {color:var(--muted);font-size:12px}
+details[open]>.payment-line>svg {transform:rotate(90deg)}
+@media(min-width:1024px){
+ .menu-compact .rail-brand a {display:none}
+ .menu-compact .rail-brand {justify-content:center;padding:0}
+}
+@media(max-width:1023px){
+ .portal-console {padding:9px}
+ .portal-console>aside {height:auto;padding:6px 10px;margin-bottom:10px}
+ .portal-console:not(.menu-open)>aside>.rail-brand {display:flex}
+ .rail-brand {margin:0}
+ .portal-console>aside+div {padding:12px 16px;min-height:calc(100dvh - 88px)}
+}
+@media(max-width:1120px){
+ .history-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .reference-box {grid-column:1/-1}
+ .history-filter:nth-child(even) .filter-choices {right:auto;left:0}
+}
+@media(max-width:760px){
+ .workspace-tools {margin-bottom:10px}
+ .lookup span,.payment-labels,.payment-line>svg,.icon-stack {display:none}
+ .payment-line:not(.payment-labels) {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:0}
+ .payment-line>:first-child {grid-column:span 2}
+ .payment-line>:nth-child(3),.payment-line time {text-align:right;justify-content:flex-end}
+ .history-filter button {gap:4px;padding-inline:6px;font-size:12px}
+}
+
+.developer-surface:has(.workspace-loading)>header {display:none}
+@media(max-width:1023px){
+ .portal-console .app-settings-nav {flex-wrap:nowrap;scrollbar-width:thin;margin-bottom:16px}
+ .workspace-loading {grid-template-rows:auto 1fr}
+}

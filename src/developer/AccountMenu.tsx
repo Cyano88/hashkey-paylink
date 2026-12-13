@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { usePrivy } from '@privy-io/react-auth'
 import { UserRound, X, LogOut } from 'lucide-react'
 
-export default function AccountMenu({onLogout,profileSwitcher}:{onLogout:()=>Promise<void>;profileSwitcher?:React.ReactNode}) {
+export default function AccountMenu({onLogout,profileSwitcher,inline}:{inline?:boolean;onLogout:()=>Promise<void>;profileSwitcher?:React.ReactNode}) {
   const {getAccessToken} = usePrivy()
   const dialog = useRef<HTMLDialogElement>(null)
   const [open,setOpen]=useState(false)
@@ -56,6 +56,6 @@ export default function AccountMenu({onLogout,profileSwitcher}:{onLogout:()=>Pro
       </form>}
     </dialog>}
   </div>
-  const target=document.getElementById('developer-account-menu')
+  const target=!inline&&document.getElementById('developer-account-menu')
   return target?createPortal(content,target):content
 }

@@ -14,11 +14,13 @@ export default function AppsPanel({business,apps, onOpen, onCreate, disabled}: {
     Marketplace:available.filter(app=>app.capabilities?.includes('marketplace_payments'))
   }
   const current=category??(groups.Merchant.length?'Merchant':groups.Marketplace.length?'Marketplace':'Merchant')
-  const listed=business?groups[current]:available
+  const [search,setSearch]=useState('')
+  const matches=business?groups[current]:available
+  const listed=matches.filter(app=>(app.name+' '+(app.website||'')).toLowerCase().includes(search.trim().toLowerCase()))
   return <div>
     <header className="flex items-start justify-between gap-4">
       <div><h1 className="text-2xl font-semibold tracking-tight">Apps</h1><p className="mt-2 text-sm text-gray-500">Manage payments for your apps.</p></div>
-      {listed.length > 0 && <button disabled={disabled} onClick={()=>onCreate(!!business&&current==='Marketplace')} className="developer-primary shrink-0 whitespace-nowrap"><Plus className="h-4 w-4"/>Create app</button>}
+      {matches.length > 0 && <button disabled={disabled} onClick={()=>onCreate(!!business&&current==='Marketplace')} className="developer-primary shrink-0 whitespace-nowrap"><Plus className="h-4 w-4"/>Create app</button>}
     </header>
     {business&&<div className="mt-6">
       <nav aria-label="Business app category" className="app-settings-nav">
@@ -27,7 +29,8 @@ export default function AppsPanel({business,apps, onOpen, onCreate, disabled}: {
       <p className="text-sm text-gray-500">{current==='Merchant'?'Collect payments directly from your customers.':'Collect payments for multiple sellers and manage their balances.'}</p>
     </div>}
     {apps.some(app=>app.removal?.status==='closed')&&<label className="mt-6 flex items-center gap-2 text-sm text-gray-500"><input type="checkbox" checked={showClosed} onChange={e=>setShowClosed(e.target.checked)}/>Show closed apps</label>}
-    {!listed.length ? <section className="flex min-h-80 flex-col items-center justify-center text-center">
+    {(apps.length>1||search)&&<input type="search" className="mt-5 min-h-11 w-full border border-gray-200 px-3 text-sm dark:border-white/10" aria-label="Search apps" placeholder="Search by app name or website" value={search} onChange={e=>setSearch(e.target.value)}/>}
+    {!listed.length&&search.trim()?<p className="py-10 text-sm">No matching apps. <button className="underline" onClick={()=>setSearch('')}>Clear search</button></p>:!listed.length ? <section className="flex min-h-80 flex-col items-center justify-center text-center">
       <AppWindow className="h-8 w-8 text-gray-400"/>
       <h2 className="mt-5 text-xl font-semibold">{showClosed?'No closed apps':business?'Create a '+current.toLowerCase()+' app':'Create your first app'}</h2>
       <p className="mt-2 max-w-sm text-sm leading-6 text-gray-500">Accept payments with the Hash PayLink API.</p>

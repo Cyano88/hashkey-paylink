@@ -50,7 +50,7 @@ const rootAppModule = surface === 'pocket' ? import('./pocket/PocketHostApp')
 const RootApp = lazy(() => rootAppModule)
 
 function AppBootFallback() {
-  if (surface === 'developer' || surface === 'admin') return <DeveloperLoadingSkeleton fullPage />
+  if (surface === 'developer' || surface === 'admin') return <DeveloperLoadingSkeleton fullPage workspace={surface === 'developer'} />
   if (isPocketNativeRuntime()) {
     return <PocketBootFallback />
   }

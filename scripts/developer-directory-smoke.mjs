@@ -6,22 +6,11 @@ const handler=createDeveloperProjectsHandler({hasStore:()=>true,read:async()=>st
 async function call(method,body={},query={}){const res={statusCode:200,setHeader(){},status(v){this.statusCode=v;return this},json(v){this.body=v;return this}};await handler({method,body,query,headers:{}},res);return res}
 assert.equal((await call('POST',{action:'create',name:'Example business',checkoutMode:'human',capabilities:['hosted_checkout']})).statusCode,201)
 const profile={action:'directory-profile',projectId:id,enabled:true,introduction:'A software platform for independent sellers.'}
-assert.equal((await call('POST',{...profile,introduction:'short'})).statusCode,400)
-assert.equal((await call('POST',{...profile,introduction:'a'.repeat(241)})).statusCode,400)
-assert.equal((await call('POST',profile)).statusCode,200)
-assert.deepEqual((await call('GET',{}, {resource:'businesses'})).body.businesses,[])
-store.projects[id].businessVerification.status='approved'
-store.projects[id].ownerEmail='PRIVATE-EMAIL';store.projects[id].useCase='PRIVATE-BUSINESS-DESCRIPTION'
-let directory=(await call('GET',{}, {resource:'businesses'})).body.businesses
-assert.equal(directory.length,1)
-assert.deepEqual(Object.keys(directory[0]).sort(),['id','introduction','logo','name','website'])
-assert.equal(JSON.stringify(directory).includes('PRIVATE'),false)
-identity={userId:'stranger',email:'stranger@example.test'}
-assert.equal((await call('POST',profile)).statusCode,404)
-assert.equal((await call('GET',{}, {resource:'businesses'})).body.businesses.length,1)
-store.projects[id].operationalStatus='suspended'
-assert.equal((await call('GET',{}, {resource:'businesses'})).body.businesses.length,0)
-store.projects[id].operationalStatus='active';store.projects[id].directoryProfile.enabled=false
-assert.equal((await call('GET',{}, {resource:'businesses'})).body.businesses.length,0)
-console.log('PASS directory approval, opt-in, suspension, owner isolation, input validation and public projection.')
-
+store.projects[id].directoryProfile={enabled:true,introduction:profile.introduction}
+const before=structuredClone(store)
+const result=await call('GET',{}, {resource:'businesses'})
+assert.equal(result.statusCode,410)
+assert.equal(result.body.businesses,undefined)
+assert.equal((await call('POST',profile)).statusCode,410)
+assert.deepEqual(store,before)
+console.log('PASS retired business directory returns no listings and rejects edits without changing stored records.')

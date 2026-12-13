@@ -50,7 +50,9 @@ export async function listDeveloperPayments(input:Parameters<typeof paymentPageQ
  }))
  const linked=ids.length?await queryDurablePostgres("select record_id as id,event,occurred_at as \"occurredAt\",details from developer_activity_events where project_id=$1 and environment='live' and product='checkout' and record_id=any($2::text[]) order by occurred_at,sequence",[input.projectId,ids]):{rows:[]}
  const payments=rows.map(row=>{const record=funding.get(row.recordId),checkoutId=row.product==='checkout'?row.recordId:record?.checkoutId??row.events.find(e=>e.details.checkoutId)?.details.checkoutId;const combined=row.product==='funding'?{...row,events:[...row.events,...linked.rows.filter(e=>e.id===checkoutId).map(e=>({event:String(e.event),occurredAt:new Date(e.occurredAt).toISOString(),details:e.details as Record<string,string>}))].sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))}:row;const checkout=checkoutId?checkouts.get(checkoutId):undefined
-  const payment=paymentStatus(combined,checkout,record)
+  const route=checkout as (StatusCheckout & {network?:string;paymentOptions?:unknown[];payment?:{network?:string}})|undefined
+  const network=route?.payment?.network || (!route?.paymentOptions?.length || route.paymentOptions.length===1 ? route?.network : undefined)
+  const payment={...paymentStatus(combined,checkout,record),network}
   if(row.product==='checkout' && (isStockCheckoutId(row.recordId)||isBscCheckoutId(row.recordId))){
     const verified=checkout as (StatusCheckout & {notionalUsd?:string;asset?:string})|undefined
     return {...payment,asset:verified?.asset||payment.asset,checkoutUsd:verified?.notionalUsd??null}

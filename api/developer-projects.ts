@@ -441,7 +441,6 @@ function projectPublic(project: DeveloperProject, includeOperations = false) {
     personalKycVerified: project.personalKycVerified === true,
     removal: project.removal ? {status:project.removal.status,at:project.removal.at}:undefined,
     businessVerification: publicVerification(project.businessVerification),
-    directoryProfile: project.directoryProfile,
     name: productDisplayName(project.id, project.name),
     ownerEmail: project.ownerEmail,
     website: project.website,
@@ -696,7 +695,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           }))
           return res.json({ok:true,payments,nextCursor:page.nextCursor})
         }
-        if (resource === 'businesses') return res.json({ok:true,businesses:Object.values(store?.projects??{}).filter(project=>!project.removal&&project.businessVerification?.status==='approved'&&project.operationalStatus!=='suspended'&&project.directoryProfile?.enabled).map(project=>({id:project.id,name:productDisplayName(project.id,project.name),website:project.website,logo:project.brandImageUrl??'',introduction:project.directoryProfile!.introduction})).sort((a,b)=>a.name.localeCompare(b.name))})
+        if (resource === 'businesses') return res.status(410).json({ok:false,error:'Business directory retired.'})
         if(resource==='marketplace-balances'){
           const project=findOwnedProject(store,clean(req.query?.projectId,80),identity.userId)
           if(!project)return res.status(404).json({ok:false,error:'Project not found.'})
@@ -716,7 +715,17 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
               : undefined)})
           }
           if(resource==='payments' && req.query?.environment && req.query.environment!=='live')return res.status(400).json({ok:false,error:'Payments are available in the live environment only.'})
-          if(resource==='payments')return res.json({ok:true,...await listDeveloperPayments({projectId:project.id,cursor:req.query?.cursor?String(req.query.cursor):undefined,recordId:req.query?.recordId?String(req.query.recordId):undefined,limit:req.query?.limit?Number(req.query.limit):50})})
+          if(resource==='payments'){
+            const {network,asset,status,since}=req.query??{}
+            if([network,asset,status].some(v=>v!==undefined&&(typeof v!=='string'||!/^[a-z0-9_-]{1,32}$/i.test(v)))||
+               (since!==undefined&&(typeof since!=='string'||!Number.isFinite(Date.parse(since)))))return res.status(400).json({ok:false,error:'Invalid payment filter.'})
+            const page=await listDeveloperPayments({projectId:project.id,cursor:req.query?.cursor?String(req.query.cursor):undefined,recordId:req.query?.recordId?String(req.query.recordId):undefined,limit:req.query?.limit?Number(req.query.limit):50})
+            // Filter after verified status resolution. Continue with the raw cursor even on sparse pages.
+            const payments=page.payments.filter(p=>
+              (!network||network===p.network)&&(!asset||asset===p.asset)&&(!status||status===p.status)&&
+              (!since||Date.parse(p.createdAt)>=Date.parse(String(since))))
+            return res.json({ok:true,...page,payments})
+          }
           const environment = req.query?.environment
           if (environment !== 'live' && environment !== 'test') return res.status(400).json({ ok: false, error: 'Choose live or test activity.' })
           const activity = await (dependencies.activity ?? listDeveloperActivity)({projectId:project.id,environment,cursor: req.query?.cursor ? String(req.query.cursor) : undefined,recordId:req.query?.recordId ? String(req.query.recordId) : undefined,limit:req.query?.limit ? Number(req.query.limit) : 50})
@@ -1099,17 +1108,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
       if(currentProject && req.body?.builderProfileId!==undefined && req.body.builderProfileId!==projectBuilderProfileId(currentProject))return res.status(409).json({ok:false,error:'This app belongs to a different profile. Reload it in its original profile.'})
       if (!currentProject) return res.status(404).json({ ok: false, error: 'Developer project not found.' })
 
-      if (req.method === 'POST' && action === 'directory-profile') {
-        const enabled=req.body?.enabled
-        const introduction=clean(req.body?.introduction,241)
-        if(typeof enabled!=='boolean'||introduction.length>240||(enabled&&introduction.length<20)) return res.status(400).json({ok:false,error:'Write a public introduction of 20 to 240 characters.'})
-        const store=await dependencies.mutate(STORE_KEY,current=>{
-          const latest=findOwnedProject(current,projectId,identity.userId)
-          if(!latest) throw Object.assign(new Error('Developer project not found.'),{status:404})
-          return {projects:{...(current?.projects??{}),[projectId]:{...latest,directoryProfile:{enabled,introduction},updatedAt:dependencies.now().toISOString()}}}
-        })
-        return res.json({ok:true,project:projectPublic(store.projects[projectId])})
-      }
+      if (req.method === 'POST' && action === 'directory-profile') return res.status(410).json({ok:false,error:'Business directory retired.'})
 
       if (req.method === 'PUT' && action === 'configure') {
         const name = clean(req.body?.name, 100)
