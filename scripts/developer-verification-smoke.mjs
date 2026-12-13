@@ -14,13 +14,16 @@ async function call(action,extra={},method='POST'){const res={statusCode:200,hea
 assert.equal((await call('create',{name:'Builder app',checkoutMode:'human',capabilities:['hosted_checkout']})).statusCode,201)
 assert.equal(store.projects[projectId].businessVerification.required,true)
 const project=store.projects[projectId];Object.assign(project,{settlementStatus:'ready',website:'https://example.test',useCase:'Example payment product',allowedOrigins:['https://example.test'],networks:['base'],defaultNetwork:'base',recipients:{base:'0x1111111111111111111111111111111111111111'}})
-assert.equal((await call('create-key',{environment:'live'})).statusCode,201)
+assert.equal((await call('create-key',{environment:'live'})).statusCode,409,'New wallet checkout must wait for verification')
 store.projects[projectId].capabilities=['polymarket_funding']
 assert.equal((await call('create-key',{environment:'live'})).statusCode,409)
 store.projects[projectId].capabilities=['hosted_checkout']
 assert.equal((await call('set-builder-country',{profileId:'business_'+projectId,country:'NG'})).statusCode,200)
 const application={companyName:'Example Ltd',tradingName:'Example',phone:'+2348000000000',website:'https://example.test',address:'Example street, Abuja',registrationNumber:'RC123456',country:'NG',description:'Software payment service',attested:true,owners:[{id:ownerId,fullName:'Example Owner',birthDate:'1990-01-01',address:'Example residential address',ownership:'100',pep:false,idType:'Passport',idNumber:'TEST-ID-123',issuingCountry:'NG',bvn:'',nin:'',controlPerson:true,director:true}]}
 assert.equal((await call('verification-save',{application:{...application,country:'US'},revision:project.businessVerification.revision})).statusCode,409)
+// Continue as a fresh business with no pre-existing country.
+countryProfiles=undefined
+delete store.projects[projectId].profileCountry
 let saved=await call('verification-save',{application,revision:0});assert.equal(saved.statusCode,200)
 assert.equal(JSON.stringify(store).includes('TEST-ID-123'),false)
 assert.equal(JSON.parse(openVerification(store.projects[projectId].businessVerification.cipher,secret)).owners[0].director,true)
@@ -31,6 +34,8 @@ for(const slot of ['incorporation','articles','business-address','owner-id:'+own
 for(const slot of ['incorporation','articles','business-address','owner-id:'+ownerId,'owner-address:'+ownerId])assert.throws(()=>validateBusinessSubmission(application,store.projects[projectId].businessVerification.documents.filter(d=>d.slot!==slot)),{status:400})
 assert.deepEqual(store.projects[projectId].businessVerification.documents.map(d=>d.slot).sort(),['articles','business-address','incorporation','owner-address:'+ownerId,'owner-id:'+ownerId])
 assert.equal((await call('verification-submit',{application,revision})).statusCode,200);revision++
+assert.equal(store.projects[projectId].profileCountry,'NG')
+assert.equal((await call('create-key',{environment:'live'})).statusCode,409)
 assert.equal((await call('verification-save',{application,revision})).statusCode,409)
 const documentId=store.projects[projectId].businessVerification.documents[0].id
 identity={userId:'stranger',email:'stranger@example.test'}
@@ -45,6 +50,9 @@ assert.equal((await call('admin-verification-review',{revision,decision:'approve
 assert.equal((await call('admin-verification-review',{revision:revision-1,decision:'approved',checksComplete:true,smileReference:'SMARTCHECK-123'})).statusCode,409)
 assert.equal((await call('admin-verification-review',{revision,decision:'approved',checksComplete:true,smileReference:'SMARTCHECK-123'})).statusCode,200);revision++
 identity={userId:'builder',email:'builder@example.test'}
+const linked=(await call('',{},'GET')).body.builderProfiles.find(item=>item.id==='business_'+projectId)
+assert.equal(linked.country,'NG')
+assert.equal(linked.name,application.companyName)
 const key=await call('create-key',{environment:'live'});assert.equal(key.statusCode,201,key.body?.error)
 assert.ok(developerPolicyFromStore(store,key.body.apiKey,secret))
 identity={userId:'admin',email:'admin@example.test'}
@@ -84,6 +92,8 @@ assert.equal(developerPolicyFromStore(store,key.body.apiKey,secret),null,'saving
 const extra=await call('verification-upload',{revision,slot:'aml',filename:'requested-policy.pdf',bytes:Buffer.from('%PDF-1.7\nsynthetic additional evidence')})
 assert.equal(extra.statusCode,200);revision++
 assert.equal((await call('verification-submit',{application,revision})).statusCode,200);revision++
+assert.equal(store.projects[projectId].profileCountry,'NG')
+assert.equal((await call('create-key',{environment:'live'})).statusCode,409)
 assert.equal(developerPolicyFromStore(store,key.body.apiKey,secret),null,'resubmission must not restore payment access')
 assert.equal((await call('create-key',{environment:'live'})).statusCode,409)
 identity={userId:'admin',email:'admin@example.test'}

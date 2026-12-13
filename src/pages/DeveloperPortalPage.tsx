@@ -5,7 +5,6 @@ import MarketplaceBalancesPanel from '../developer/MarketplaceBalancesPanel'
 import {MARKETPLACE_WITHDRAWAL_MINIMUMS} from '../lib/marketplaceWithdrawalPolicy'
 import MarketplaceAccessRequest from '../developer/MarketplaceAccessRequest'
 import ProjectTeam from '../developer/ProjectTeam'
-import BuilderOnboarding from '../developer/BuilderOnboarding'
 import BuilderCountryPanel from '../developer/BuilderCountryPanel'
 import BankAccountName from '../developer/BankAccountName'
 import EnablePocketWallets from '../developer/EnablePocketWallets'
@@ -15,7 +14,7 @@ import useDiscardChanges from '../developer/useDiscardChanges'
 import ProfileSwitcher from '../developer/ProfileSwitcher'
 import {PERSONAL_PROFILE,builderProfileReady,builderProfilesForProjects,projectBuilderProfileId,type BuilderProfile} from '../lib/builderProfiles'
 import SandboxPanel from '../developer/SandboxPanel'
-import {productionVerificationAllows} from '../lib/developerAccess'
+import {productionVerificationAllows,verificationComplete} from '../lib/developerAccess'
 import BuilderQuickstart from '../developer/BuilderQuickstart'
 import ReceiptEmailSettings from '../developer/ReceiptEmailSettings'
 import {defaultReceiptEmailSettings,type ReceiptEmailSettings as ReceiptEmailPreferences}from'../lib/receiptEmailSettings'
@@ -43,7 +42,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { CliGuide, OverviewPanel, ComingSoonProducts, type PortalSection } from '../developer/PortalPanels'
 import { usePrivy } from '@privy-io/react-auth'
-import { Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, ShieldCheck, UserRound, Webhook } from 'lucide-react'
+import { ArrowRight, Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, Plus, RotateCw, ShieldCheck, UserRound, Webhook } from 'lucide-react'
 import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
 import PocketSelect from '../pocket/components/PocketSelect'
 import { cn, copyToClipboard } from '../lib/utils'
@@ -55,6 +54,7 @@ type Project = {
   builderProfileId?: string
   profileCountry?:string
   accountType?: 'individual'|'business'
+  verificationBeforeLive?:boolean
   personalKycVerified?: boolean
   productionAccess?: boolean
   removal?: {status:'closed'|'deleted';at:string}
@@ -169,15 +169,15 @@ export default function DeveloperPortalPage() {
     if(hasUnsavedChanges()&&!await confirmDiscard())return false
     applyProfileChoice(id);return true
   }
-  async function createBusinessProfile(name:string,profileId?:string,country?:string,onboarding=false) {
+  async function createBusinessProfile(name:string) {
     if(busy)return
     if(hasUnsavedChanges()&&!await confirmDiscard())throw Error('Your current app changes have been kept.')
     const generation=loadGeneration.current
     setBusy(true)
-    try{const data=await api('POST',{action:profileId?'setup-builder-profile':'create-builder-profile',name,profileId,country});if(generation!==loadGeneration.current)return
+    try{const data=await api('POST',{action:'create-builder-profile',name});if(generation!==loadGeneration.current)return
       if(!data.builderProfile)throw Error('Business profile could not be loaded.')
       loadGeneration.current+=1;setLoading(false)
-      setBuilderProfiles(current=>[...current.filter(p=>p.id!==data.builderProfile!.id),data.builderProfile!]);applyProfileChoice(data.builderProfile.id);if(onboarding)setParams({profile:data.builderProfile.id,environment:'test',section:'home'})
+      setBuilderProfiles(current=>[...current.filter(p=>p.id!==data.builderProfile!.id),data.builderProfile!]);applyProfileChoice(data.builderProfile.id)
     }finally{setBusy(false)}
   }
   async function saveProfileCountry(country:string,fullName?:string){
@@ -471,7 +471,6 @@ export default function DeveloperPortalPage() {
     if (!requested || requested.removal || requested.accountType !== 'individual') return <main className="mx-auto max-w-xl px-4 py-16"><h1 className="text-2xl font-semibold">Check your account or verification link</h1><p className="mt-3 text-sm leading-6 text-gray-500">Use the same account as on your computer. If you are already using it, open Personal verification there and create a new phone link.</p><button type="button" onClick={()=>void logout()} className="developer-primary mt-6">Change account</button><Link to="/" className="mt-4 block text-sm font-semibold">Back to dashboard</Link></main>
   }
 
-  if(accountView!=='team'&&!allProjects.length&&!builderProfiles.some(builderProfileReady))return <BuilderOnboarding onSignOut={()=>void logout()} onContinue={async(type,name,country)=>{if(type==='business')await createBusinessProfile(name,undefined,country,true);else{await saveProfileCountry(country,name);setParams({profile:'personal',environment:'test',section:'home'})}}}/>
 
 
   const verificationProject=routeTab==='verification'?active:verificationTarget?.key===locationKey&&verificationTarget.owner===user?.id?projects.find(p=>p.id===verificationTarget.id):undefined
@@ -486,6 +485,7 @@ export default function DeveloperPortalPage() {
       }
       verificationDialog.current?.close()
       setVerificationTarget(null)
+      if(active.accountType==='individual')void loadProjects()
       if(routeTab==='verification')setParams({section:'setup', environment:'live', project:active.id, profile:activeProfile.id},{replace:true})
     }
     const requestExit=()=>{
@@ -506,10 +506,12 @@ export default function DeveloperPortalPage() {
             <button className="developer-primary" disabled={busy} onClick={()=>verificationDialog.current?.close()}>Continue verification</button>
           </div>
         </dialog>
-      {!builderProfileReady(activeProfile) ? <div className="mx-auto max-w-xl">
-        <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={(country,name)=>activeProfile.needsSetup?createBusinessProfile(name||'',activeProfile.id,country):saveProfileCountry(country,activeProfile.type==='individual'?name:undefined)}/>
-      </div> : active.accountType === 'individual'
-        ? <section className="mx-auto max-w-2xl rounded-3xl bg-white p-5 sm:p-10 dark:bg-[#101114]"><PersonalVerificationPanel/></section>
+      {active.accountType === 'individual'
+        ? <section className="mx-auto max-w-2xl rounded-3xl bg-white p-5 sm:p-10 dark:bg-[#101114]">
+          {!builderProfileReady(activeProfile)&&!(active.personalKycVerified&&(!active.verificationBeforeLive||active.profileCountry))&&params.get('continueOnPhone')!=='1'
+            ? <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={saveProfileCountry}/>
+            : <PersonalVerificationPanel/>}
+          </section>
         : <BusinessVerificationPanel exitRef={saveOnExit} key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={()=>{}} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
     </VerificationOverlay>
   }
@@ -557,11 +559,16 @@ export default function DeveloperPortalPage() {
               aria-current={(tab===value)?'page':undefined}><Icon size={16}/>{label}</button>)}
           </nav>
         </>}
-        {accountView!=='team'&&(accountView==='home'||creatingNew||!builderProfileReady(activeProfile)||(!accountView&&tab==='setup'))&&<><p className="mb-4 flex items-center gap-2 text-xs font-medium text-gray-500">{activeProfile.type==='business'?<Building2 size={14}/>:<UserRound size={14}/>}<span>{activeProfile.type==='business'?activeProfile.name+' \u00b7 Business':'Personal profile'}</span></p>
-        <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={(country,name)=>activeProfile.needsSetup?createBusinessProfile(name||'',activeProfile.id,country):saveProfileCountry(country,activeProfile.type==='individual'?name:undefined)}/></>}
+        {!sandbox&&!accountView&&!creatingNew&&active&&!active.removal&&tab==='setup'&&active.verificationBeforeLive&&
+          (active.accountType==='individual'?!active.personalKycVerified||!active.profileCountry:active.businessVerification?.status!=='approved')&&
+          <div className="account-notice mb-6">
+            <ShieldCheck size={17}/>
+            <p>{active.businessVerification?.status==='submitted'?'Your business verification is under review.':active.accountType==='individual'?'Verify your identity to start accepting live payments.':'Complete business verification to start accepting live payments.'}</p>
+            <button disabled={busy} onClick={()=>void setTab('verification')}>{active.businessVerification?.status==='submitted'?'View verification':'Start verification'}<ArrowRight size={14}/></button>
+          </div>}
         <section id="developer-content" tabIndex={-1} className={cn("min-w-0 outline-none",accountView==='home'||tab==='activity'?'max-w-[1120px]':'max-w-4xl')}>
           {accountView==='team'?<ProjectTeam key={user?.id}/>:sandbox ? <SandboxPanel key={(user?.id??'')+':'+activeProfile.id} profileId={activeProfile.id}/> : creatingNew
-            ? !builderProfileReady(activeProfile) ? <p className="text-sm text-gray-500">Complete your profile name and country above to continue creating your app.</p> : <CreateProjectCard profileName={activeProfile.name} form={createForm} setForm={setCreateForm} busy={busy} error={error} onCreate={createProject} onCancel={async () => {if(!hasUnsavedChanges() || await confirmDiscard())setCreatingNew(false)}} embedded />
+            ? <CreateProjectCard profileName={activeProfile.needsSetup?activeProfile.legacyAppName||"Business":activeProfile.name} form={createForm} setForm={setCreateForm} busy={busy} error={error} onCreate={createProject} onCancel={async () => {if(!hasUnsavedChanges() || await confirmDiscard())setCreatingNew(false)}} embedded />
             : accountView==='home' ? <AccountHome key={activeProfile.id} apps={projects} onOpen={selectProject} onCreate={()=>startNewProject()} onApps={openApps}/> : showingApps || !projects.length ? <AppsPanel key={activeProfile.id} business={activeProfile.type==='business'} apps={projects} onOpen={selectProject} onCreate={startNewProject} disabled={busy}/> : active?.removal ? <><h1 className="text-2xl font-semibold">{active.name}</h1><p className="mb-8 mt-2 text-sm text-gray-500">Closed app. Payment history is retained for your records.</p><PaymentActivityPanel key={active.id} projectId={active.id}/></> : <>
               {active && tab==='app-team' && <ProjectTeam appId={active.id} key={active.id}/>}
       {active && tab === 'overview' && <OverviewPanel project={active} onNavigate={setTab} />}
@@ -769,13 +776,13 @@ function KeysPanel({ project, keyNames, setKeyNames, newKey, busy, onCreate, onR
       {newKey?.environment === environment && <SecretReveal label="Copy this key now" value={newKey.value} />}
       <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
         <input className={fieldClass()} value={keyNames[environment]} onChange={event => setKeyNames({ ...keyNames, [environment]: event.target.value })} aria-label={`${title} key name`} placeholder="Key name" />
-        <button type="button" disabled={environment === 'test' || (!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&(!productionVerificationAllows(project)||!needsSettlementRouting(project.capabilities)||project.settlementStatus!=='ready')) || busy || project.operationalStatus === 'suspended' || !keyNames[environment].trim()} onClick={() => onCreate(environment)} className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gray-950 px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-gray-950"><Plus className="h-4 w-4" /> Create API key</button>
+        <button type="button" disabled={environment === 'test' || !verificationComplete(project) || (!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&(!productionVerificationAllows(project)||!needsSettlementRouting(project.capabilities)||project.settlementStatus!=='ready')) || busy || project.operationalStatus === 'suspended' || !keyNames[environment].trim()} onClick={() => onCreate(environment)} className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gray-950 px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-gray-950"><Plus className="h-4 w-4" /> Create API key</button>
       </div>
       <div className="mt-4 space-y-2">{keys.length ? keys.map(key => <div key={key.id} className="flex items-center gap-3 rounded-xl bg-gray-50 px-3 py-3 dark:bg-white/[0.04]"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-gray-600 shadow-sm dark:bg-white/[0.06] dark:text-gray-300"><KeyRound className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{key.name}</p><p className="mt-0.5 font-mono text-xs text-gray-400">{key.prefix}••••</p>{key.scopes && <p className="mt-1 text-xs text-gray-500">Scoped backend key · {key.expiresAt && Date.parse(key.expiresAt) <= Date.now() ? 'Expired' : 'Expires ' + new Date(key.expiresAt!).toLocaleDateString()}</p>}</div>{key.revokedAt ? <span className="text-xs font-semibold text-gray-400">Revoked</span> : <button type="button" disabled={busy} onClick={() => onRevoke(key.id)} className="text-xs font-semibold text-red-500">Revoke</button>}</div>) : <EmptyState icon={KeyRound} text={`No ${environment} keys yet.`} />}</div>
     </section>
   }
 
-  return <div>{!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&!productionVerificationAllows(project) && <p className="mb-5 text-sm text-gray-500">Complete the verification required for this payment option in Settings.</p>}<PanelHeader eyebrow="Credentials" title="API keys" copy="Keys authenticate your backend for this project. Keep their values in your server secret manager." />
+  return <div>{!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&!productionVerificationAllows(project) && <p className="mb-5 text-sm text-gray-500">Open the Verification tab to finish setting up live payments.</p>}<PanelHeader eyebrow="Credentials" title="API keys" copy="Keys authenticate your backend for this project. Keep their values in your server secret manager." />
 
     {project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments'?<p className="mt-5 text-xs text-gray-500">Marketplace keys require approved access and current identity verification. Seller destinations are registered separately; no ordinary-checkout receiving account is needed.</p>:project.settlementStatus!=='ready'&&<p className="mt-5 text-xs text-amber-600 dark:text-amber-300">Complete and save the active settlement configuration before creating a key.</p>}
     {project.operationalStatus === 'suspended' && <p className="mt-5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-200">This project is suspended. {project.suspensionReason || 'Contact Hash PayLink operations before creating new credentials.'}</p>}

@@ -3,7 +3,7 @@ import {marketplaceKeyAccess} from './marketplace/key-access.js'
 import {validBuilderCountry} from '../src/lib/builderCountries.js'
 import {productDisplayName} from '../src/lib/retiredProductPresentation.js'
 import {builderProfilesForProjects,projectBuilderProfileId,validBuilderProfileId,builderProfileReady,type BuilderProfile} from '../src/lib/builderProfiles.js'
-import {productionCapabilities, productionVerificationAllows, type DeveloperAccountType} from '../src/lib/developerAccess.js'
+import {verificationComplete, productionCapabilities, productionVerificationAllows, type DeveloperAccountType} from '../src/lib/developerAccess.js'
 import {createDeveloperSandboxHandler} from './developer-sandbox.js'
 import{normalizeReceiptEmailSettings,defaultReceiptEmailSettings,type ReceiptEmailSettings}from'../src/lib/receiptEmailSettings.js'
 import {developerReceivingWallets} from './developer-receiving-wallets.js'
@@ -21,7 +21,7 @@ import {loadOperationsTeam} from './operations-team-store.js'
 import {operationsRequestPolicy} from './operations-policy.js'
 import {isLocalSettlement,developerSettlementCurrency,ugandaMobileMoneyProviders,type DeveloperSettlementMode} from '../src/lib/developerSettlement.js'
 import {normalizePayoutAccount} from '../src/pocket/lib/pocketFiatCorridors.js'
-import {requirePocketBasicKyc} from './pocket/kyc-level.js'
+import {requirePocketBasicKyc,readPocketKycLevel} from './pocket/kyc-level.js'
 import { authorizeOperations } from './operations-policy.js'
 import { currentXLayerCheckoutConfig, isXLayerCheckoutAsset, normalizeXLayerCheckoutConfig, type XLayerCheckoutConfig } from '../src/lib/xlayerCheckoutConfig.js'
 import { verifyOperationsSection } from './operations-access.js'
@@ -83,6 +83,7 @@ type DeveloperProject = {
   profileCountry?: string
   builderProfileId?: string
   accountType?: DeveloperAccountType
+  verificationBeforeLive?: boolean
   personalKycVerified?: boolean
   receiptEmails?: ReceiptEmailSettings
   removal?: {status:'closed'|'deleted';at:string;by:string}
@@ -194,6 +195,7 @@ type Dependencies = {
   validateWebhook: (url: string) => Promise<void>
   paycrestReady: () => boolean
   listBanks: (currency?: 'NGN' | 'UGX') => Promise<PaycrestInstitution[]>
+  readIdentity?: typeof readPocketKycLevel
   requireLocalPayoutEligibility?: typeof requirePocketBasicKyc
   verifyBank: (input: { institution: string; accountIdentifier: string; currency?: 'NGN' | 'UGX' }) => Promise<string>
   portalSecret: () => string
@@ -308,6 +310,7 @@ async function postPublicWebhook(value: string, payload: string, headers: Record
 }
 
 const defaults: Dependencies = {
+  readIdentity: readPocketKycLevel,
   requireVerification: () => true,
   operationsEnv: () => process.env,
   hasStore: hasRenderDurableStore,
@@ -436,6 +439,7 @@ function projectPublic(project: DeveloperProject, includeOperations = false) {
     profileCountry: project.profileCountry,
     builderProfileId: projectBuilderProfileId(project),
     accountType: project.accountType ?? 'business',
+    verificationBeforeLive: project.verificationBeforeLive,
     productionAccess: productionVerificationAllows(project),
     enabledCapabilities: productionCapabilities(project),
     personalKycVerified: project.personalKycVerified === true,
@@ -643,9 +647,31 @@ function adminProjectIndex(store: DeveloperStore | undefined) {
 }
 
 export function createDeveloperProjectsHandler(dependencies: Dependencies = defaults) {
+  async function personalResult(ownerId:string,projects:DeveloperProject[]){
+    if(!dependencies.readIdentity||!projects.some(p=>p.accountType==='individual'))return undefined
+    return dependencies.readIdentity(ownerId).catch(()=>null)
+  }
+  async function publicWithIdentity(project:DeveloperProject){
+    const result=await personalResult(project.ownerId,[project])
+    return projectPublic(result===undefined?project:{...project,personalKycVerified:result?.level==='basic'||result?.level==='advanced'})
+  }
   async function profilesForOwner(ownerId:string) {
     const [projects,profiles,account]=await Promise.all([dependencies.read(STORE_KEY),dependencies.read('hashpaylink:developer-business-profiles:v1'),dependencies.read('hashpaylink:developer-profiles:v1')])
-    return builderProfilesForProjects(Object.values(projects?.projects??{}).filter(p=>p.ownerId===ownerId),Object.values(profiles?.businessProfiles??{}).filter(p=>p.ownerId===ownerId).map(({ownerId,...profile})=>profile)).map(profile=>profile.id==='personal'&&account?.profiles?.[ownerId]?.name?{...profile,fullName:account.profiles[ownerId].name}:profile)
+    const owned=Object.values(projects?.projects??{}).filter(p=>p.ownerId===ownerId)
+    const saved=Object.values(profiles?.businessProfiles??{}).filter(p=>p.ownerId===ownerId).map(({ownerId,...profile})=>profile)
+    return builderProfilesForProjects(owned,saved).map(profile=>{
+      if(profile.type==='individual')return profile.fullName||!account?.profiles?.[ownerId]?.name?profile:{...profile,fullName:account.profiles[ownerId].name}
+      const apps=owned.filter(p=>!p.removal&&projectBuilderProfileId(p)===profile.id)
+      const approved=apps.find(p=>p.businessVerification?.status==='approved'&&p.businessVerification.cipher)
+      if(approved){
+        try{
+          const application=JSON.parse(openVerification(approved.businessVerification!.cipher!,dependencies.portalSecret()))
+          if(validBuilderCountry(application.country)&&application.companyName&&(!profile.country||profile.country===application.country))
+            return {...profile,name:application.companyName as string,country:application.country,needsSetup:false}
+        }catch{ /* Keep the saved profile available if an older record cannot be read. */ }
+      }
+      return profile
+    })
   }
   async function ownedProfile(ownerId:string,id:unknown) {
     if(!validBuilderProfileId(id))throw Object.assign(Error('Choose a valid profile.'),{status:400})
@@ -739,7 +765,14 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         const selected=req.query?.profileId
         if(selected!==undefined){if(!validBuilderProfileId(selected)||!profiles.some(p=>p.id===selected))return res.status(404).json({ok:false,error:'Profile not found for this account.'})}
         const projects = Object.values(store?.projects ?? {}).filter(project => project.ownerId === identity.userId && project.removal?.status!=='deleted' && (selected===undefined||projectBuilderProfileId(project)===selected))
-        return res.json({ ok: true, projects: projects.map(project => projectPublic(project)),builderProfiles:profiles })
+        const personal=profiles.find(p=>p.type==='individual')
+        const identityCheck=await personalResult(identity.userId,projects)
+        if(personal&&identityCheck?.level&&identityCheck.level!=='none'&&identityCheck.legalName)personal.fullName=identityCheck.legalName
+        return res.json({ok:true,projects:projects.map(project=>{
+          if(project.accountType!=='individual'||!dependencies.readIdentity)return projectPublic(project)
+          const verified=identityCheck?.level==='basic'||identityCheck?.level==='advanced'
+          return projectPublic({...project,personalKycVerified:verified})
+        }),builderProfiles:profiles})
       }
 
       if (req.method !== 'POST' && req.method !== 'PUT') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
@@ -849,12 +882,10 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         const capabilities = requestedCapabilities(req.body?.capabilities, checkoutMode)
         if (!capabilities.length) return res.status(400).json({ ok: false, error: 'Choose at least one API product.' })
         const selectedProfile=req.body?.builderProfileId===undefined?undefined:await ownedProfile(identity.userId,req.body.builderProfileId)
-        if(selectedProfile&&!builderProfileReady(selectedProfile))return res.status(409).json({ok:false,error:'Complete your profile name and country before creating an app.'})
-        if(selectedProfile?.needsSetup)return res.status(409).json({ok:false,error:'Set your business profile name before adding another app.'})
         if(selectedProfile&&req.body?.accountType!==undefined&&req.body.accountType!==selectedProfile.type)return res.status(400).json({ok:false,error:'The app type must match its selected profile.'})
-        if(selectedProfile?.type==='business')await dependencies.mutate('hashpaylink:developer-business-profiles:v1',current=>({projects:{},businessProfiles:{...current?.businessProfiles,[selectedProfile.id]:{...selectedProfile,ownerId:identity.userId}}}))
         const now = dependencies.now().toISOString()
         const project: DeveloperProject = {
+          verificationBeforeLive:dependencies.requireVerification?.() ?? false,
           profileCountry:selectedProfile?.country,
           builderProfileId: selectedProfile?.id,
           accountType: selectedProfile?.type ?? req.body?.accountType ?? 'business',
@@ -871,7 +902,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           operationalStatus: 'active', keys: [], operations: [], webhookDeliveries: [], createdAt: now, updatedAt: now,
         }
         await dependencies.mutate(STORE_KEY, current => ({ projects: { ...(current?.projects ?? {}), [project.id]: project } }))
-        return res.status(201).json({ ok: true, project: projectPublic(project) })
+        return res.status(201).json({ ok: true, project: await publicWithIdentity(project) })
       }
 
       const projectId = clean(req.body?.projectId, 80)
@@ -927,8 +958,9 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         const verification=project.businessVerification??verificationEmpty()
         const now=dependencies.now().toISOString(),actor=identity.userId
         const docs=dependencies.documents??{write:storeBusinessDocument,read:readBusinessDocument,remove:deleteBusinessDocument}
+        let submittedCountry:string|undefined
         const change=async (update:(value:VerificationRecord)=>VerificationRecord)=>{
-          const result=await dependencies.mutate(STORE_KEY,current=>{const latest=current?.projects?.[projectId];if(!latest||latest.ownerId!==project.ownerId)throw Object.assign(Error('App not found.'),{status:404});return {projects:{...current?.projects,[projectId]:{...latest,businessVerification:update(latest.businessVerification??verificationEmpty()),updatedAt:now}}}})
+          const result=await dependencies.mutate(STORE_KEY,current=>{const latest=current?.projects?.[projectId];if(!latest||latest.ownerId!==project.ownerId)throw Object.assign(Error('App not found.'),{status:404});return {projects:{...current?.projects,[projectId]:{...latest,...(submittedCountry?{profileCountry:submittedCountry}:{}),businessVerification:update(latest.businessVerification??verificationEmpty()),updatedAt:now}}}})
           return result.projects[projectId].businessVerification!
         }
         if(action.endsWith('-read')){
@@ -970,6 +1002,10 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           const application=normalizeBusinessApplication(req.body?.application)
           const profile=await ownedProfile(identity.userId,projectBuilderProfileId(project))
           if(profile.country&&application.country!==profile.country)return res.status(409).json({ok:false,error:'Business verification must use the registration country set on this profile.'})
+          if(action==='verification-submit'){
+            if(!validBuilderCountry(application.country))return res.status(400).json({ok:false,error:'Choose a valid registration country.'})
+            submittedCountry=application.country
+          }
           const removedDocuments:typeof verification.documents=[]
           const next=await change(v=>{assertVerificationEditable(v,req.body?.revision);const documents=v.documents.filter(d=>!d.slot.startsWith('owner-')||application.owners.some(o=>d.slot==='owner-id:'+o.id||d.slot==='owner-address:'+o.id));removedDocuments.push(...v.documents.filter(d=>!documents.includes(d)));if(action==='verification-submit')validateBusinessSubmission(application,documents,dependencies.now());return {...v,documents,cipher:sealVerification(JSON.stringify(application),secret),status:action==='verification-submit'?'submitted':'draft',revision:v.revision+1,feedback:action==='verification-submit'?undefined:v.feedback,submittedAt:action==='verification-submit'?now:undefined,history:[...v.history,{action:action==='verification-submit'?'submitted':'draft_saved',actor,at:now,revision:v.revision+1}]}})
           for(const document of removedDocuments)await docs.remove(projectId,document.id).catch(()=>{})
@@ -1238,15 +1274,22 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           }
           return { projects: { ...(current?.projects ?? {}), [projectId]: next } }
         })
-        return res.json({ ok: true, project: projectPublic(store.projects[projectId]) })
+        return res.json({ ok: true, project: await publicWithIdentity(store.projects[projectId]) })
       }
 
       if (req.method === 'POST' && action === 'create-key') {
         const environment = developerEnvironment(req.body?.environment, 'live')
         if (environment === 'test') return res.status(409).json({ ok: false, error: 'Create simulation keys from Sandbox in the dashboard. Production projects do not issue test keys.' })
-        const marketplaceKey=await marketplaceKeyAccess(currentProject)
-        if (!marketplaceKey&&!productionVerificationAllows(currentProject)) return res.status(409).json({ok:false,error:'Complete the verification required for this payment option before creating production keys.'})
-        if (isLocalSettlement(currentProject.settlementMode) && currentProject.accountType === 'individual') await (dependencies.requireLocalPayoutEligibility ?? requirePocketBasicKyc)(identity.userId)
+        const personalCheck=currentProject.verificationBeforeLive&&currentProject.accountType==='individual'
+        if(personalCheck){
+          if(!currentProject.profileCountry)return res.status(409).json({ok:false,error:'Complete personal verification before creating live keys.'})
+          await (dependencies.requireLocalPayoutEligibility ?? requirePocketBasicKyc)(identity.userId)
+        }
+        const checked=personalCheck?{...currentProject,personalKycVerified:true}:currentProject
+        if(!verificationComplete(checked))return res.status(409).json({ok:false,error:'Complete verification before creating live keys.'})
+        const marketplaceKey=await marketplaceKeyAccess(checked)
+        if (!marketplaceKey&&!productionVerificationAllows(checked)) return res.status(409).json({ok:false,error:'Complete the verification required for this payment option before creating production keys.'})
+        if (!personalCheck && isLocalSettlement(currentProject.settlementMode) && currentProject.accountType === 'individual') await (dependencies.requireLocalPayoutEligibility ?? requirePocketBasicKyc)(identity.userId)
         if (currentProject.operationalStatus === 'suspended') {
           return res.status(409).json({ ok: false, error: 'This project is suspended. Contact Hash PayLink operations.' })
         }
@@ -1271,10 +1314,13 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         await dependencies.mutate(STORE_KEY, current => {
           const latest = findOwnedProject(current, projectId, identity.userId)
           if (!latest) throw Object.assign(new Error('Developer project not found.'), { status: 404 })
+          if(latest.accountType!==currentProject.accountType||latest.profileCountry!==currentProject.profileCountry||projectBuilderProfileId(latest)!==projectBuilderProfileId(currentProject))throw Object.assign(Error('App profile changed. Review the app again.'),{status:409})
+          const eligible=personalCheck?{...latest,personalKycVerified:true}:latest
+          if(!verificationComplete(eligible))throw Object.assign(Error('Verification required.'),{status:409})
           if(marketplaceKey&&(latest.accountType!==currentProject.accountType||JSON.stringify(latest.capabilities)!==JSON.stringify(currentProject.capabilities)||JSON.stringify(latest.businessVerification)!==JSON.stringify(currentProject.businessVerification)||latest.operationalStatus!=='active'))throw Object.assign(Error('Marketplace access changed; retry.'),{status:409})
-          if (!marketplaceKey&&(!productionVerificationAllows(latest) || latest.operationalStatus==='suspended' || latest.settlementStatus!=='ready')) throw Object.assign(Error('Production access requires complete setup and any verification required for this payment option.'),{status:409})
+          if (!marketplaceKey&&(!productionVerificationAllows(eligible) || latest.operationalStatus==='suspended' || latest.settlementStatus!=='ready')) throw Object.assign(Error('Production access requires complete setup and any verification required for this payment option.'),{status:409})
           if (latest.keys.filter(item => !item.revokedAt && (!item.expiresAt || Date.parse(item.expiresAt) > dependencies.now().getTime())).length >= 10) throw Object.assign(new Error('Revoke an active API key before creating another.'), { status: 409 })
-          next = { ...latest, keys: retainDeveloperKeys([...latest.keys, key], dependencies.now().getTime()), updatedAt: dependencies.now().toISOString() }
+          next = { ...eligible, keys: retainDeveloperKeys([...latest.keys, key], dependencies.now().getTime()), updatedAt: dependencies.now().toISOString() }
           return { projects: { ...(current?.projects ?? {}), [projectId]: next } }
         })
         if (!next) throw new Error('API key could not be stored.')
