@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {build} from 'esbuild'
+const file=readFileSync('api/ng-pos.ts','utf8')
+const start=file.indexOf("if (action === 'createOfframpOrder')")
+const end=file.indexOf("if (action === 'createBankSendOrder')",start)
+assert(start>0&&end>start)
+const contents=`
+import {reservePocketBankAllowance} from './api/pocket/transfer-allowance'
+import {pocketFiatCurrency} from './src/pocket/lib/pocketFiatCorridors'
+export async function run(test){
+ const action='createOfframpOrder',req={},body={intent_id:'test',refund_address:'wallet',payer_name:'Test',ensure_payable:true}
+ const res={json:x=>x,status:code=>({json:x=>({code,...x})})}, cleanText=(x,y)=>x||y,isAddress=()=>true
+ const source='bank-withdraw',merchant={merchant_id:'m',country:test.country||'NG',encrypted_bank_details:'fixture',source}
+ const intent={merchant_id:'m',source,amount_ngn:test.amount||'1000.00',estimated_amount_usdc:'',source_token:'USDC',expires_at:new Date(Date.now()+120000)}
+ const baseStablecoin=x=>x,readStore=()=>({merchants:{m:merchant},intents:{test:intent}})
+ const getPaycrestPosOrder=()=>test.saved,isPosRetired=()=>false,verifiedPrivyUser=()=>({userId:'test'}),requirePocketBasicKyc=()=>{}
+ const readPocketPaycrestQuote=()=>{test.rates++;return {rate:test.rate,expiresAt:Date.now()+20000,stale:test.stale}},decryptBankDetails=()=>({}),resolvePaycrestInstitutionCode=()=>'fixture'
+ const syncOwnedPosExecution=()=>null,schedulePaycrestOrderReconciliation=()=>{},reconcilePaycrestOrderPayment=async()=>null
+ const createPaycrestOfframpOrder=()=>{test.orders++;return {source,amount_usdc:test.debit}}
+ ${file.slice(start,end)}
+}`
+const stubs={
+ 'render-durable-store.js':'export const readDurableJson=async()=>undefined,mutateDurableJson=()=>{throw Error("unexpected reservation")}',
+ 'kyc-level.js':'export const readPocketKycLevel=async()=>({level:"basic"})',
+ 'spending-limits.js':'export const readPocketBankPayoutLimit=async()=>({maxUsdc:1000})',
+ 'paycrest-pos.js':'export const getDurablePaycrestPosOrders=async()=>[],getPaycrestPosOrder=()=>null'
+}
+const bundle=await build({stdin:{contents,resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'offline',setup(b){
+ b.onResolve({filter:/.*/},a=>{const key=a.path.split('/').at(-1);if(stubs[key])return {namespace:'stub',path:key}})
+ b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stubs[a.path]}))
+}}]})
+const {run}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+const fixture=()=>({orders:0,rates:0,rate:1470,debit:'0.695'})
+const first=fixture()
+assert.equal((await run(first)).ok,true)
+assert.equal(first.orders,1)
+const retry={...fixture(),saved:{source:'bank-withdraw',amount_usdc:'0.695',status:'initiated',valid_until:new Date(Date.now()+180000).toISOString()}}
+assert.equal((await run(retry)).ok,true)
+assert.equal(retry.rates+retry.orders,0)
+const high={...fixture(),rate:10}
+await assert.rejects(run(high),{code:'KYC_ADVANCED_REQUIRED'})
+assert.equal(high.orders,0)
+await assert.rejects(run({...fixture(),debit:'50.000001'}),{code:'KYC_ADVANCED_REQUIRED'})
+await assert.rejects(run({...fixture(),debit:''}),{code:'KYC_LIMIT_UNAVAILABLE'})
+assert.equal((await run({...fixture(),rate:0})).code,503)
+assert.equal((await run({...fixture(),stale:true})).code,503)
+for(const [country,rate,min,below] of [['NG',1472.41,'736.21','736.20'],['KE',128.64,'64.32','64.31'],['UG',4261.01,'2131','2130'],['TZ',2747.06,'1373.53','1373.52']]){
+ const small={...fixture(),country,rate,amount:below}
+ assert.equal((await run(small)).code,'BANK_AMOUNT_BELOW_MINIMUM')
+ assert.equal(small.orders,0)
+ assert.equal((await run({...fixture(),country,rate,amount:min})).ok,true)
+}
+console.log('PASS four local minimum boundaries, stale quotes')
+console.log('PASS direct empty estimate, saved quote reuse, preflight limit, final debit limit, missing debit and unavailable rate. No reservations or network calls.')

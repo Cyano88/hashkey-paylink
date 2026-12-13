@@ -1379,7 +1379,28 @@ export default async function handler(req: Request, res: Response) {
         try{await requirePocketBasicKyc(payerIdentity.userId)}catch(error){if((error as {code?:string}).code==='KYC_BASIC_REQUIRED')throw Object.assign(Error('Complete Basic verification for online and QR purchases.'),{status:403,code:'KYC_PURCHASE_REQUIRED'});throw error}
       }else await requirePocketBasicKyc(payerIdentity.userId)
       if(existing&&['hosted-checkout','ngpos'].includes(existing.source||''))await checkCheckoutBuyerAllowance(payerIdentity.userId,existing,true)
-      else if(intent&&intent.source!=='pos')await reservePocketBankAllowance(payerIdentity.userId,{id:intentId,amount:intent.amount_ngn,currency:pocketFiatCurrency(merchant?.country),usdc:intent.estimated_amount_usdc,token:baseStablecoin(intent.source_token)},true)
+      else if (intent && intent.source !== 'pos') {
+        const currency = pocketFiatCurrency(merchant?.country)
+        let usdc = intent.estimated_amount_usdc
+        if (intent.source === 'bank-withdraw') {
+          // Direct drafts intentionally omit FX. Reuse a saved debit when available.
+          if (existing) usdc = existing.amount_usdc
+          else {
+            const quote = await readPocketPaycrestQuote('0.5', currency, baseStablecoin(intent.source_token))
+            if (quote.stale || quote.expiresAt <= Date.now() || !Number.isFinite(quote.rate) || quote.rate <= 0) {
+              return res.status(503).json({ ok: false, error: 'Bank rates are unavailable. Try again shortly.' })
+            }
+            const scale = currency === 'UGX' ? 1 : 100
+            const minimum = Math.ceil(quote.rate * 0.5 * scale - 1e-9) / scale
+            if (Number(intent.amount_ngn) < minimum) {
+              return res.status(400).json({ ok: false, code: 'BANK_AMOUNT_BELOW_MINIMUM',
+                error: 'Minimum transfer is ' + currency + ' ' + minimum.toLocaleString('en-US') + ' at the current rate.' })
+            }
+            usdc = (Number(intent.amount_ngn) / quote.rate).toFixed(6)
+          }
+        }
+        await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true)
+      }
       if (existing && !ensurePayable) {
         const execution = await syncOwnedPosExecution(existing)
         return res.json({ ok: true, order: existing, payment_execution: execution ? { id: execution.id, state: execution.state } : undefined })
@@ -1426,6 +1447,14 @@ export default async function handler(req: Request, res: Response) {
         memo: payerName.slice(0, 40) || 'Hash PayLink',
         referenceSuffix: existing ? createHash('sha256').update(existing.paycrest_order_id).digest('hex').slice(0, 10) : undefined,
       })
+      // The provider's full debit, including fees, must pass before review.
+      // Only bank-withdraw/authorize reserves the allowance.
+      if (intent.source === 'bank-withdraw') {
+        await reservePocketBankAllowance(payerIdentity.userId, {
+          id: intentId, amount: intent.amount_ngn, currency: pocketFiatCurrency(merchant.country),
+          usdc: order.amount_usdc, token: baseStablecoin(intent.source_token),
+        }, true)
+      }
       if(order.source==='ngpos')await checkCheckoutBuyerAllowance(payerIdentity.userId,order,true)
       schedulePaycrestOrderReconciliation(order.intent_id)
       const execution = await syncOwnedPosExecution(order)
