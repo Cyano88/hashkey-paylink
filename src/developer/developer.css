@@ -374,3 +374,10 @@ details[open]>.payment-line>svg {transform:rotate(90deg)}
  body:has(.dev-chat-panel:not([hidden])) {overflow:hidden}
  .dev-chat-head {padding-top:max(6px,env(safe-area-inset-top))}
 }
+
+.developer-surface dialog.developer-signout::backdrop {
+  background: rgb(15 23 42 / 28%);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+body:has(dialog.developer-signout[open]) { overflow: hidden; }

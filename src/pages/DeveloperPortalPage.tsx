@@ -30,6 +30,7 @@ import RemoveAppPanel from '../developer/RemoveAppPanel'
 import AccountHome from '../developer/AccountHome'
 import BusinessVerificationPanel from '../developer/BusinessVerificationPanel'
 import type {BusinessVerification} from '../developer/verificationTypes'
+import { useDeveloperSignOut } from '../developer/DeveloperSignOut'
 import AccountMenu from '../developer/AccountMenu'
 import AppTotals,{primeTotals} from '../developer/AppTotals'
 import AppsPanel from '../developer/AppsPanel'
@@ -123,7 +124,8 @@ function fieldClass() {
 }
 
 export default function DeveloperPortalPage() {
-  const { ready, authenticated, getAccessToken, logout, user } = usePrivy()
+  const { ready, authenticated, getAccessToken, user } = usePrivy()
+  const logout = useDeveloperSignOut()
   const institutionAccessToken = useRef(getAccessToken)
   institutionAccessToken.current = getAccessToken
   const loadGeneration = useRef(0)

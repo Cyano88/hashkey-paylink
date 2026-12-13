@@ -1,8 +1,10 @@
+import {useDeveloperSignOut} from './DeveloperSignOut'
 import {useRef,useState,type ReactNode} from 'react'
 import {useAcceptTerms,usePrivy} from '@privy-io/react-auth'
 
 export default function DeveloperTermsGate({children}:{children:ReactNode}){
- const {ready,authenticated,user,logout}=usePrivy()
+ const {ready,authenticated,user}=usePrivy()
+ const logout=useDeveloperSignOut()
  if(!ready||!authenticated||!user||user.hasAcceptedTerms)return <>{children}</>
  return <TermsAcceptance key={user.id} onLogout={logout}/>
 }
