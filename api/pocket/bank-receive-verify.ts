@@ -34,7 +34,7 @@ export function createPocketBankVerifyHandler(dependencies: PocketBankVerifyHand
       await dependencies.verifyUser(req)
       if(req.body?.confirm_profile_name===true)return fail(410,'FORBIDDEN','Bank-name enrollment has been retired. Complete identity verification in Pocket.',false)
       if (!isPocketBankVerifyRequest(req.body)) {
-        return fail(400, 'VALIDATION_FAILED', req.body?.currency === 'KES' ? 'Enter the Kenyan bank and account number.' : req.body?.currency === 'UGX' ? 'Enter a valid Uganda mobile money number and provider.' : 'Enter a valid bank and 10-digit account number.', false, 'bankAccount')
+        return fail(400, 'VALIDATION_FAILED', ['TZS','KES'].includes(req.body?.currency) ? 'Check the account or mobile money number and provider.' : req.body?.currency === 'UGX' ? 'Enter a valid Uganda mobile money number and provider.' : 'Enter a valid bank and 10-digit account number.', false, 'bankAccount')
       }
       const data = await dependencies.verifyAccount(req.body)
       if (!isPocketBankVerifyData(data)) {

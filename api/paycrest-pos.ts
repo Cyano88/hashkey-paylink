@@ -26,7 +26,7 @@ export type PaycrestOrderRecord = {
   paycrest_order_id: string
   merchant_id: string
   amount_ngn: string
-  fiat_currency?: 'NGN' | 'UGX' | 'KES'
+  fiat_currency?: 'NGN' | 'UGX' | 'KES' | 'TZS'
   amount_usdc: string // Legacy numeric field; always read together with source_token.
   source_token?: BaseStablecoin
   source_network?: 'base'
@@ -219,7 +219,7 @@ async function persistPaycrestOrder(record: PaycrestOrderRecord, allowReplacemen
   return task
 }
 
-export async function verifyPaycrestAccount(input: { institution: string; accountIdentifier: string; currency?: 'NGN' | 'UGX' | 'KES' }) {
+export async function verifyPaycrestAccount(input: { institution: string; accountIdentifier: string; currency?: 'NGN' | 'UGX' | 'KES' | 'TZS' }) {
   const data = await paycrestFetch<any>('/v2/verify-account', {
     method: 'POST',
     body: JSON.stringify({
@@ -373,7 +373,7 @@ export async function createPaycrestOfframpOrder(input: {
   amountNgn: string
   estimatedAmountUsdc: string
   token?: BaseStablecoin
-  fiatCurrency?: 'NGN' | 'UGX' | 'KES'
+  fiatCurrency?: 'NGN' | 'UGX' | 'KES' | 'TZS'
   bankCode: string
   accountNumber: string
   accountName: string

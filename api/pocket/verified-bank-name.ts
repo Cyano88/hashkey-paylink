@@ -1,3 +1,4 @@
+import { mobilePayout, validPayoutCurrency } from '../../src/pocket/lib/pocketFiatCorridors.js'
 import type { Request } from 'express'
 import { localCurrencyProfileRepository, verifiedPrivyUser, type ProfileRepository, type VerifiedProfileUser } from '../local-currency-profile.js'
 import { verifyNgPosBankAccount } from '../ng-pos.js'
@@ -42,7 +43,7 @@ export async function verifyBankPayoutBeneficiary(
   dependencies: VerifiedBankNameDependencies = defaultDependencies,
 ) {
   const result = await verifyPocketBankAccount(req, body, dependencies)
-  if (result.verification.name_required && (body.currency !== 'UGX' || typeof body.account_name !== 'string' || body.account_name.trim().length < 2 || body.account_name.trim().length > 160 || body.account_name.trim().toUpperCase() === 'OK')) {
+  if (result.verification.name_required && (!validPayoutCurrency(body.currency) || !mobilePayout(body.currency, body.bank_code) || typeof body.account_name !== 'string' || body.account_name.trim().length < 2 || body.account_name.trim().length > 160 || body.account_name.trim().toUpperCase() === 'OK')) {
     throw Object.assign(new Error('Enter the recipient name registered with the mobile money provider.'), { status: 400 })
   }
   return result

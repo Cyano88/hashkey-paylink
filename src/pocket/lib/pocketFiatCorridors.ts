@@ -1,11 +1,34 @@
-export type PocketFiatCurrency = 'NGN' | 'UGX' | 'KES'
-export type PocketFiatCountry = 'NG' | 'UG' | 'KE'
-export const pocketFiatCurrency = (country: unknown): PocketFiatCurrency => country === 'KE' ? 'KES' : country === 'UG' ? 'UGX' : 'NGN'
-export function normalizePayoutAccount(value: unknown, currency: PocketFiatCurrency = 'NGN') {
-  const digits = String(value ?? '').replace(/\D/g, '')
-  if (currency === 'KES') return /^\d{1,32}$/.test(String(value ?? '').trim()) ? String(value).trim() : ''
-  if (currency === 'NGN') return /^\d{10}$/.test(digits) ? digits : ''
-  const international = digits.startsWith('0') ? '256' + digits.slice(1) : digits.length === 9 ? '256' + digits : digits
-  return /^256[37]\d{8}$/.test(international) ? international : ''
+const currencies = {NG:'NGN', UG:'UGX', KE:'KES', TZ:'TZS'} as const
+export type PocketFiatCountry = keyof typeof currencies
+export type PocketFiatCurrency = typeof currencies[PocketFiatCountry]
+export function validPayoutCountry(value: unknown): value is PocketFiatCountry {
+  return typeof value === 'string' && Object.hasOwn(currencies, value)
 }
-export function validPayoutCurrency(value: unknown): value is PocketFiatCurrency { return value === 'NGN' || value === 'UGX' || value === 'KES' }
+export function pocketFiatCurrency(country: unknown): PocketFiatCurrency {
+  return validPayoutCountry(country) ? currencies[country] : 'NGN'
+}
+export function validPayoutCurrency(value: unknown): value is PocketFiatCurrency {
+  return Object.values(currencies).some(currency => currency === value)
+}
+
+const mobilePrefixes: Partial<Record<PocketFiatCurrency, string>> = {
+  UGX:'256', KES:'254', TZS:'255',
+}
+export function mobilePayout(currency: PocketFiatCurrency, code: unknown) {
+  if (currency === 'KES') return code === 'SAFAKEPC' || code === 'AIRTKEPC'
+  if (currency === 'TZS') return code === 'TIGOTZPC' || code === 'AIRTTZPC' || code === 'HALOTZPC'
+  return currency !== 'NGN'
+}
+export function normalizePayoutAccount(value: unknown, currency: PocketFiatCurrency = 'NGN', code?: unknown) {
+  const input = String(value ?? '').trim()
+  if (!/^[+]?[\d -]+$/.test(input)) return ''
+  const digits = input.replace(/\D/g, '')
+  if (currency === 'NGN') return /^\d{10}$/.test(digits) ? digits : ''
+  if (!mobilePayout(currency, code)) return /^\d{1,32}$/.test(input) ? input : ''
+  const prefix = mobilePrefixes[currency]
+  if (!prefix) return ''
+  const local = digits.length === 12 && digits.startsWith(prefix) ? digits.slice(3)
+    : digits.length === 10 && digits.startsWith('0') ? digits.slice(1) : digits
+  if (currency === 'UGX' && !/^[37]/.test(local)) return ''
+  return /^[1-9]\d{8}$/.test(local) ? prefix + local : ''
+}

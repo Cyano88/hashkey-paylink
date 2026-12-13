@@ -298,12 +298,12 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (asset === 'USDT' && !usdtPayoutAllowed({wallet:req.body?.wallet_address,account:req.body?.account_number,bankCode:req.body?.bank_code,amount:req.body?.amount_ngn})) return res.status(503).json({ok:false,error:'USDT bank payouts are not available yet.'})
         const amount = text(req.body?.amount_ngn, 30)
         const walletAddress = text(req.body?.wallet_address, 80)
-        if (req.body?.country !== undefined && !['NG','UG','KE'].includes(req.body.country)) return res.status(400).json({ok:false,error:'Unsupported payout country.'})
-        const country = req.body?.country === 'KE' ? 'KE' : req.body?.country === 'UG' ? 'UG' : 'NG'
+        if (req.body?.country !== undefined && !['NG','UG','KE','TZ'].includes(req.body.country)) return res.status(400).json({ok:false,error:'Unsupported payout country.'})
+        const country = req.body?.country === 'TZ' ? 'TZ' : req.body?.country === 'KE' ? 'KE' : req.body?.country === 'UG' ? 'UG' : 'NG'
         if (asset === 'USDT' && country !== 'NG') return res.status(400).json({ok:false,error:'USDT bank payouts currently support Nigeria only.'})
         const currency = pocketFiatCurrency(country)
         if (req.body?.currency && req.body.currency !== currency) return res.status(400).json({ok:false,error:'Payout currency does not match country.'})
-        const accountNumber = normalizePayoutAccount(req.body?.account_number, currency)
+        const accountNumber = normalizePayoutAccount(req.body?.account_number, currency, req.body?.bank_code)
         if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) return res.status(400).json({ ok: false, error: 'Enter a valid payout amount.' })
         if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) return res.status(400).json({ ok: false, error: 'Open your Base Circle wallet before withdrawing.' })
         if (!accountNumber || !text(req.body?.account_name) || !text(req.body?.bank_code)) return res.status(400).json({ ok: false, error: 'Enter a valid destination bank account.' })
@@ -573,7 +573,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
     } catch (reason) {
       const error = reason as Error & { status?: number;code?:string;remainingNgn?:number;dailyLimitNgn?:number;remainingUsd?:number;dailyLimitUsd?:number }
       const message = /no provider available|provider.*amount|conversion with amount/i.test(error.message || '')
-        ? (req.body?.country === 'KE' ? 'This Kenya shilling amount is unavailable right now. Try another amount.' : req.body?.country === 'UG' ? 'This Uganda shilling amount is unavailable right now. Try another amount.' : 'This Naira amount is unavailable right now. Try another amount.')
+        ? (req.body?.country === 'TZ' ? 'This amount is unavailable in Tanzania. Try a different amount.' : req.body?.country === 'KE' ? 'This Kenya shilling amount is unavailable right now. Try another amount.' : req.body?.country === 'UG' ? 'This Uganda shilling amount is unavailable right now. Try another amount.' : 'This Naira amount is unavailable right now. Try another amount.')
         : error.message || 'Bank payout failed.'
       return res.status(error.status ?? 500).json({ ok: false, error: message,...(error.code?.startsWith('KYC_')?{code:error.code,remainingNgn:error.remainingNgn,dailyLimitNgn:error.dailyLimitNgn,remainingUsd:error.remainingUsd,dailyLimitUsd:error.dailyLimitUsd}:{}) })
     }
