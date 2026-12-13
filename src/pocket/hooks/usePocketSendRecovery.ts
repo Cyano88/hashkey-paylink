@@ -26,6 +26,9 @@ export default function usePocketSendRecovery(input:{authenticated:boolean;email
      if(!valid())return
      try{
       let result:{state:'confirmed'|'submitted';txHash:string|null;transactionId?:string}|undefined
+      // No provider lookup is possible without a reference. Never prompt
+      // for a wallet session or recreate a transfer from this worker.
+      if(!r.txHash&&!r.challengeId)continue
       if(r.network!=='solana'){
        if(r.txHash){const receipt=await EVM_CLIENTS[r.network].getTransactionReceipt({hash:r.txHash as `0x${string}`});if(!valid())return;updateSendAttempt(owner,r.idempotencyKey,{state:receipt.status==='success'?'confirmed':'failed',error:receipt.status==='success'?'':'Transfer reverted.'});changed=true;continue}
        const session=activePocketEvmSession(owner,r.network,r.sourceAddress) ?? await connectFreshEvmSession(owner,r.network,r.sourceAddress,current.current.getAccessToken).catch(()=>null)

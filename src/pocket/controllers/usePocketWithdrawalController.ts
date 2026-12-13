@@ -4,7 +4,7 @@ import { readCirclePaymentFeeQuote, type CirclePaymentFeeQuote } from '../../lib
 import { readSolanaPaymentQuote, sendQuotedSolanaPayment, readSolanaRelayStatus } from '../../lib/solanaPaymentFees'
 import { reconcileCircleSolanaTransfer, sendCircleSolanaTransfer } from '../../lib/circleSolanaEmailWallet'
 import { executePocketEvmTransfer } from '../api/pocketEvmTransferClient'
-import { claimSendAttempt, releaseSendAttempt, readSendAttempts, saveSendAttempt, updateSendAttempt, migrateLegacySends, POCKET_SENDS_UPDATED, sendOwner, type PocketSendAttempt } from '../lib/pocketSendAttempts'
+import { sendFailureHint, claimSendAttempt, releaseSendAttempt, readSendAttempts, saveSendAttempt, updateSendAttempt, migrateLegacySends, POCKET_SENDS_UPDATED, sendOwner, type PocketSendAttempt } from '../lib/pocketSendAttempts'
 import { registerPocketPaymentPreparer } from '../lib/pocketPaymentApproval'
 import type { PocketNetwork } from '../lib/pocketSchemas'
 import type { CirclePocketWallet } from '../models/pocketWallet'
@@ -198,15 +198,22 @@ export default function usePocketWithdrawalController({
       claimed=claimSendAttempt(owner,operation.idempotencyKey)
       if(!claimed){setStatus('submitted');setSubmissionReference(operation.challengeId||operation.idempotencyKey);return false}
       saveSendAttempt(operation)
+      const stopIfLeft=()=>{
+        if(visible())return false
+        if(!recoveredAttempt && operationContext==='send' && !submissionStarted){
+          publish({state:'failed',error:'Transfer cancelled before approval.'})
+        }
+        return true
+      }
       const accessToken=await getAccessToken()
-      if(!visible())return false
+      if(stopIfLeft())return false
       if(!accessToken)throw Error('Sign in again to continue.')
       const onChallenge=(ids:{challengeId:string;transactionId:string})=>{publish({...ids,state:'submitted'});if(visible())setSubmissionReference(ids.challengeId)}
       const onAccepted=(ids:{challengeId:string;transactionId:string})=>publish({...ids,state:'accepted'})
       let result:{state:'confirmed'|'submitted';txHash:string|null}
       if(network==='solana'){
         const session=await getSolanaSession(selectedWallet.address)
-        if(!visible())return false
+        if(stopIfLeft())return false
         if(existing?.challengeId?.startsWith('relay:')) {
           const hash=existing.challengeId.slice('relay:'.length)
           const confirmed=await readSolanaRelayStatus(hash,accessToken,undefined,session.wallet.address)
@@ -214,12 +221,15 @@ export default function usePocketWithdrawalController({
         }
         else if(existing?.challengeId)result=await reconcileCircleSolanaTransfer({accessToken,session,challengeId:existing.challengeId,transactionId:existing.transactionId,timeoutMs:30_000})
         else {
-          const feeQuoteToken=acceptedFeeToken();saveSendAttempt(operation);submissionStarted=true
-          result=chargeFees?await sendQuotedSolanaPayment({asset,session,recipient,amount:amount.trim(),feeQuoteToken:feeQuoteToken!,accessToken,onChallenge}):await sendCircleSolanaTransfer({asset,session,recipient,amount:amount.trim(),idempotencyKey:operation.idempotencyKey,onChallenge,onAccepted})
+          const feeQuoteToken=acceptedFeeToken();saveSendAttempt(operation)
+          // Quoted Solana sends sign locally. The callback persists the relay
+          // signature before the first broadcast. Direct Circle sends differ.
+          submissionStarted=!chargeFees
+          result=chargeFees?await sendQuotedSolanaPayment({asset,session,recipient,amount:amount.trim(),feeQuoteToken:feeQuoteToken!,accessToken,onChallenge:ids=>{onChallenge(ids);submissionStarted=true}}):await sendCircleSolanaTransfer({asset,session,recipient,amount:amount.trim(),idempotencyKey:operation.idempotencyKey,onChallenge,onAccepted})
         }
       }else{
         const session=await getEvmSession(network,selectedWallet.address)
-        if(!visible())return false
+        if(stopIfLeft())return false
         if(existing?.challengeId)result=await resumeCircleEvmEmailWithdraw({session,challengeId:existing.challengeId,transactionId:existing.transactionId,timeoutMs:30_000})
         else{
           const feeQuoteToken=acceptedFeeToken();saveSendAttempt(operation);submissionStarted=true
@@ -243,11 +253,15 @@ export default function usePocketWithdrawalController({
       const rejectedBeforeChallenge=failure?.submissionRejected===true&&!recoveredAttempt&&!operation?.challengeId&&!operation?.transactionId&&!operation?.txHash
       const terminal=rejectedBeforeChallenge||failure?.terminalFailure===true||(!recoveredAttempt&&(failure?.code===4001||/reverted on-chain|user (rejected|cancelled)|user denied/i.test(sendError(reason, asset))))
       const unknown=Boolean(operation&&(recoveredAttempt||submissionStarted||operation.challengeId||operation.state==='accepted'||operation.txHash))&&!terminal
-      if(operation)publish({state:unknown?(operation.challengeId?'submitted':'preparing'):'failed',error:sendError(reason, asset),...(failure?.txHash?{txHash:failure.txHash}:{})})
+      const message=sendError(reason, asset)
+      const directFailure=operation && operationContext==='send' && chargeFees && !unknown && !operation.challengeId && !operation.transactionId && !operation.txHash && !/wallet session needs to be reconnected/i.test(message)
+      const failureText=directFailure ? sendFailureHint(message) : message
+      if(visible()&&directFailure)setFeeQuote(null)
+      if(operation)publish({state:unknown?(operation.challengeId?'submitted':'preparing'):'failed',error:failureText,...(failure?.txHash?{txHash:failure.txHash}:{})})
       if(operation?.state==='confirmed'){if(visible()){setTxHash(operation.txHash);setStatus('successful');setError('')}return true}
       if(operation?.state==='failed'){if(visible()){setTxHash(operation.txHash);setStatus('idle');setError(operation.error||'Transfer failed.')}return false}
       if(unknown&&visible()&&operationContext==='send'){onActivity('Transfer awaiting confirmation');onTracked?.()}
-      if(visible()){setStatus(unknown?'submitted':'idle');setError(unknown?'':sendError(reason, asset));if(failure?.txHash)setTxHash(failure.txHash);if(/quote|fees changed/i.test(sendError(reason, asset)))setFeeQuote(null)}
+      if(visible()){setStatus(unknown?'submitted':'idle');setError(unknown?'':failureText);if(failure?.txHash)setTxHash(failure.txHash);if(/quote|fees changed/i.test(sendError(reason, asset)))setFeeQuote(null)}
       return false
     }finally{if(claimed&&operation)releaseSendAttempt(owner,operation.idempotencyKey);running.current=false;if(visible())setPending(false)}
   },[asset,owner,address,allowLegacyOperation,amount,balance,chargeFees,feeQuote,getAccessToken,clearExternalError,ensureWallet,getEvmSession,getSolanaSession,network,onActivity,onTracked,operationContext,refreshBalances,wallet])

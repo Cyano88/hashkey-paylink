@@ -19,3 +19,18 @@ for(const [id,patch,expected] of [['policy',{},'failed'],['timeout',{error:'Resp
  assert.equal(readSendAttempts('repair@test',storage).find(r=>r.idempotencyKey===id).state,expected);
 }
 console.log('PASS explicit pre-challenge policy rejection repairs to failed; timeout and known transaction evidence remain intact.');
+for(const [id,patch,expected] of [
+ ['unsigned',{},'failed'],['unknown',{error:'Failed to fetch'},'preparing'],
+ ['challenge',{challengeId:'relay:x'},'preparing'],['transaction',{transactionId:'x'},'preparing'],
+ ['hash',{txHash:'x'},'preparing'],['request',{context:'request:1'},'preparing'],
+ ['base',{network:'base'},'preparing'],['signed',{},'preparing']
+]){
+ if(id==='signed')storage.setItem('pocket:solana-relay:pending:'+base.sourceAddress,'{}')
+ saveSendAttempt({...base,network:'solana',owner:'sol@test',idempotencyKey:id,state:'preparing',challengeId:'',transactionId:'',error:'Network fees changed. Review the refreshed quote.',...patch},storage)
+ const attempts=readSendAttempts('sol@test',storage)
+ assert.equal(attempts.find(r=>r.idempotencyKey===id).state,expected,id)
+ const failed=mergeSendActivity([],attempts).find(r=>r.eventId==='send:unsigned')
+ assert.equal(failed.paycrestStatus,'failed')
+ assert.match(failed.failureReason,/Fees changed/)
+}
+console.log('PASS rejected Solana preparation repaired without changing ambiguous, signed or unrelated transfers')
