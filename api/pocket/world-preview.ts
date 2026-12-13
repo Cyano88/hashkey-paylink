@@ -66,7 +66,7 @@ export async function worldPreview(query: Request['query']) {
         openingBalance+=credit
         walletPaysFee=false
       }
-      const estimate=await rpc.simulateTransaction(simulation,{sigVerify:false,replaceRecentBlockhash:false,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:[wallet!.toBase58(),account.toBase58()]}})
+      const estimate=await rpc.simulateTransaction(simulation,{sigVerify:false,replaceRecentBlockhash:true,commitment:'confirmed',minContextSlot:before.context.slot,accounts:{encoding:'base64',addresses:[wallet!.toBase58(),account.toBase58()]}})
       const after=estimate.value.accounts
       if(estimate.value.err||feeLamports===null||!after?.[0]||!after[1])return
       const funding=after[1].lamports-(before.value[1]?.lamports??0)

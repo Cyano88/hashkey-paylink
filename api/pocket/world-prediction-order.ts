@@ -166,7 +166,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               for (let attempt = 0; attempt < 4; attempt++) {
                 try {
                   estimate = await rpc.simulateTransaction(simulation, {
-                    sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed',
+                    sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed',
                     minContextSlot: before.context.slot,
                     accounts: {encoding: 'base64', addresses: [wallet.toBase58(), sourceAccount.toBase58(), destinationAccount.toBase58()]},
                   })
