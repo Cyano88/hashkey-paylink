@@ -27,9 +27,9 @@ assert.equal(JSON.parse(openVerification(store.projects[projectId].businessVerif
 assert.equal((await call('verification-submit',{application,revision:1})).statusCode,400)
 assert.equal((await call('verification-save',{application,revision:0})).statusCode,409)
 let revision=1
-for(const slot of ['incorporation','articles','business-address','owner-id:'+ownerId,'owner-address:'+ownerId]){const result=await call('verification-upload',{revision,slot,filename:'evidence.pdf',bytes:Buffer.from('%PDF-1.7\nsynthetic test')});assert.equal(result.statusCode,200,result.body?.error);revision=result.body.verification.revision}
-for(const slot of ['incorporation','articles','business-address','owner-id:'+ownerId,'owner-address:'+ownerId])assert.throws(()=>validateBusinessSubmission(application,store.projects[projectId].businessVerification.documents.filter(d=>d.slot!==slot)),{status:400})
-assert.ok(!store.projects[projectId].businessVerification.documents.some(d=>['aml','kyc'].includes(d.slot)))
+for(const slot of ['incorporation','articles','business-address','aml','kyc','owner-id:'+ownerId,'owner-address:'+ownerId]){const result=await call('verification-upload',{revision,slot,filename:'evidence.pdf',bytes:Buffer.from('%PDF-1.7\nsynthetic test')});assert.equal(result.statusCode,200,result.body?.error);revision=result.body.verification.revision}
+for(const slot of ['incorporation','articles','business-address','aml','kyc','owner-id:'+ownerId,'owner-address:'+ownerId])assert.throws(()=>validateBusinessSubmission(application,store.projects[projectId].businessVerification.documents.filter(d=>d.slot!==slot)),{status:400})
+assert.equal(store.projects[projectId].businessVerification.documents.length,7)
 assert.equal((await call('verification-submit',{application,revision})).statusCode,200);revision++
 assert.equal((await call('verification-save',{application,revision})).statusCode,409)
 const documentId=store.projects[projectId].businessVerification.documents[0].id
@@ -72,7 +72,7 @@ assert.equal(reopened.body.verification.feedback,'Please provide updated address
 assert.equal((await call('verification-save',{application,revision})).statusCode,200);revision++
 assert.equal(store.projects[projectId].businessVerification.feedback,'Please provide updated address evidence.')
 assert.equal(developerPolicyFromStore(store,key.body.apiKey,secret),null,'saving changes must not restore payment access')
-const extra=await call('verification-upload',{revision,slot:'aml',filename:'requested-policy.pdf',bytes:Buffer.from('%PDF-1.7\nsynthetic additional evidence')})
+const extra=await call('verification-upload',{revision,slot:'licence',filename:'requested-licence.pdf',bytes:Buffer.from('%PDF-1.7\nsynthetic additional evidence')})
 assert.equal(extra.statusCode,200);revision++
 assert.equal((await call('verification-submit',{application,revision})).statusCode,200);revision++
 assert.equal(developerPolicyFromStore(store,key.body.apiKey,secret),null,'resubmission must not restore payment access')

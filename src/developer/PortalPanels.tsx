@@ -32,7 +32,14 @@ export function OverviewPanel({project,onNavigate}:{project:ProjectSummary;onNav
   const hasKey=project.keys.some(k=>!k.revokedAt && (!k.expiresAt||Date.parse(k.expiresAt)>Date.now()) && (k.environment==='live'||k.prefix.startsWith('hpl_live_')||k.prefix.startsWith('hpl_app_')))
   const steps: Array<{title:string;copy:string;done:boolean;tab:PortalSection}> = [
     {title:'Configure your app',copy:'Choose where you receive payments.',done:project.settlementStatus==='ready',tab:'setup'},
-    ...(project.businessVerification && project.productionAccess === false ? [{title:project.accountType === 'individual' ? 'Verify your identity' : 'Verify your business',copy:project.businessVerification.status==='submitted'?'Your application is under review.':'Submit your company and owner information.',done:project.businessVerification.status==='approved',tab:'verification' as PortalSection}] : []),
+    ...(project.productionAccess === false && project.accountType === 'individual' ? [{
+      title:'Verify your identity', copy:'Check your existing verification or complete a Smile ID check here.',
+      done:project.personalKycVerified === true, tab:'verification' as PortalSection,
+    }] : project.businessVerification && project.productionAccess === false ? [{
+      title:project.businessVerification.status === 'submitted' ? 'Business under review' : 'Verify your business',
+      copy:project.businessVerification.status === 'submitted' ? 'We will let you know if we need anything else.' : 'Add your company details, documents and owners.',
+      done:project.businessVerification.status === 'approved', tab:'verification' as PortalSection,
+    }] : []),
     {title:'Create an API key',copy:'Keep your key on your backend.',done:hasKey,tab:'keys'},
     {title:'Connect a webhook',copy:'Receive signed updates and handle retries.',done:project.webhookConfigured,tab:'webhooks'},
   ]

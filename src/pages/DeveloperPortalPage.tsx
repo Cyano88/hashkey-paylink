@@ -1,6 +1,7 @@
 import MarketplaceBalancesPanel from '../developer/MarketplaceBalancesPanel'
 import {MARKETPLACE_WITHDRAWAL_MINIMUMS} from '../lib/marketplaceWithdrawalPolicy'
 import MarketplaceAccessRequest from '../developer/MarketplaceAccessRequest'
+import ProjectTeam from '../developer/ProjectTeam'
 import BuilderOnboarding from '../developer/BuilderOnboarding'
 import BuilderCountryPanel from '../developer/BuilderCountryPanel'
 import BankAccountName from '../developer/BankAccountName'
@@ -186,7 +187,7 @@ export default function DeveloperPortalPage() {
   const accountView = selectedTab === 'home' || (!selectedTab && !params.get('project')) ? 'home' : selectedTab === 'businesses' ? 'businesses' : selectedTab === 'apps' ? 'apps' : null
   const showingApps = accountView === 'apps'
   function openApps() { openAccount('apps') }
-  async function openAccount(section:'home'|'apps'|'businesses') {
+  async function openAccount(section:'home'|'apps'|'businesses'|'team') {
     if (busy || (hasUnsavedChanges() && !await confirmDiscard())) return
     resetProjectDraft(); setCreatingNew(false); setNewKey(null); setNewWebhookSecret(null)
     setParams(current => { const next = new URLSearchParams(current); next.set('section', section); next.set('profile',activeProfile.id); next.delete('project'); return next })
@@ -438,9 +439,29 @@ export default function DeveloperPortalPage() {
     if (!requested || requested.removal || requested.accountType !== 'individual') return <main className="mx-auto max-w-xl px-4 py-16"><h1 className="text-2xl font-semibold">Check your account or verification link</h1><p className="mt-3 text-sm leading-6 text-gray-500">Use the same account as on your computer. If you are already using it, open Personal verification there and create a new phone link.</p><button type="button" onClick={()=>void logout()} className="developer-primary mt-6">Change account</button><Link to="/" className="mt-4 block text-sm font-semibold">Back to dashboard</Link></main>
   }
 
+  if (selectedTab === 'team') return <ProjectTeam key={user?.id} onBack={()=>setParams({section:'home',environment:'live'})}/>
   if(!allProjects.length&&!builderProfiles.some(builderProfileReady))return <BuilderOnboarding onSignOut={()=>void logout()} onContinue={async(type,name,country)=>{if(type==='business')await createBusinessProfile(name,undefined,country,true);else{await saveProfileCountry(country,name);setParams({profile:'personal',environment:'test',section:'home'})}}}/>
 
   const parent = portalParent(tab)
+  if (tab === 'verification' && active && !active.removal && !sandbox && !creatingNew) {
+    const exitVerification = async () => {
+      if (busy || (hasUnsavedChanges() && !await confirmDiscard())) return
+      resetProjectDraft()
+      setParams({section:'overview', environment:'live', project:active.id, profile:activeProfile.id})
+    }
+    return <main id="developer-content" className="verification-page mx-auto max-w-6xl px-4 pb-12 pt-6 sm:px-8">
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <button type="button" disabled={busy} className="min-h-11 text-sm font-medium" onClick={()=>void exitVerification()}>Back to dashboard</button>
+        <span className="min-w-0 truncate text-sm text-gray-500">{active.name}</span>
+      </div>
+      {!builderProfileReady(activeProfile) ? <div className="mx-auto max-w-xl">
+        <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={(country,name)=>activeProfile.needsSetup?createBusinessProfile(name||'',activeProfile.id,country):saveProfileCountry(country,activeProfile.type==='individual'?name:undefined)}/>
+      </div> : active.accountType === 'individual'
+        ? <section className="mx-auto max-w-2xl rounded-3xl bg-white p-5 sm:p-10 dark:bg-[#101114]"><PersonalVerificationPanel/></section>
+        : <BusinessVerificationPanel key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
+      {discardDialog}
+    </main>
+  }
   const subnav = portalSubsections[parent]
   const sectionIcons = { activity: CreditCard, overview: LayoutDashboard, products: CreditCard, quickstart: Code2, setup: Settings2 }
   return (
@@ -451,6 +472,7 @@ export default function DeveloperPortalPage() {
         <nav aria-label="Account navigation" className="account-navigation">
           <button disabled={busy} onClick={()=>openAccount('home')} aria-current={accountView==='home'&&!creatingNew?'page':undefined}><Home size={17}/>Home</button>
           <div className="flex items-center"><button disabled={busy} onClick={openApps} aria-current={showingApps&&!creatingNew?'page':undefined} className="flex-1"><LayoutDashboard size={17}/>Apps</button><button aria-label="New app" title="New app" disabled={busy||sandbox} onClick={startNewProject}><Plus size={17}/></button></div>
+          <button disabled={busy} onClick={()=>openAccount('team')}><UserRound size={17}/>Team</button>
           <a href="https://docs.hashpaylink.com" target="_blank" rel="noopener noreferrer"><BookOpen size={17}/>Docs</a>
           <button disabled={busy} onClick={()=>openAccount('businesses')} aria-current={accountView==='businesses'&&!creatingNew?'page':undefined}><BadgeCheck size={17} className="fill-blue-500 text-white"/>Verified businesses</button>
         </nav>
@@ -462,7 +484,7 @@ export default function DeveloperPortalPage() {
         <div className="mt-6 border-t border-gray-200 pt-4 dark:border-white/10 lg:mt-auto lg:pt-5">
           <button type="button" role="switch" aria-label="Production" aria-checked={!sandbox} disabled={busy} onClick={()=>switchEnvironment(sandbox)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 text-sm font-medium">
             <span>Production</span><span aria-hidden="true" className={cn('flex h-6 w-10 items-center rounded-full p-1 transition',sandbox?'bg-gray-300 dark:bg-gray-700':'bg-blue-600')}><span className={cn('h-4 w-4 rounded-full bg-white shadow-sm transition-transform',!sandbox&&'translate-x-4')}/></span>
-          </button><p className="mt-1 px-3 text-xs text-gray-500">{sandbox?'Sandbox · No real money':'Production · Real payments'}</p>
+          </button><p className="mt-1 px-3 text-xs text-gray-500">{sandbox?'Sandbox Â· No real money':'Production Â· Real payments'}</p>
         </div>
       </aside>
       <div className="min-w-0 px-5 py-7 sm:px-9 sm:py-10 lg:px-12">
@@ -479,7 +501,6 @@ export default function DeveloperPortalPage() {
               {active && tab === 'marketplace' && <MarketplaceBalancesPanel key={(user?.id??'')+':'+active.id} projectId={active.id} />}
               {active && tab === 'activity' && <PaymentActivityPanel key={active.id} projectId={active.id} />}
               {active && draft && tab === 'setup' && <><SetupPanel dirty={editableProjectState(draft)!==editableProjectState(active)} saving={projectSaving} onWalletsReady={setReceivingWallets} onWalletBusy={setBusy} error={error} notice={notice} receivingWallets={receivingWallets} draft={draft} setDraft={setDraft} institutions={institutions} institutionsLoading={institutionsLoading} busy={busy} onSave={() => void saveProject()} /><DirectoryProfile key={active.id} projectId={active.id} profile={active.directoryProfile} appDirty={editableProjectState(draft)!==editableProjectState(active)} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/><RemoveAppPanel key={active.id+':remove'} projectId={active.id} name={active.name} dirty={hasUnsavedChanges()} onBusy={setBusy} onRemoved={appRemoved}/></>}
-              {active && tab === 'verification' && (!builderProfileReady(activeProfile) ? <p className="text-sm text-gray-500">Complete your profile name and country above to continue verification.</p> : active.accountType === 'individual' ? <PersonalVerificationPanel /> : <BusinessVerificationPanel key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={setVerificationDirty} onBusy={setBusy} onChanged={()=>void loadProjects()}/>) }
               {active && tab === 'keys' && <KeysPanel project={active} keyNames={keyNames} setKeyNames={setKeyNames} newKey={newKey?.projectId === active.id ? newKey : null} busy={busy} onCreate={createKey} onRevoke={revokeKey} />}
               {active && draft && tab === 'webhooks' && <WebhookPanel saving={projectSaving} draft={{ ...active, webhookUrl }} setDraft={value => setWebhookUrl(value.webhookUrl)} newSecret={newWebhookSecret?.projectId === active.id ? newWebhookSecret.value : ''} busy={busy} onSave={() => void saveProject({ ...active, webhookUrl })} onRotate={rotateWebhookSecret} savedUrl={active.webhookUrl} />}
               {active && tab === 'quickstart' && <><QuickstartPanel project={active} /><details className="mt-8 border-t border-gray-200 pt-5 dark:border-white/10"><summary className="cursor-pointer text-sm font-medium">Command-line tools</summary><CliGuide projectId={active.id} /></details><details className="mt-6 text-sm text-gray-500"><summary className="cursor-pointer">Coming soon</summary><ComingSoonProducts/></details></>}
@@ -567,7 +588,7 @@ function SetupPanel({ dirty, saving, onWalletsReady, onWalletBusy, receivingWall
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold text-gray-900 dark:text-white">Checkout brand mark</p>
-          <p className="mt-1 text-sm leading-5 text-gray-500 dark:text-gray-400">Use a square 512 × 512 PNG or WebP with space around your logo. JPG is also accepted. It appears on checkout, receipts and Pocket activity, including at small sizes. Use a public HTTPS URL on the same origin as your website. If the image cannot load, Pocket shows your business’s first letter.</p>
+          <p className="mt-1 text-sm leading-5 text-gray-500 dark:text-gray-400">Use a square 512 Ã— 512 PNG or WebP with space around your logo. JPG is also accepted. It appears on checkout, receipts and Pocket activity, including at small sizes. Use a public HTTPS URL on the same origin as your website. If the image cannot load, Pocket shows your businessâ€™s first letter.</p>
         </div>
       </div>
       <Field label="Brand mark URL" className="mt-3"><input className={fieldClass()} value={draft.brandImageUrl} onChange={event => setDraft({ ...draft, brandImageUrl: event.target.value })} placeholder="https://yourplatform.com/brand/mark.png" /></Field>
@@ -628,7 +649,7 @@ function SetupPanel({ dirty, saving, onWalletsReady, onWalletBusy, receivingWall
 
     {localSettlement && <div className="mt-6 grid gap-4 rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-white/10 dark:bg-white/[0.03] sm:grid-cols-2">
       <Field label={mobileMoney ? "Mobile money provider" : "Bank"} className="sm:col-span-2"><PocketSelect value={draft.bankCode} options={institutions.map(bank => ({ value: bank.code, label: bank.name }))} onChange={value => { const bank = institutions.find(item => item.code === value); setDraft({ ...draft, bankCode: value, bankName: bank?.name ?? '', bankAccountNumber: '', bankAccountName: '', bankVerifiedAt: undefined }) }} disabled={institutionsLoading} placeholder={institutionsLoading ? 'Loading...' : mobileMoney ? 'Select provider' : 'Select bank'} ariaLabel={mobileMoney ? 'Uganda mobile money provider' : 'Naira settlement bank'} /></Field>
-      <Field label={mobileMoney ? "Mobile money number" : "Account number"}><input className={fieldClass()} inputMode="numeric" value={bankAccountNumber} onChange={event => setDraft({ ...draft, bankAccountNumber: mobileMoney ? event.target.value : event.target.value.replace(/\D/g,'').slice(0,10), bankAccountName: '', bankVerifiedAt: undefined })} placeholder={draft.bankAccountLast4 ? `••••••${draft.bankAccountLast4}` : mobileMoney ? '2567XXXXXXXX' : '10-digit account'} /></Field>
+      <Field label={mobileMoney ? "Mobile money number" : "Account number"}><input className={fieldClass()} inputMode="numeric" value={bankAccountNumber} onChange={event => setDraft({ ...draft, bankAccountNumber: mobileMoney ? event.target.value : event.target.value.replace(/\D/g,'').slice(0,10), bankAccountName: '', bankVerifiedAt: undefined })} placeholder={draft.bankAccountLast4 ? `â€¢â€¢â€¢â€¢â€¢â€¢${draft.bankAccountLast4}` : mobileMoney ? '2567XXXXXXXX' : '10-digit account'} /></Field>
       {mobileMoney ? <Field label="Registered account name"><input className={fieldClass()} value={draft.bankAccountName} readOnly={Boolean(draft.bankVerifiedAt && !bankAccountNumber)} onChange={event => setDraft({ ...draft, bankAccountName: event.target.value, bankVerifiedAt: undefined })} placeholder="Name registered with the provider" /></Field> : <BankAccountName projectId={draft.id} bankCode={draft.bankCode} accountNumber={bankAccountNumber} savedName={draft.bankVerifiedAt ? draft.bankAccountName : ''} />}
       <Field label="Bank settlement fallback refund address (Base USDC)" className="sm:col-span-2"><input className={fieldClass()} value={draft.refundAddress} onChange={event => setDraft({ ...draft, refundAddress: event.target.value })} placeholder="0x..." /></Field>
       {draft.bankVerifiedAt && <p className="sm:col-span-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-300"><ShieldCheck className="h-4 w-4" /> Payout details checked</p>}
@@ -656,7 +677,7 @@ function KeysPanel({ project, keyNames, setKeyNames, newKey, busy, onCreate, onR
         <input className={fieldClass()} value={keyNames[environment]} onChange={event => setKeyNames({ ...keyNames, [environment]: event.target.value })} aria-label={`${title} key name`} placeholder="Key name" />
         <button type="button" disabled={environment === 'test' || (!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&(!productionVerificationAllows(project)||!needsSettlementRouting(project.capabilities)||project.settlementStatus!=='ready')) || busy || project.operationalStatus === 'suspended' || !keyNames[environment].trim()} onClick={() => onCreate(environment)} className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gray-950 px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-gray-950"><Plus className="h-4 w-4" /> Create API key</button>
       </div>
-      <div className="mt-4 space-y-2">{keys.length ? keys.map(key => <div key={key.id} className="flex items-center gap-3 rounded-xl bg-gray-50 px-3 py-3 dark:bg-white/[0.04]"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-gray-600 shadow-sm dark:bg-white/[0.06] dark:text-gray-300"><KeyRound className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{key.name}</p><p className="mt-0.5 font-mono text-xs text-gray-400">{key.prefix}••••</p>{key.scopes && <p className="mt-1 text-xs text-gray-500">Scoped backend key · {key.expiresAt && Date.parse(key.expiresAt) <= Date.now() ? 'Expired' : 'Expires ' + new Date(key.expiresAt!).toLocaleDateString()}</p>}</div>{key.revokedAt ? <span className="text-xs font-semibold text-gray-400">Revoked</span> : <button type="button" disabled={busy} onClick={() => onRevoke(key.id)} className="text-xs font-semibold text-red-500">Revoke</button>}</div>) : <EmptyState icon={KeyRound} text={`No ${environment} keys yet.`} />}</div>
+      <div className="mt-4 space-y-2">{keys.length ? keys.map(key => <div key={key.id} className="flex items-center gap-3 rounded-xl bg-gray-50 px-3 py-3 dark:bg-white/[0.04]"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-gray-600 shadow-sm dark:bg-white/[0.06] dark:text-gray-300"><KeyRound className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{key.name}</p><p className="mt-0.5 font-mono text-xs text-gray-400">{key.prefix}â€¢â€¢â€¢â€¢</p>{key.scopes && <p className="mt-1 text-xs text-gray-500">Scoped backend key Â· {key.expiresAt && Date.parse(key.expiresAt) <= Date.now() ? 'Expired' : 'Expires ' + new Date(key.expiresAt!).toLocaleDateString()}</p>}</div>{key.revokedAt ? <span className="text-xs font-semibold text-gray-400">Revoked</span> : <button type="button" disabled={busy} onClick={() => onRevoke(key.id)} className="text-xs font-semibold text-red-500">Revoke</button>}</div>) : <EmptyState icon={KeyRound} text={`No ${environment} keys yet.`} />}</div>
     </section>
   }
 
@@ -712,8 +733,8 @@ function QuickstartPanel({ project }: { project: Project }) {
   const agreementCode = `const agreement = await fetch("https://app.hashpaylink.com/api/v2/agreements", {\n  method: "POST",\n  headers: {\n    "X-API-Key": process.env.HASHPAYLINK_API_KEY,\n    "Idempotency-Key": order.id,\n    "Content-Type": "application/json"\n  },\n  body: JSON.stringify({\n    template: "fixed_unlock",\n    externalId: order.id,\n    resourceId: "content:premium-report",\n    title: "Premium report access",\n    description: "Unlock one premium research report.",\n    amount: "10",${agreementPayerEmail}\n    recipient: process.env.HASH_PAYLINK_ARC_RECIPIENT,\n    durationSeconds: 86400,\n    cancellationWindowSeconds: 900\n  })\n}).then(res => res.json());\n\n${paymentPath === 'human' ? '// Send agreement.payerReviewPath only to the named customer.' : '// Prepare this agreement through the dedicated agent payer route.'}\n// Mainnet activation is not enabled until deployment review is complete.`
   return <div><PanelHeader eyebrow="Integration" title="Connect your app" copy="Create a checkout on your server, then send your customer to the payment page." />
     {project.settlementMode !== 'usdc' && <p className="mt-4 rounded-xl border border-amber-200 p-4 text-sm leading-6">Local bank/mobile-money settlement is an existing integration reference. New-builder onboarding remains pending the flow audit, AML controls and provider approval. This is stablecoin payment followed by local payout, not payment from a customer's bank account.</p>}
-    {hasCheckout && <div className="mt-4 rounded-2xl bg-[#08090c] p-4 text-white"><div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider text-white/40">Checkout · server only</span><CopyButton value={checkoutCode} /></div><pre className="mt-4 overflow-x-auto whitespace-pre text-sm leading-5 text-white/70">{checkoutCode}</pre></div>}
-    {hasAgreements && <div className="mt-4 rounded-2xl bg-[#08090c] p-4 text-white"><div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider text-white/40">Arc Agreements · private pilot</span><CopyButton value={agreementCode} /></div><pre className="mt-4 overflow-x-auto whitespace-pre text-sm leading-5 text-white/70">{agreementCode}</pre></div>}
+    {hasCheckout && <div className="mt-4 rounded-2xl bg-[#08090c] p-4 text-white"><div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider text-white/40">Checkout Â· server only</span><CopyButton value={checkoutCode} /></div><pre className="mt-4 overflow-x-auto whitespace-pre text-sm leading-5 text-white/70">{checkoutCode}</pre></div>}
+    {hasAgreements && <div className="mt-4 rounded-2xl bg-[#08090c] p-4 text-white"><div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider text-white/40">Arc Agreements Â· private pilot</span><CopyButton value={agreementCode} /></div><pre className="mt-4 overflow-x-auto whitespace-pre text-sm leading-5 text-white/70">{agreementCode}</pre></div>}
     {hasCheckout && <div className="mt-4 rounded-2xl border border-gray-200 p-4 dark:border-white/10">
       <p className="flex items-center gap-2 text-xs font-semibold text-gray-900 dark:text-white">{paymentPath === 'agentic' ? <Bot className="h-4 w-4 text-blue-600" /> : <UserRound className="h-4 w-4 text-blue-600" />}{paymentPath === 'agentic' ? 'Agentic x402' : 'Human checkout'}</p>
       <p className="mt-2 text-sm leading-5 text-gray-500 dark:text-gray-400">{paymentPath === 'agentic' ? <>Create with <code>checkoutMode: "agentic"</code> and one enabled <code>network</code>. Open <code>checkoutUrl</code> for the authenticated Circle Agent Wallet payer flow, or give <code>agentPaymentUrl</code> to an autonomous x402 client. No human-wallet fallback is issued.</> : <>Create with <code>checkoutMode: "human"</code>, then open <code>checkoutUrl</code>. The payer chooses from this project's enabled human payment routes.</>}</p>
@@ -728,7 +749,7 @@ function QuickstartPanel({ project }: { project: Project }) {
 function ArcPilotStatus({ project }: { project: Project }) {
   const pilot = project.arcAgreementPilot
   const label = pilot?.status === 'approved' ? 'Project approved' : pilot?.status === 'disabled' ? 'Disabled' : 'Draft only'
-  return <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-400/20 dark:bg-blue-400/10"><div className="flex items-center justify-between gap-3"><p className="text-xs font-semibold text-blue-900 dark:text-blue-100">Arc Agreements · Private pilot</p><span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-blue-700 dark:bg-white/10 dark:text-blue-200">{label}</span></div><p className="mt-2 text-sm leading-5 text-blue-800/80 dark:text-blue-100/70">Agreements use Arc only. Mainnet activation remains unavailable until the deployment and operator are reviewed. Project approval alone does not enable funding.</p>{pilot?.status === 'approved' && <p className="mt-3 text-xs leading-5 text-blue-700/70 dark:text-blue-200/60">Up to {pilot.maxAgreementUsdc} USDC per agreement · {pilot.dailyVolumeUsdc} USDC daily · {pilot.maxActiveAgreements} active · {Math.round(pilot.maxDurationSeconds / 3600)}h maximum</p>}</div>
+  return <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-400/20 dark:bg-blue-400/10"><div className="flex items-center justify-between gap-3"><p className="text-xs font-semibold text-blue-900 dark:text-blue-100">Arc Agreements Â· Private pilot</p><span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-blue-700 dark:bg-white/10 dark:text-blue-200">{label}</span></div><p className="mt-2 text-sm leading-5 text-blue-800/80 dark:text-blue-100/70">Agreements use Arc only. Mainnet activation remains unavailable until the deployment and operator are reviewed. Project approval alone does not enable funding.</p>{pilot?.status === 'approved' && <p className="mt-3 text-xs leading-5 text-blue-700/70 dark:text-blue-200/60">Up to {pilot.maxAgreementUsdc} USDC per agreement Â· {pilot.dailyVolumeUsdc} USDC daily Â· {pilot.maxActiveAgreements} active Â· {Math.round(pilot.maxDurationSeconds / 3600)}h maximum</p>}</div>
 }
 
 function PortalLoading({ delayed = false }: { delayed?: boolean }) {

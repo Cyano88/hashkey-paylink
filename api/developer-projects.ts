@@ -12,6 +12,7 @@ import {checkoutRailEnabled} from './checkout-rail-rollout.js'
 import {acceptedCheckoutAssets,normalizeCheckoutAcceptance,type CheckoutAcceptance} from '../src/lib/checkoutAcceptance.js'
 import { isValidSolanaAddress } from '../src/lib/solanaAddress.js'
 import {manageAppRemoval} from './developer-app-removal.js'
+import {changeTeam, teamIndex, teamRole, type Membership} from './developer-team.js'
 import {listDeveloperPayments} from './developer-payments.js'
 import {verificationEmpty,publicVerification,verificationAllowsLive,assertVerificationEditable,normalizeBusinessApplication,validateBusinessSubmission,sealVerification,openVerification,inspectBusinessDocument,storeBusinessDocument,readBusinessDocument,deleteBusinessDocument,type VerificationRecord} from './developer-verification.js'
 import {operationsPolicy,isOperationsFounder,requestedWorkspace} from './operations-policy.js'
@@ -77,6 +78,7 @@ type DeveloperKey = {
 }
 
 type DeveloperProject = {
+  team?: Membership[]
   profileCountry?: string
   builderProfileId?: string
   accountType?: DeveloperAccountType
@@ -678,6 +680,21 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           return res.json({ ok: true, institutions })
         }
         const store = await dependencies.read(STORE_KEY)
+        if (resource === 'team') return res.json({ok:true, projects:teamIndex(store,identity)})
+        if (resource === 'team-payments') {
+          const projectId = clean(req.query?.projectId, 80)
+          const role = teamRole(store, projectId, identity.userId)
+          const page = await listDeveloperPayments({projectId, limit:50, cursor:clean(req.query?.cursor, 512) || undefined})
+          if (teamRole(await dependencies.read(STORE_KEY), projectId, identity.userId) !== role) {
+            return res.status(403).json({ok:false,error:'Your access changed. Refresh the page.'})
+          }
+          const payments = page.payments.map(row => ({
+            createdAt:row.createdAt, status:row.status, recordId:row.recordId,
+            ...(role === 'developer' ? {product:row.product} : {amount:row.amount, asset:row.asset}),
+            ...(role === 'finance' ? {settlement:row.merchantSettlement} : {}),
+          }))
+          return res.json({ok:true,payments,nextCursor:page.nextCursor})
+        }
         if (resource === 'businesses') return res.json({ok:true,businesses:Object.values(store?.projects??{}).filter(project=>!project.removal&&project.businessVerification?.status==='approved'&&project.operationalStatus!=='suspended'&&project.directoryProfile?.enabled).map(project=>({id:project.id,name:productDisplayName(project.id,project.name),website:project.website,logo:project.brandImageUrl??'',introduction:project.directoryProfile!.introduction})).sort((a,b)=>a.name.localeCompare(b.name))})
         if(resource==='marketplace-balances'){
           const project=findOwnedProject(store,clean(req.query?.projectId,80),identity.userId)
@@ -711,6 +728,10 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
 
       if (req.method !== 'POST' && req.method !== 'PUT') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
       const action = clean(req.body?.action, 40).toLowerCase()
+      if (req.method === 'POST' && action.startsWith('team-')) {
+        const updated = await dependencies.mutate(STORE_KEY, current => changeTeam(current, identity, req.body))
+        return res.json({ok:true, projects:teamIndex(updated,identity)})
+      }
       if (req.method === 'POST' && action === 'verify-bank-account') {
         const project = findOwnedProject(await dependencies.read(STORE_KEY), clean(req.body?.projectId, 80), identity.userId)
         if (!project || project.removal) return res.status(404).json({ok:false,error:'Project not found.'})
