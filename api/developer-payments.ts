@@ -49,7 +49,14 @@ export async function listDeveloperPayments(input:Parameters<typeof paymentPageQ
   if(record?.partnerId===input.projectId)checkouts.set(id,record)
  }))
  const linked=ids.length?await queryDurablePostgres("select record_id as id,event,occurred_at as \"occurredAt\",details from developer_activity_events where project_id=$1 and environment='live' and product='checkout' and record_id=any($2::text[]) order by occurred_at,sequence",[input.projectId,ids]):{rows:[]}
- const payments=rows.map(row=>{const record=funding.get(row.recordId),checkoutId=row.product==='checkout'?row.recordId:record?.checkoutId??row.events.find(e=>e.details.checkoutId)?.details.checkoutId;const combined=row.product==='funding'?{...row,events:[...row.events,...linked.rows.filter(e=>e.id===checkoutId).map(e=>({event:String(e.event),occurredAt:new Date(e.occurredAt).toISOString(),details:e.details as Record<string,string>}))].sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))}:row;return paymentStatus(combined,checkoutId?checkouts.get(checkoutId):undefined,record)})
+ const payments=rows.map(row=>{const record=funding.get(row.recordId),checkoutId=row.product==='checkout'?row.recordId:record?.checkoutId??row.events.find(e=>e.details.checkoutId)?.details.checkoutId;const combined=row.product==='funding'?{...row,events:[...row.events,...linked.rows.filter(e=>e.id===checkoutId).map(e=>({event:String(e.event),occurredAt:new Date(e.occurredAt).toISOString(),details:e.details as Record<string,string>}))].sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))}:row;const checkout=checkoutId?checkouts.get(checkoutId):undefined
+  const payment=paymentStatus(combined,checkout,record)
+  if(row.product==='checkout' && (isStockCheckoutId(row.recordId)||isBscCheckoutId(row.recordId))){
+    const verified=checkout as (StatusCheckout & {notionalUsd?:string;asset?:string})|undefined
+    return {...payment,asset:verified?.asset||payment.asset,checkoutUsd:verified?.notionalUsd??null}
+  }
+  return payment
+ })
  const last=rows.at(-1)
  return {payments,nextCursor:result.rows.length>query.limit&&last?Buffer.from(JSON.stringify({time:new Date(last.createdAt).toISOString(),id:last.recordId})).toString('base64url'):null,coverage:'Current records and retained payment evidence. Older payments without sufficient evidence show Status unavailable.'}
 }
