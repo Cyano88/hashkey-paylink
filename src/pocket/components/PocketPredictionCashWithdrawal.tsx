@@ -37,16 +37,18 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
     const response=await fetch(pocketApiUrl('/api/pocket/world/cash-withdrawal'),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(30000)})
     const data=await response.json().catch(()=>({ok:false}));if(!response.ok||!data.ok)throw Object.assign(Error(data.error||'Withdrawal unavailable.'),{status:response.status,code:data.code});return data
   },[getAccessToken])
+  const inputUnits=asUnits(amount)
+  const amountHint=cashAvailable<0.5?'Withdrawals start at 0.50 CASH. Your World balance is below the minimum.'
+    :Number(amount)>cashAvailable?'Enter an amount within your World balance.'
+    :!inputUnits||BigInt(inputUnits)<500000n?'Enter at least 0.50 CASH.':''
   const getQuote=useCallback(async()=>{
-    const inputUnits=asUnits(amount)
-    if(!inputUnits||BigInt(inputUnits)<500000n){setError('Enter at least 0.50 CASH.');return}
-    if(Number(fromUnits(inputUnits))>cashAvailable){setError('Not enough CASH in your World balance.');return}
+    if(!inputUnits||amountHint){setError(amountHint);return}
     if(lock.current)return
     lock.current=true;setPhase('quoting');setError('')
     try{const data=await api({action:'quote',inputUnits});if(!mounted.current)return;setQuote(data.quote);setQuoteToken(data.quoteToken);setPhase('review')}
     catch(reason){if(mounted.current){setError((reason as Error).message||'Withdrawal estimate unavailable.');setPhase('entry')}}
     finally{lock.current=false}
-  },[amount,cashAvailable,api])
+  },[inputUnits,amountHint,api])
   const refreshReviewQuote=useCallback(async(current:Quote)=>{
     if(lock.current)return
     lock.current=true;setRefreshingReview(true);setQuoteToken('');setError('')
@@ -69,9 +71,9 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
       try{state=await api({action:'status',quoteToken})}catch{continue}
       if(state.status==='completed'){finish({txHash:state.txHash,amountOut:state.amountOut});return}
       if(['failed','not_submitted','cancelled'].includes(state.status)){setError('Withdrawal did not complete. Review the status before trying again.');setPhase('failed');return}
-      if(state.status==='awaiting_approval'&&!state.txHash){setError('Circle approved the request, but Pocket has no submitted transaction to confirm. Try the withdrawal again.');setPhase('failed');return}
+      if(state.status==='awaiting_approval'&&!state.txHash){setError('Pocket has no transaction signature yet. Check Activity before starting another withdrawal.');setPhase('failed');return}
     }
-    if(mounted.current){setError('A submitted transaction is still being checked. Follow it in Activity before starting another withdrawal.');setPhase('pending')}
+    if(mounted.current){setError('Pocket is checking the withdrawal status. Check Activity before starting another withdrawal.');setPhase('pending')}
   },[quoteToken,api,finish])
   const confirm=useCallback(async()=>{
     if(!quote||lock.current)return
@@ -162,13 +164,14 @@ export default function PocketPredictionCashWithdrawal({cashAvailable,getAccessT
           {quote&&!quote.sufficientSol&&<p className="mt-3 text-center text-xs text-amber-700 dark:text-amber-300">Add SOL to cover the network fee.</p>}
         </>:<>
           <div className="py-3 text-center"><input aria-label="CASH withdrawal amount" value={amount||'0'} readOnly inputMode="none" onKeyDown={event=>pocketAmountKeyDown(event,amount,setAmount)} className="w-full bg-transparent text-center text-5xl font-semibold tabular-nums outline-none"/><p className="mt-2 flex min-h-6 items-center justify-center text-base tabular-nums text-gray-500 dark:text-gray-400">{localEquivalent??(fx.loading?<PocketAmountShimmer label="Loading local equivalent" className="w-20"/>:'Equivalent unavailable')}</p></div>
-          <div className="flex min-h-14 items-center justify-between rounded-2xl bg-gray-50 px-4 dark:bg-white/[0.035]"><div><p className="text-xs text-gray-500 dark:text-gray-400">Withdraw from</p><p className="mt-1 text-sm font-semibold">World balance</p></div><p className="text-right text-sm font-semibold tabular-nums">{cashAvailable.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} CASH</p></div>
+          <div className="flex min-h-14 items-center justify-between rounded-2xl bg-gray-50 px-4 dark:bg-white/[0.035]"><div><p className="text-xs text-gray-500 dark:text-gray-400">Withdraw from</p><p className="mt-1 text-sm font-semibold">World balance</p></div><p className="text-right text-sm font-semibold tabular-nums">{cashAvailable.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6})} CASH</p></div>
           <div className="grid grid-cols-4 gap-2">{[25,50,75,100].map(percent=><button key={percent} type="button" onClick={()=>{const next=cashAvailable*percent/100;setAmount(next.toFixed(6).replace(/0+$/,'').replace(/\.$/,''));setError('')}} className="min-h-11 rounded-full bg-gray-100 text-sm font-semibold dark:bg-white/[0.06]">{percent===100?'Max':percent+'%'}</button>)}</div>
           <PocketAmountKeypad value={amount} onChange={value=>{setAmount(value);setError('')}} disabled={phase==='quoting'}/>
         </>}
       <div className="space-y-3 pt-1">
+        {phase==='entry'&&amountHint&&!error&&<p role="status" className="text-center text-sm text-gray-500 dark:text-gray-400">{amountHint}</p>}
         {error&&<p role="alert" className="text-center text-sm text-rose-600 dark:text-rose-300">{error}</p>}
-        {phase==='review'?<button type="button" className="pocket-cta-primary w-full" disabled={!quote||refreshingReview} aria-busy={refreshingReview} onClick={()=>void confirm()}>{refreshingReview?'Updating estimate':'Confirm withdrawal'}</button>:phase==='confirming'||phase==='processing'?<button type="button" disabled aria-busy="true" className="pocket-cta-primary flex w-full items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{phase==='confirming'?'Confirming withdrawal':'Withdrawing'}</button>:phase==='failed'?<div className="grid grid-cols-2 gap-3"><button type="button" className="pocket-cta-secondary" onClick={retryQuote}>Edit amount</button><button type="button" className="pocket-cta-primary" onClick={()=>{setError('');void getQuote()}}>Try again</button></div>:<button type="button" className="pocket-cta-primary w-full" disabled={phase==='quoting'||!asUnits(amount)||BigInt(asUnits(amount)||'0')<500000n||Number(amount)>cashAvailable} onClick={()=>void getQuote()}>{phase==='quoting'?<><Loader2 className="mr-2 inline h-4 w-4 animate-spin"/>Getting estimate</>: 'Continue'}</button>}
+        {phase==='review'?<button type="button" className="pocket-cta-primary w-full" disabled={!quote||refreshingReview} aria-busy={refreshingReview} onClick={()=>void confirm()}>{refreshingReview?'Updating estimate':'Confirm withdrawal'}</button>:phase==='confirming'||phase==='processing'?<button type="button" disabled aria-busy="true" className="pocket-cta-primary flex w-full items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{phase==='confirming'?'Confirming withdrawal':'Withdrawing'}</button>:phase==='failed'?<div className="grid grid-cols-2 gap-3"><button type="button" className="pocket-cta-secondary" onClick={retryQuote}>Edit amount</button><button type="button" className="pocket-cta-primary" onClick={()=>{setError('');void getQuote()}}>Try again</button></div>:<button type="button" className="pocket-cta-primary w-full" disabled={phase==='quoting'||Boolean(amountHint)} onClick={()=>void getQuote()}>{phase==='quoting'?<><Loader2 className="mr-2 inline h-4 w-4 animate-spin"/>Getting estimate</>: 'Continue'}</button>}
       </div>
     </div>
   </PocketBottomSheet>

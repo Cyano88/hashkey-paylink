@@ -34,12 +34,11 @@ function navPath(tab: PocketNavTab) {
 
 export default function PocketDepositPage({initialNetwork,initialAsset='USDC',embedded=false,onBack}:{initialNetwork?:DepositNetwork;initialAsset?:string;embedded?:boolean;onBack?:()=>void}={}) {
   const predictionTestMode=pocketPredictionTestMode()
-  const [asset,setAsset] = useState(predictionTestMode?'USDC':initialAsset)
   const navigate = useNavigate()
   const { authenticated, email, getAccessToken } = usePocketIdentity()
   const wallets = usePocketWallets({ authenticated, email, getAccessToken })
   const [network, setNetwork] = useState<DepositNetwork>(() => {
-    if(predictionTestMode)return initialNetwork==='solana'?'solana':'base'
+    if(predictionTestMode)return initialNetwork==='solana'||initialNetwork==='arc'?initialNetwork:'base'
     const saved = initialNetwork || window.localStorage.getItem('pocket.home.network')
     if (initialAsset === 'USDT' && !supportsPocketUsdt(saved || '')) return 'base'
     return saved === 'ethereum' || saved === 'polygon' || saved === 'arbitrum' || saved === 'solana' || saved === 'arc' ? saved : 'base'
@@ -49,6 +48,7 @@ export default function PocketDepositPage({initialNetwork,initialAsset='USDC',em
     ...(pocketUsdtEnabled&&supportsPocketUsdt(network)?[{value:'USDT',label:'USDT'}]:[]),
     ...(network==='solana'?[{value:'SOL',label:'SOL'}]:[]),
   ]
+  const [asset,setAsset] = useState(()=>predictionTestMode && !previewAssets.some(option=>option.value===initialAsset)?'USDC':initialAsset)
   const [selected,setSelected]=useState(predictionTestMode)
   const [depositError,setDepositError]=useState('')
   const [opening, setOpening] = useState(false)

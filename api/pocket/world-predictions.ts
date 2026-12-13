@@ -35,6 +35,9 @@ async function readWorld(url: URL) {
       .replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g, '[redacted]')
       .replace(/(?:api[_-]?key|token|authorization)\s*[:=]\s*\S+/gi, '[redacted]')
       .slice(0, 180)
+    if(url.origin===orderApi&&url.pathname==='/order'&&[400,422].includes(response.status)&&/amount[_ -]?(?:is[_ -]?)?too[_ -]?small|below (?:the )?minimum (?:trade|order|amount)/i.test(reason)){
+      throw Object.assign(Error('This amount is below the current market minimum. Enter a larger amount.'),{status:422,code:'amount_too_small'})
+    }
     throw Error('World '+url.pathname+' returned HTTP '+response.status+(reason?' ('+reason+')':'')+'.')
   }
   return response.json()

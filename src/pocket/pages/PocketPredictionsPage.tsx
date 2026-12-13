@@ -2,7 +2,7 @@ import {useCallback,useState} from 'react'
 import {useNavigate,useSearchParams} from 'react-router-dom'
 import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'
-import PocketBitcoinPrediction, {MarketExpiredError} from '../components/PocketBitcoinPrediction'
+import PocketBitcoinPrediction, {MarketExpiredError, MarketMinimumError} from '../components/PocketBitcoinPrediction'
 import usePocketIdentity from '../hooks/usePocketIdentity'
 import usePocketWalletController from '../controllers/usePocketWalletController'
 import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
@@ -41,6 +41,7 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
       signal,cache:'no-store',headers:{authorization:'Bearer '+token},
     })
     if(result.status===409)throw new MarketExpiredError()
+    if(result.status===422&&(await result.json().catch(()=>null))?.code==='amount_too_small')throw new MarketMinimumError()
     if(!result.ok)throw Error('Market preview unavailable.')
     const data=await result.json()
     if(typeof data.ticker!=='string')throw Error('Market preview unavailable.')
@@ -50,7 +51,7 @@ export default function PocketPredictionsPage({funds=false}:{funds?:boolean}){
   const open=(path:string)=>navigate(POCKET_BASE_PATH+path)
   return <PocketRouteShell active="services" refreshEnabled={false} onSelect={tab=>open(tab==='profile'?POCKET_ROUTES.profile:tab==='services'?POCKET_ROUTES.services:POCKET_ROUTES.home)}>
     <PocketFlowHeader title={funds?'Portfolio':'Markets'} centered wideActions rightAction={!funds&&<button aria-label={'Portfolio, '+(typeof amount==='string'?amount:'loading')} className="ml-auto flex min-h-11 min-w-11 items-center justify-end gap-1.5 text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400" onClick={()=>open(POCKET_ROUTES.predictionFunds)}><span className="min-w-0 truncate text-emerald-700 dark:text-emerald-300">{amount}</span><PortfolioBag className="h-5 w-5 shrink-0 text-gray-600 dark:text-gray-300"/></button>} onBack={()=>funds||asset?navigate(-1):open(POCKET_ROUTES.services)}/>
-    {funds?<PocketPredictionFunds onOpenPosition={marketTicker=>navigate(POCKET_BASE_PATH+POCKET_ROUTES.predictions+'?market='+encodeURIComponent(marketTicker))} onExploreMarkets={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value} getSolanaSession={value.address?solanaSessionFor(value.address):undefined}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} read={read} address={value.address || ''} asset={asset} name={name} available={visible?value.usdc:undefined} getAccessToken={getAccessToken} getSolanaSession={value.address?solanaSessionFor(value.address):undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>{setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}}/>}
+    {funds?<PocketPredictionFunds onOpenPosition={marketTicker=>navigate(POCKET_BASE_PATH+POCKET_ROUTES.predictions+'?market='+encodeURIComponent(marketTicker))} onExploreMarkets={()=>open(POCKET_ROUTES.predictions)} visible={visible} toggle={toggle} value={value} getSolanaSession={value.address?solanaSessionFor(value.address):undefined}/>:asset?<PocketBitcoinPrediction key={ticker+':'+value.address} positions={value.items} hidden={!visible} read={read} address={value.address || ''} asset={asset} name={name} available={value.usdc} getAccessToken={getAccessToken} getSolanaSession={value.address?solanaSessionFor(value.address):undefined}/>:<PocketMarketCards readToken={getAccessToken} filter={filter} onFilter={n=>setParams(n?{duration:String(n)}:{},{replace:true})} onOpen={card=>{setParams({...filter?{duration:String(filter)}:{},market:card.ticker})}}/>}
     {funds&&<PocketPoweredByWorld/>}
   </PocketRouteShell>
 }

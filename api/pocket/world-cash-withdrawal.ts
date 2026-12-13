@@ -112,12 +112,19 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const [destinationAta]=PublicKey.findProgramAddressSync([wallet.toBuffer(),new PublicKey(legacyToken).toBuffer(),new PublicKey(usdcMint).toBuffer()],new PublicKey(associatedToken))
       const destinationExists=await rpc.getAccountInfo(destinationAta,{commitment:'confirmed'})
       const rent=destinationExists?0:await rpc.getMinimumBalanceForRentExemption(165,'confirmed')
+      const walletIndex=writable.findIndex(key=>key.equals(wallet))
+      const walletBefore=before.value[walletIndex]?.lamports??0
+      const required=fee+rent
+      if(walletBefore<required){
+        const shortfall=((required-walletBefore)/1e9).toFixed(9).replace(/0+$/,'').replace(/\.$/,'')
+        throw Object.assign(Error('Receive at least '+shortfall+' more SOL on Solana to cover the withdrawal costs, then tap Continue.'),{status:409})
+      }
       const simulated=await rpc.simulateTransaction(tx,{commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:false,minContextSlot:Math.max(before.context.slot,lifetime.context.slot),accounts:{encoding:'base64',addresses:writable.map(key=>key.toBase58())}})
       const after=simulated.value.accounts
       if(simulated.value.err||!after||after.length!==writable.length){
         console.warn('[world-cash-withdrawal] quote simulation rejected',{reason:simulated.value.err?simulationFailureReason(simulated.value.err):!after?'accounts_omitted':'account_count_mismatch',unitsConsumed:simulated.value.unitsConsumed??null,returnedAccountCount:Array.isArray(after)?after.length:null,expectedAccountCount:writable.length})
         if(simulated.value.err==='BlockhashNotFound')throw Object.assign(Error('The withdrawal estimate expired. Tap Continue for a fresh estimate.'),{status:409})
-        throw Object.assign(Error('Cash withdrawal could not be simulated.'),{status:503})
+        throw Object.assign(Error('Pocket could not verify this withdrawal estimate. Tap Continue to get a fresh estimate.'),{status:503})
       }
       const beforeByMint=new Map<string,bigint>(),afterByMint=new Map<string,bigint>()
       for(let index=0;index<writable.length;index++){
@@ -130,8 +137,7 @@ export default async function worldCashWithdrawal(req:Request,res:Response){
       const allowedMints=new Set([cashMint,usdcMint])
       const allMints=new Set([...beforeByMint.keys(),...afterByMint.keys()])
       if([...allMints].some(mint=>!allowedMints.has(mint)&&(beforeByMint.get(mint)||0n)!==(afterByMint.get(mint)||0n)))throw Object.assign(Error('Cash withdrawal changes another asset.'),{status:503})
-      const walletIndex=writable.findIndex(key=>key.equals(wallet)),walletBefore=before.value[walletIndex]?.lamports,walletAfter=after[walletIndex]?.lamports
-      const required=fee+rent
+      const walletAfter=after[walletIndex]?.lamports
       if(typeof walletBefore!=='number'||!Number.isSafeInteger(walletBefore)||typeof walletAfter!=='number'||!Number.isSafeInteger(walletAfter)||walletBefore-walletAfter!==required)throw Object.assign(Error('Solana fee and account cost could not be verified.'),{status:503})
       const quote:CashWithdrawalQuote={id:randomUUID(),ownerId,walletId:link.circleWalletId,walletAddress:wallet.toBase58(),inputUnits:input.toString(),outputUnits:output.toString(),minimumOutputUnits:minimum.toString(),reviewedTransaction,blockhash:lifetime.value.blockhash,lastValidBlockHeight:lifetime.value.lastValidBlockHeight,feeLamports:fee,fundingLamports:rent,availableSolLamports:walletBefore!,issuedAt:Date.now(),expiresAt:Date.now()+ttl}
       return res.json({ok:true,quote:review(quote),quoteToken:seal(quote)})

@@ -23,6 +23,7 @@ import type {SolanaEmailSession} from '../../lib/circleSolanaEmailWallet'
 import PocketConfirmationDetails from './PocketConfirmationDetails'
 import {ChevronDown,Loader2} from './PocketIcons'
 
+export class MarketMinimumError extends Error {}
 export class MarketExpiredError extends Error {}
 
 type Observation = {ts:number;percentage:number}
@@ -114,7 +115,7 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
     }catch(cause){
       if(request.signal.aborted)return
       if(cause instanceof MarketExpiredError||Date.now()>=market.closesAt*1000){setMarket(null);setRotating(true);reload(n=>n+1);return}
-      setError('Could not build the order estimate. Your balance has not changed.')
+      setError(cause instanceof MarketMinimumError?'This amount is below the current market minimum. Enter a larger amount.':'Pocket could not get a price. Tap Continue to try again while the market is open.')
     }
     finally{if(!request.signal.aborted)setLoading(false)}
   }
@@ -153,9 +154,10 @@ export default function PocketBitcoinPrediction({read,available,address,asset,na
         <p aria-label="Prediction amount" className="mb-5 text-center text-2xl font-semibold"><MoneyText>{'USDC '+(amount||'0.00')}</MoneyText></p>
         <PocketTransactionDetails rows={[
           ['Pay from','Pocket USDC on Solana'],
-          ['Available',available===undefined?<PocketAmountShimmer label="Loading available balance"/>:'USDC '+available.toLocaleString(undefined,{maximumFractionDigits:6})]
+          ['Available',hidden?'Hidden':available===undefined?<PocketAmountShimmer label="Loading available balance"/>:'USDC '+available.toLocaleString(undefined,{maximumFractionDigits:6})]
         ]}/>
         <PocketAmountKeypad value={amount} decimals={6} onChange={v=>{resetPreview();setAmount(v)}}/>
+        {!error&&units&&typeof available==='number'&&Number(amount)>available&&<p role="status" className="text-center text-sm">Your last Solana USDC balance is below this amount. Enter less or receive USDC on Solana.</p>}
         {error&&<p role="status" className="text-center text-sm">{error}</p>}
         <button className="pocket-cta-primary mt-3 w-full" disabled={!units||loading} onClick={()=>void preview()}>{loading&&<Loader2 className="h-4 w-4 animate-spin"/>}{loading?'Updating price':units?'Continue':'Enter amount'}</button></div>}
     </PocketBottomSheet>}
