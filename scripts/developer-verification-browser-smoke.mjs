@@ -13,6 +13,8 @@ try {
   assert.ok((await page.getByLabel('Legal company name',{exact:true}).boundingBox()).height>=50)
  }
  assert.equal(await page.getByRole('navigation',{name:'Account navigation'}).count(),0)
+ assert.equal(await page.getByRole('heading',{name:'Documents you\u2019ll need'}).count(),1)
+ assert.deepEqual(await page.locator('.verification-fields aside li').allTextContents(),['Certificate of incorporation','Articles of incorporation','Proof of business address','AML Policy','KYC Policy'])
  await page.getByRole('button',{name:'Continue',exact:true}).click()
  await page.getByRole('heading',{name:'Documents for review'}).waitFor()
  const file={name:'example-evidence.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nSynthetic fixture - not a real document')}

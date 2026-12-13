@@ -55,7 +55,7 @@ export default function BusinessVerificationPanel({profileCountry,projectId,onDi
      if(step===2&&!application.owners.length){setError('Add an owner or control person.');return}setStep(step+1);setError('');window.requestAnimationFrame(()=>document.getElementById('verification-step')?.scrollIntoView({block:'start',behavior:'smooth'}))}else void save(true)}}>
     <fieldset disabled={busy} id="verification-step" className="verification-fields">
      {step===0&&<><div className="verification-section-heading"><h2>About your business</h2><p>Use the details on your registration documents. Fields marked * are required.</p></div><aside className="rounded-2xl border border-gray-200 p-5 text-sm leading-6 dark:border-white/10">
-       <h3 className="font-semibold">Documents youâ€™ll need</h3>
+       <h3 className="font-semibold">Documents you’ll need</h3>
        <p className="mt-2 text-gray-500">Have these ready before you continue (PDF, JPG or PNG, up to 5 MB each).</p>
        <ul className="mt-2 list-disc space-y-1 pl-5">
         {businessDocumentSlots.filter(([slot])=>isRequiredBusinessDocument(slot)).map(([slot,label])=><li key={slot}>{label}</li>)}
