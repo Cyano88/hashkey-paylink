@@ -18,6 +18,7 @@ export function AgreementDialog({company,marketplace,onCancel,onAccept,busy}:{co
   <div className="kyb-contract" tabIndex={0} role="region" aria-label="Agreement text">
    <p>Version {agreementVersion} · {marketplace?'Includes marketplace payments':'Direct merchant services'}</p>
    <p>Hash Technologies Limited (RC 9864431) and <strong>{company.trim()}</strong></p>
+   <p><a href="https://docs.hashpaylink.com/docs/business-agreement" target="_blank" rel="noopener noreferrer">Read in Docs</a></p>
    {businessClauses.map(([title,body],i)=><section key={title}><h3>{i+1}. {title}</h3><p>{body}</p></section>)}
    <p><a href={termsUrl} target="_blank" rel="noopener noreferrer">Terms of Service</a> · <a href={privacyUrl} target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
   </div>

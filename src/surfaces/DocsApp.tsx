@@ -11,6 +11,7 @@ import SecurityDocs from '../pages/docs/SecurityDocs'
 import EnvironmentDocs from '../pages/docs/EnvironmentDocs'
 import ComplianceDocs from '../pages/docs/ComplianceDocs'
 import TermsDocs from '../pages/docs/TermsDocs'
+import BusinessAgreementDocs from '../pages/docs/BusinessAgreementDocs'
 import PrivacyDocs from '../pages/docs/PrivacyDocs'
 import AccountDeletionDocs from '../pages/docs/AccountDeletionDocs'
 export default function DocsApp(){return <BrowserRouter><Routes>
@@ -37,6 +38,7 @@ export default function DocsApp(){return <BrowserRouter><Routes>
   <Route path="security" element={<SecurityDocs/>}/>
   <Route path="compliance" element={<ComplianceDocs/>}/>
   <Route path="terms" element={<TermsDocs/>}/>
+  <Route path="business-agreement" element={<BusinessAgreementDocs/>}/>
   <Route path="privacy" element={<PrivacyDocs/>}/>
   <Route path="account-deletion" element={<AccountDeletionDocs/>}/>
   <Route path="sdk/*" element={<Navigate to="/docs/getting-started#sample" replace/>}/>
