@@ -2,7 +2,7 @@ import type {CheckoutRecord} from '../hosted-checkouts.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { hasRenderDurableStore, mutateDurableJson, readDurableJson } from '../render-durable-store.js'
+import { hasRenderDurableStore, mutateDurableJson, readDurableJson, queryDurablePostgres } from '../render-durable-store.js'
 import { appendPocketMoneyLedgerEvent, type PocketMoneyLedgerInput } from './money-ledger.js'
 import { paymentAssetAmount, paymentToken, type PaymentToken } from './payment-asset.js'
 
@@ -86,13 +86,13 @@ export function createPaymentExecutionRepository(options: Options = {}) {
     }
   }
   return {
-    async create(input: CreateInput) {
+    async create(input: CreateInput, bankOrder?: { resourceId: string; providerReference: string }) {
       const ownerId = clean(input.ownerId, 180), idempotencyKey = clean(input.idempotencyKey, 160)
       if (!ownerId || !idempotencyKey) throw Object.assign(new Error('Payment execution identity and idempotency key are required.'), { status: 400 })
       const hash = requestHash(input)
       const token = paymentToken(input.token, input.sourceNetwork, input.settlementNetwork)
       if (token && !(token.chainId === 8453 ? input.kind === 'bill_payment' : ['hosted_checkout', 'wallet_transfer'].includes(input.kind))) throw Object.assign(new Error('This payment rail does not support token amounts.'), { status: 400 })
-      const result = await mutate(store => {
+      const prepare = (store: Store) => {
         const key = scope(ownerId, input.kind, idempotencyKey), existing = store.intents[store.idempotency[key]]
         if (existing) { if (existing.requestHash !== hash) throw new PaymentExecutionConflictError('Idempotency key is already bound to another payment request.'); return { intent: existing, replayed: true } }
         const timestamp = now()
@@ -101,7 +101,32 @@ export function createPaymentExecutionRepository(options: Options = {}) {
         const eventKey = `${intent.id}:prepared:${timestamp}`
         store.ledgerOutbox[eventKey] = { eventKey, ownerId: intent.ownerId, executionId: intent.id, rail: intent.kind, state: intent.state, asset: intent.asset, amount: intent.amount, sourceNetwork: intent.sourceNetwork, settlementNetwork: intent.settlementNetwork, metadata: intent.metadata, recordedAt: timestamp }
         return { intent, replayed: false }
-      })
+      }
+      // The legacy two-step path remains authoritative for replays and recovery.
+      // A fresh bank order can atomically publish both states to the durable outbox.
+      if (input.kind === 'bank_payout' && bankOrder?.resourceId && bankOrder.providerReference &&
+          durable && !options.mutateDurable && !options.readDurable && appendLedger === appendPocketMoneyLedgerEvent) {
+        const {insertExecution,removePublished} = await import('./bank-review-storage.js')
+        const fresh = normalizedStore()
+        const {intent} = prepare(fresh)
+        const timestamp = now()
+        const authorized: PaymentExecutionIntent = {...intent, state:'authorized', updatedAt:timestamp,
+          resourceId:clean(bankOrder.resourceId,180), providerReference:clean(bankOrder.providerReference,180)}
+        fresh.intents[intent.id]=authorized
+        const prepared = Object.values(fresh.ledgerOutbox)[0]
+        const eventKey = intent.id+':authorized:'+timestamp
+        fresh.ledgerOutbox[eventKey] = {...prepared, state:'authorized', eventKey, recordedAt:timestamp,
+          resourceId:authorized.resourceId, providerReference:authorized.providerReference}
+        const outbox = JSON.stringify(fresh.ledgerOutbox)
+        const saved = await queryDurablePostgres(insertExecution, [storeKey,JSON.stringify(fresh.intents),
+          JSON.stringify(fresh.idempotency),outbox,intent.id,scope(ownerId,input.kind,idempotencyKey)])
+        if (saved.rowCount === 1) {
+          for (const event of Object.values(fresh.ledgerOutbox)) await appendLedger(event)
+          await queryDurablePostgres(removePublished,[storeKey,Object.keys(fresh.ledgerOutbox),outbox])
+          return {intent:authorized,replayed:false}
+        }
+      }
+      const result = await mutate(prepare)
       await flushLedgerOutbox()
       return result
     },

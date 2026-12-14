@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import type { CircleKitOperationStore } from './pocket/circle-bridge-operations.js'
 import {
   hasRenderDurableStore,
+  queryDurablePostgres,
   mutateDurableJson,
   readDurableJson,
   writeDurableJson,
@@ -202,6 +203,14 @@ export async function recordCirclePocketAction(input: {
   resourceId?: string
   metadata?: Record<string, string>
 }) {
+  if (input.action === 'prepare-direct-bank-payout' && input.status === 'completed' && hasRenderDurableStore()) {
+    const {appendAudit} = await import('./pocket/bank-review-storage.js')
+    const now = Date.now()
+    const record = {...input, id: crypto.randomUUID(), createdAt:now, updatedAt:now}
+    const match = {ownerId:input.ownerId, idempotencyKey:input.idempotencyKey, action:input.action}
+    const saved = await queryDurablePostgres(appendAudit, [JOURNAL_STORE_KEY,record.id,JSON.stringify(record),JSON.stringify(match)])
+    if (saved.rowCount === 1) return record
+  }
   return mutateActionStore(store => {
     const existing = Object.values(store.actions).find(record => (
       record.ownerId === input.ownerId

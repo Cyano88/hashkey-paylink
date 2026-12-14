@@ -389,7 +389,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
             fiatCurrency: currency,
             memo: text(req.body?.memo, 180) || 'Direct bank payout',
           },
-        })
+        }, {resourceId:text(prepared.body.order.intent_id),providerReference:text(prepared.body.order.paycrest_order_id)})
         mark('executionCreate')
         const authorized = execution.intent.state === 'prepared'
           ? await dependencies.executions.update({ ownerId: identity.userId, intentId: execution.intent.id, state: 'authorized', resourceId: text(prepared.body.order.intent_id), providerReference: text(prepared.body.order.paycrest_order_id) })

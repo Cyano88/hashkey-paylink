@@ -11,7 +11,7 @@ import { mkdir, readFile, writeFile } from 'fs/promises'
 import { dirname, resolve } from 'path'
 import { isAddress, parseUnits, formatUnits } from 'viem'
 import { marketplaceBankCommission } from './marketplace/bank-commission.js'
-import { hasRenderDurableStore, readDurableJson, mutateDurableJson } from './render-durable-store.js'
+import { hasRenderDurableStore, readDurableJson, mutateDurableJson, queryDurablePostgres } from './render-durable-store.js'
 import { syncPosSettlementExecutionByResource } from './pocket/pos-payment-executions.js'
 
 const STORE_PATH = process.env.PAYCREST_POS_STORE ?? './data/paycrest-pos-orders.json'
@@ -202,6 +202,12 @@ async function readStore(): Promise<PaycrestStore> {
 let localOrderWrites: Promise<unknown> = Promise.resolve()
 async function persistPaycrestOrder(record: PaycrestOrderRecord, allowReplacement = false): Promise<PaycrestOrderRecord> {
   if (HAS_DURABLE_STORE) {
+    if (allowReplacement && record.source === 'bank-withdraw' && record.intent_id && record.paycrest_order_id) {
+      const {insertOrder} = await import('./pocket/bank-review-storage.js')
+      const aliases = {[record.intent_id]: record, [record.paycrest_order_id]: record}
+      const inserted = await queryDurablePostgres(insertOrder, [STORE_KEY, JSON.stringify(aliases), Object.keys(aliases)])
+      if (inserted.rowCount === 1) return record
+    }
     const saved = await mutateDurableJson<PaycrestStore>(STORE_KEY, current => updatePaycrestOrderStore(current,record,allowReplacement))
     // Downstream execution/receipt updates must follow the active quote, even when an old provider order reports late.
     return saved.orders[record.intent_id]

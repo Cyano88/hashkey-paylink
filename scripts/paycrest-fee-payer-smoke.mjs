@@ -12,7 +12,7 @@ for(const token of ['USDC','USDT']){
 }
 const store=new Map();globalThis.__feePayerStore=store
 const mocks={
- 'render-durable-store':`export const hasRenderDurableStore=()=>true;export const readDurableJson=async (k,path=[])=>path.reduce((v,key)=>v?.[key],globalThis.__feePayerStore.get(k));export const mutateDurableJson=async(k,f)=>{const v=await f(globalThis.__feePayerStore.get(k));globalThis.__feePayerStore.set(k,v);return v}`,
+ 'render-durable-store':`export const queryDurablePostgres=async()=>({rowCount:0});export const hasRenderDurableStore=()=>true;export const readDurableJson=async (k,path=[])=>path.reduce((v,key)=>v?.[key],globalThis.__feePayerStore.get(k));export const mutateDurableJson=async(k,f)=>{const v=await f(globalThis.__feePayerStore.get(k));globalThis.__feePayerStore.set(k,v);return v}`,
  'pos-payment-executions':`export const syncPosSettlementExecutionByResource=async()=>{}`,
  'hosted-checkouts':`export const markHostedCheckoutNairaPayout=async()=>{throw Error('Unexpected hosted checkout mutation')}`,
  'paycrest-reconcile':`export const reconcilePaycrestOrderPayment=async()=>{throw Error('Unexpected reconciliation')}`,

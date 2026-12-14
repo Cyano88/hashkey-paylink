@@ -21,7 +21,7 @@ import { isAddress } from 'viem'
 import { PrivyClient, type User } from '@privy-io/server-auth'
 import { readPocketPaycrestQuote } from './pocket/fx-quote.js'
 import { listRegisteredPaymentsForEventIds } from './event-registry.js'
-import { hasRenderDurableStore, readDurableJson, writeDurableJson } from './render-durable-store.js'
+import { hasRenderDurableStore, readDurableJson, writeDurableJson, queryDurablePostgres } from './render-durable-store.js'
 import {
   createPaycrestOfframpOrder,
   createPaycrestOnrampOrder,
@@ -1066,7 +1066,14 @@ export async function createNgPosBankReceive(req: Request, body: Record<string, 
     },
   }
   merchant.creation_response = response
-  await writeStore(store)
+  if (review && directPayout && intentId && store.intents?.[intentId] && HAS_DURABLE_STORE) {
+    const {insertDraft} = await import('./pocket/bank-review-storage.js')
+    const inserted = await queryDurablePostgres(insertDraft, [NG_POS_STORE_KEY,
+      JSON.stringify({[merchant.merchant_id]:merchant}),JSON.stringify({[intentId]:store.intents[intentId]}),
+      merchant.merchant_id,intentId])
+    if (inserted.rowCount !== 1) throw ngPosRequestError(409,'This transfer is already being prepared. Try again shortly.')
+  } else await writeStore(store)
+  review?.mark('draft')
   await recordCirclePocketAction({
     ownerId: createHash('sha256').update(`privy:${ownerId}`.toLowerCase()).digest('hex').slice(0, 32),
     idempotencyKey,
