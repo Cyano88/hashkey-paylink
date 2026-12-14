@@ -45,7 +45,16 @@ export async function fetchCircleNativeBalance(link:CircleLinkRecord,fetcher=fet
  throw Error('Incomplete native balance.')
 }
 
-export function createNativeBalanceReader(read=fetchCircleNativeBalance,fetcher=fetch,now=Date.now) {
+// The route is display-only. Bound each wait without abandoning the shared
+// provider job: a late success warms the cache instead of spawning another RPC.
+async function within<T>(work:Promise<T>,ms:number):Promise<T>{
+ let timer:ReturnType<typeof setTimeout>|undefined
+ try{return await Promise.race([work,new Promise<never>((_,reject)=>{
+  timer=setTimeout(()=>reject(Error('Native balance unavailable.')),ms)
+ })])}finally{clearTimeout(timer)}
+}
+export function createNativeBalanceReader(read=fetchCircleNativeBalance,fetcher=fetch,now=Date.now,waitMs=4500) {
+ const failedUntil=new Map<string,number>()
  const cache=new Map<string,{at:number;quantity:number}>(),pending=new Map<string,Promise<number>>()
  let prices:{at:number;values:Partial<Record<string,number>>}|undefined,pricePending:Promise<Partial<Record<string,number>>>|undefined
  const readPrices=async()=>{
@@ -65,25 +74,49 @@ export function createNativeBalanceReader(read=fetchCircleNativeBalance,fetcher=
   return pricePending
  }
  return async(userId:string,readLink:(key:string)=>Promise<CircleLinkRecord|null>):Promise<PocketNativeBalance[]>=>{
-  const market=readPrices()
+  const began=Date.now()
+  const market=within(readPrices(),waitMs).catch(():Partial<Record<string,number>>=>({}))
   return Promise.all(networks.map(async network=>{
    const asset=pocketNativeOnNetwork(network)!,base={network,symbol:asset.symbol,observedAt:now()};let address:string|null=null
+   let stage="link",linkMs=0,quantityMs=0
    try{
-    const link=await readLink(circleLinkKey(userId,network,'payment'))
+    const link=await within(readLink(circleLinkKey(userId,network,'payment')),Math.min(waitMs,2000))
+    linkMs=Date.now()-began
     if(!link)return {...base,address:null,quantity:0,valueUsd:0,status:'ok' as const}
     if(link.privyUserId!==userId||link.chain!==network||(link.purpose??'payment')!=='payment')throw Error('Wallet owner changed')
     address=link.circleWalletAddress
+    stage="quantity"
     const key=JSON.stringify([userId,network,link.circleWalletId,address,link.updatedAt]),old=cache.get(key)
     let quantity:number
     if(old&&now()-old.at<30000)quantity=old.quantity
     else{
+     if((failedUntil.get(key)??0)>now())throw Error('Native balance cooling down.')
      let work=pending.get(key)
-     if(!work){work=read(link).then(quantity=>{if(!Number.isFinite(quantity)||quantity<0)throw Error('Invalid native balance');cache.set(key,{at:now(),quantity});if(cache.size>500)cache.delete(cache.keys().next().value!);return quantity}).finally(()=>pending.delete(key));pending.set(key,work)}
-     quantity=await work
+     if(!work){
+      work=read(link).then(quantity=>{
+       if(!Number.isFinite(quantity)||quantity<0)throw Error('Invalid native balance')
+       failedUntil.delete(key)
+       cache.set(key,{at:now(),quantity})
+       if(cache.size>500)cache.delete(cache.keys().next().value!)
+       return quantity
+      }).catch(error=>{
+       failedUntil.set(key,now()+15000)
+       if(failedUntil.size>500)failedUntil.delete(failedUntil.keys().next().value!)
+       throw error
+      }).finally(()=>pending.delete(key))
+      pending.set(key,work)
+     }
+     quantity=await within(work,waitMs)
     }
-    const price=(await market)[asset.symbol]
+    quantityMs=Date.now()-began-linkMs
+    stage="price"
+    const price=quantity===0?undefined:(await market)[asset.symbol]
+    const elapsedMs=Date.now()-began
+    if(elapsedMs>=2500||(quantity>0&&!price))console.warn('[pocket-native-timing]',{network,linkMs,quantityMs,priceWaitMs:elapsedMs-linkMs-quantityMs,missingPrice:quantity>0&&!price})
     return {...base,address,quantity,valueUsd:quantity===0?0:price?quantity*price:null,status:'ok' as const}
-   }catch{return {...base,address,quantity:null,valueUsd:null,status:'error' as const}}
+   }catch{
+    if(Date.now()-began>=1500)console.warn('[pocket-native-delay]',{network,stage,ms:Date.now()-began})
+    return {...base,address,quantity:null,valueUsd:null,status:'error' as const}}
   }))
  }
 }
