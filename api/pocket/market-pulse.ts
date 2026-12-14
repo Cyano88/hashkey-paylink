@@ -20,14 +20,16 @@ function history(id:string,days:1|7,key:string){
   const existing=cache.get(slot)
   if(existing&&existing.expires>now)return existing.task
   const task=(async()=>{
-    const response=await fetch('https://pro-api.coingecko.com/api/v3/coins/'+id+'/market_chart?vs_currency=usd&days='+days,{
+    const stock=id==='anthropic'
+    const path=stock?'rwas/anthropic/market_chart?days=':'coins/'+id+'/market_chart?vs_currency=usd&days='
+    const response=await fetch('https://pro-api.coingecko.com/api/v3/'+path+days,{
       headers:{'x-cg-pro-api-key':key},redirect:'error',signal:AbortSignal.timeout(5500)
     })
     if(!response.ok){console.warn('market-pulse provider status',id,days,response.status);throw Error('Pulse unavailable')}
     const raw=await response.json()
-    const prices=samples(raw?.prices,Date.now())
+    const prices=samples(stock?raw?.tokenized_prices:raw?.prices,Date.now())
     if(prices.length<2)throw Error('Missing samples')
-    return {prices,volumes:samples(raw?.total_volumes,Date.now(),true)}
+    return {prices,volumes:samples(stock?raw?.tokenized_total_volumes:raw?.total_volumes,Date.now(),true)}
   })()
   const entry={expires:now+(days===1?minute:30*minute),task}
   cache.set(slot,entry)
@@ -64,7 +66,7 @@ export function pulseMetrics(prices:Point[]){
   return {typical,volatility}
 }
 export async function marketPulse(asset:unknown){
-  const id=typeof asset==='string'?ids.get(asset):undefined
+  const id=asset==='ANT'?'anthropic':typeof asset==='string'?ids.get(asset):undefined
   if(!id)throw Object.assign(Error('Invalid asset'),{status:400})
   const key=process.env.COINGECKO_PRO_API_KEY?.trim()
   if(!key)throw Error('Pulse unavailable')
@@ -76,7 +78,7 @@ export async function marketPulse(asset:unknown){
   const base=closest(prices,time-day,6*minute)??closest(week,time-day,31*minute)
   const volume=closest(volumes,time,6*minute)??null
   const oldVolume=closest(volumes,time-day,6*minute)??closest(weekly?.volumes??[],time-day,31*minute)
-  return {asset,source:'CoinGecko',time,price,...pulseMetrics(prices),
+  return {asset,source:'CoinGecko',...(asset==='ANT'?{instrument:'tokenized-stock'}:{}),time,price,...pulseMetrics(prices),
     five:change(price,closest(prices,time-5*minute,minute)),
     hourly:change(price,closest(prices,time-hour,3*minute)),daily:change(price,base),
     volume,volumeChange:volume===null?null:change(volume,oldVolume),

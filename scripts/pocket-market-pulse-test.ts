@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {marketPulse,pulseMetrics} from '../api/pocket/market-pulse.js'
+import {marketPulse,pulseMetrics,pulseCoinId} from '../api/pocket/market-pulse.js'
 delete process.env.COINGECKO_PRO_API_KEY
 await assert.rejects(marketPulse('BTC'))
 process.env.COINGECKO_PRO_API_KEY='fixture'
@@ -16,6 +16,7 @@ globalThis.fetch=async(url,options)=>{
   if(String(url).includes('/solana/')&&weekly)return new Response('',{status:503})
   const prices=weekly?make(168,3600000):make(288,300000)
   if(String(url).includes('/ethereum/'))prices.forEach(p=>p[0]-=3600000)
+  if(String(url).includes('/rwas/anthropic/market_chart?days='))return Response.json({tokenized_prices:prices,tokenized_total_volumes:prices.map(([t,p])=>[t,p*20])})
   return Response.json({prices,total_volumes:prices.map(([t,p])=>[t,p*20])})
 }
 const [a]=await Promise.all(Array.from({length:25},()=>marketPulse('BTC')))
@@ -40,3 +41,11 @@ assert.equal(pulseMetrics(flat).volatility,'Moderate')
 flat[287][1]=11
 assert.equal(pulseMetrics(flat).volatility,'High')
 console.log('PASS access, inputs, provider failures, freshness, concurrency, changes, volume, median and volatility')
+
+assert.equal(pulseCoinId('ANT'),undefined)
+const ant=await marketPulse('ANT')
+assert.equal(ant.instrument,'tokenized-stock')
+assert.equal(ant.week.length,169)
+assert.equal(ant.volume,7760)
+assert.equal(ant.five,a.five)
+console.log('PASS ANT stock history and crypto stream isolation')
