@@ -1,3 +1,7 @@
+import {isAddress} from 'viem'
+import {PublicKey} from '@solana/web3.js'
+import {findBscWalletOwner,readBscWallet} from './bsc-wallet.js'
+import {findPaymentOwnerByAddress} from '../privy-circle-link.js'
 import {REQUEST_ASSETS,requestNetworks,requestAsset,type RequestNetwork,type RequestAsset} from '../../src/pocket/lib/pocketRequestAssets.js'
 import {verifyRequestTransfer} from './request-transfer-proof.js'
 import {readStockNotices} from './xstocks-notifications-store.js'
@@ -14,7 +18,7 @@ import { pocketRequestRepository, type PocketRequestRepository } from './request
 import { isCircleBridgeComplete, readCircleBridgeStatus } from './circle-bridge-status.js'
 import { sendPocketPush } from './push-devices.js'
 
-type Dependencies = { eurcEnabled?:()=>boolean; nativeEnabled?:()=>boolean; solEnabled?:()=>boolean; readEmbeddedWallet?: (owner:string)=>Promise<string|undefined>; verifyAsset?:typeof verifyRequestTransfer; verifyUser(req: Request): ReturnType<typeof verifiedPrivyUser>; profiles: ProfileRepository; repository: PocketRequestRepository; readWallet?: (key: string) => Promise<CircleLinkRecord | null>; verifyEvm?: typeof verifyEvmUsdcTransfer; findEvm?: typeof findEvmUsdcTransfer; findSolana?: typeof findSolanaUsdcTransfer; solanaConnection?: () => Connection; readBridgeStatus?: typeof readCircleBridgeStatus }
+type Dependencies = { findPaymentOwner?:typeof findPaymentOwnerByAddress; findBscOwner?:typeof findBscWalletOwner; readBsc?:typeof readBscWallet; eurcEnabled?:()=>boolean; nativeEnabled?:()=>boolean; solEnabled?:()=>boolean; readEmbeddedWallet?: (owner:string)=>Promise<string|undefined>; verifyAsset?:typeof verifyRequestTransfer; verifyUser(req: Request): ReturnType<typeof verifiedPrivyUser>; profiles: ProfileRepository; repository: PocketRequestRepository; readWallet?: (key: string) => Promise<CircleLinkRecord | null>; verifyEvm?: typeof verifyEvmUsdcTransfer; findEvm?: typeof findEvmUsdcTransfer; findSolana?: typeof findSolanaUsdcTransfer; solanaConnection?: () => Connection; readBridgeStatus?: typeof readCircleBridgeStatus }
 const fail = (res: Response, status: number, message: string) => res.status(status).json({ ok: false, error: { message } })
 const maskedEmail = (email: string) => {
   const [local, domain] = email.toLowerCase().split('@')
@@ -87,6 +91,41 @@ export function createPocketRequestsHandler(deps: Dependencies) {
       const multiAssetClient=req.headers['x-pocket-request-assets']==='1'
       const needsMulti=(r:{asset?:string;network:string})=>(r.asset||'USDC')!=='USDC'||r.network==='xlayer'
       const identity = await deps.verifyUser(req)
+      if(req.method==='POST' && (req.body?.action==='resolve-address' || (req.body?.action==='resolve-recipient' && req.body?.digitalAssets===true))){
+        const network=req.body.network
+        if(!['base','arc','solana','bsc','xlayer'].includes(network))return fail(res,400,'Choose a supported network.')
+        const valid=(address:unknown):address is string=>{
+          if(typeof address!=='string'||address.length>44)return false
+          if(network!=='solana')return isAddress(address)
+          try{return new PublicKey(address).toBase58()===address}catch{return false}
+        }
+        const reverse=req.body.action==='resolve-address'
+        const query=reverse?req.body.address:normalizePocketId(req.body.pocketId)
+        if(reverse?!valid(query):!isPocketId(query))return fail(res,400,'Check the recipient details.')
+        const missing=()=>reverse?res.json({ok:true,recipient:null}):fail(res,404,'Pocket ID not found.')
+        try{
+          const owner=reverse ? (network==='bsc'||network==='xlayer'
+            ? await (deps.findBscOwner??findBscWalletOwner)(query)
+            : await (deps.findPaymentOwner??findPaymentOwnerByAddress)(network,query)) : null
+          if(reverse && (!owner || owner===identity.userId))return missing()
+          const profile=reverse?await deps.profiles.get(owner!):await deps.profiles.getByPocketId(query)
+          if(!profile || !isPocketId(profile.pocketId) || (reverse && profile.privyUserId!==owner))return missing()
+          const user=profile.privyUserId
+          if(user===identity.userId)return fail(res,400,'Choose another Pocket user.')
+          let address:string|undefined
+          if(network==='bsc')address=(await (deps.readBsc??readBscWallet)(user))?.address
+          else if(network==='xlayer')address=await readAddress(user,network)
+          else {
+            const linked=await deps.readWallet?.(circleLinkKey(user,network))
+            if(linked && linked.privyUserId===user && linked.chain===network && (linked.purpose??'payment')==='payment')address=linked.circleWalletAddress
+          }
+          if(!valid(address))return reverse?missing():fail(res,409,'This user has no wallet on this network.')
+          if(reverse && (network==='solana'?address!==query:address.toLowerCase()!==query.toLowerCase()))return missing()
+          const [local,domain]=(profile.email||'').toLowerCase().split('@')
+          const name=local&&domain?(local.length<=4?local[0]+'...@'+domain:maskedEmail(profile.email!)):'Pocket user'
+          return res.json({ok:true,recipient:{pocketId:profile.pocketId,name,network,address}})
+        }catch{return fail(res,503,'Could not check this recipient. Try again.')}
+      }
       const sender = await deps.profiles.ensure(identity)
       if (req.method === 'POST' && req.body?.action === 'resolve-request-user') {
         const pocketId = normalizePocketId(req.body?.pocketId)

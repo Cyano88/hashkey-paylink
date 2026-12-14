@@ -8,6 +8,12 @@ export function bscLinkedWallet(user:{linkedAccounts:any[]}) {
  return {address:getAddress(accounts[0].address),id:accounts[0].id as string}
 }
 const cached=new Map<string,{until:number;wallet:ReturnType<typeof bscLinkedWallet>}>()
+export async function findBscWalletOwner(address:string){
+ const app=process.env.PRIVY_APP_ID||process.env.VITE_PRIVY_APP_ID, secret=process.env.PRIVY_APP_SECRET
+ if(!app||!secret)throw Error('BNB wallet unavailable.')
+ const user=await new PrivyClient(app,secret).getUserByWalletAddress(address)
+ return user && bscLinkedWallet(user)?.address.toLowerCase()===address.toLowerCase() ? user.id : null
+}
 export async function readBscWallet(owner:string){
  const hit=cached.get(owner);if(hit&&hit.until>Date.now())return hit.wallet
  const app=process.env.PRIVY_APP_ID||process.env.VITE_PRIVY_APP_ID,secret=process.env.PRIVY_APP_SECRET
