@@ -36,7 +36,10 @@ window.fetch=async(path,options={})=>{
   if(appDemo&&new URLSearchParams(location.search).has('pending')){verification.status='submitted';application={companyName:'Example Limited'}}
   if(appDemo&&new URLSearchParams(location.search).has('approved')){
     verification.status='approved';application={companyName:'Example Limited'};
-    if(body.action==='verification-request-change'){verification.changeRequest={area:body.area};return Response.json({ok:true,verification})}
+  }
+  if(body.action==='verification-request-change'&&['approved','submitted'].includes(verification.status)){
+    verification={...verification,revision:verification.revision+1,changeRequest:{area:body.area,requestedAt:new Date().toISOString()}}
+    return Response.json({ok:true,verification})
   }
   if(body.action==='verification-read')return Response.json({ok:true,verification,application});
   if(['verification-save','verification-submit'].includes(body.action)){

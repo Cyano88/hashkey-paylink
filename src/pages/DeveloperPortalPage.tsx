@@ -527,7 +527,7 @@ export default function DeveloperPortalPage() {
             ? <BuilderCountryPanel key={activeProfile.id} profile={activeProfile} busy={busy} onSave={saveProfileCountry}/>
             : <PersonalVerificationPanel/>}
           </section>
-        : <BusinessVerificationPanel exitRef={saveOnExit} key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={()=>{}} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
+        : <BusinessVerificationPanel marketplace={active.capabilities.includes('marketplace_payments')} onDone={requestExit} exitRef={saveOnExit} key={active.id} profileCountry={activeProfile.country} projectId={active.id} onDirty={()=>{}} onBusy={setBusy} onChanged={()=>void loadProjects()}/>}
     </VerificationOverlay>
   }
   const appTabs = [

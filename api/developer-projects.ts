@@ -1,3 +1,4 @@
+import {agreementVersion,businessAgreement,areas} from '../src/developer/businessAgreement.js'
 import {marketplacePortalBalances} from './marketplace/portal-balances.js'
 import {marketplaceKeyAccess} from './marketplace/key-access.js'
 import {validBuilderCountry} from '../src/lib/builderCountries.js'
@@ -960,12 +961,16 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         const docs=dependencies.documents??{write:storeBusinessDocument,read:readBusinessDocument,remove:deleteBusinessDocument}
         let submittedCountry:string|undefined
         const change=async (update:(value:VerificationRecord)=>VerificationRecord)=>{
-          const result=await dependencies.mutate(STORE_KEY,current=>{const latest=current?.projects?.[projectId];if(!latest||latest.ownerId!==project.ownerId)throw Object.assign(Error('App not found.'),{status:404});return {projects:{...current?.projects,[projectId]:{...latest,...(submittedCountry?{profileCountry:submittedCountry}:{}),businessVerification:update(latest.businessVerification??verificationEmpty()),updatedAt:now}}}})
+          const result=await dependencies.mutate(STORE_KEY,current=>{const latest=current?.projects?.[projectId];if(!latest||latest.ownerId!==project.ownerId)throw Object.assign(Error('App not found.'),{status:404})
+            if(submittedCountry&&latest.capabilities?.includes('marketplace_payments')!==project.capabilities?.includes('marketplace_payments'))
+              throw Object.assign(Error('App services changed. Reopen verification to review the current agreement.'),{status:409})
+            return {projects:{...current?.projects,[projectId]:{...latest,...(submittedCountry?{profileCountry:submittedCountry}:{}),businessVerification:update(latest.businessVerification??verificationEmpty()),updatedAt:now}}}})
           return result.projects[projectId].businessVerification!
         }
         if(action.endsWith('-read')){
           if(reviewer)await change(v=>({...v,history:[...v.history,{action:'application_viewed',actor,at:now,revision:v.revision}]}))
-          return res.json({ok:true,verification:publicVerification(verification),application:verification.cipher?JSON.parse(openVerification(verification.cipher,secret)):null,...(reviewer?{history:verification.history,paymentAccess:{operationalStatus:project.operationalStatus||'active',suspensionReason:project.suspensionReason,suspendedAt:project.suspendedAt,suspendedBy:project.suspendedBy,operations:(project.operations||[]).filter(o=>o.action==='suspended'||o.action==='reactivated').slice(-50)}}: {})})
+          const accepted=verification.history.slice().reverse().find(item=>item.action==='submitted')?.agreement
+          return res.json({ok:true,acceptedAgreement:accepted?openVerification(accepted.sealedText,secret):undefined,verification:publicVerification(verification),application:verification.cipher?JSON.parse(openVerification(verification.cipher,secret)):null,...(reviewer?{history:verification.history,paymentAccess:{operationalStatus:project.operationalStatus||'active',suspensionReason:project.suspensionReason,suspendedAt:project.suspendedAt,suspendedBy:project.suspendedBy,operations:(project.operations||[]).filter(o=>o.action==='suspended'||o.action==='reactivated').slice(-50)}}: {})})
         }
         if(action.endsWith('-download')){
           const document=verification.documents.find(d=>d.id===req.body?.documentId)
@@ -989,17 +994,23 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         }
         if(action==='verification-request-change'){
           const area=req.body?.area
-          if(!['Business details','Company documents','Beneficial owners'].includes(area))return res.status(400).json({ok:false,error:'Choose the details to update.'})
+          if(!areas.some(item=>item===area))return res.status(400).json({ok:false,error:'Choose the details to update.'})
           const next=await change(v=>{
-            if(v.status!=='approved'||v.changeRequest||v.revision!==req.body?.revision)
+            if(!['approved','submitted'].includes(v.status)||v.changeRequest||v.revision!==req.body?.revision)
               throw Object.assign(Error('This verification has changed. Refresh to see its status.'),{status:409})
-            return {...v,changeRequest:{area,requestedAt:now},revision:v.revision+1,
+            return {...v,feedback:undefined,changeRequest:{area,requestedAt:now},revision:v.revision+1,
               history:[...v.history,{action:'owner_requested_change',actor,at:now,revision:v.revision+1,note:area}]}
           })
           return res.json({ok:true,verification:publicVerification(next)})
         }
         if(action==='verification-save' || action==='verification-submit'){
           const application=normalizeBusinessApplication(req.body?.application)
+          const submitting=action==='verification-submit'
+          const marketplace=project.capabilities?.includes('marketplace_payments')===true
+          const text=businessAgreement(application.companyName,marketplace)
+          if(submitting && (req.body?.agreement?.accepted!==true || req.body.agreement.version!==agreementVersion || req.body.agreement.text!==text))
+            return res.status(400).json({ok:false,error:'Review and accept the current business agreement before submitting.'})
+          if(!submitting)application.attested=false
           const profile=await ownedProfile(identity.userId,projectBuilderProfileId(project))
           if(profile.country&&application.country!==profile.country)return res.status(409).json({ok:false,error:'Business verification must use the registration country set on this profile.'})
           if(action==='verification-submit'){
@@ -1007,16 +1018,30 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
             submittedCountry=application.country
           }
           const removedDocuments:typeof verification.documents=[]
-          const next=await change(v=>{assertVerificationEditable(v,req.body?.revision);const documents=v.documents.filter(d=>!d.slot.startsWith('owner-')||application.owners.some(o=>d.slot==='owner-id:'+o.id||d.slot==='owner-address:'+o.id));removedDocuments.push(...v.documents.filter(d=>!documents.includes(d)));if(action==='verification-submit')validateBusinessSubmission(application,documents,dependencies.now());return {...v,documents,cipher:sealVerification(JSON.stringify(application),secret),status:action==='verification-submit'?'submitted':'draft',revision:v.revision+1,feedback:action==='verification-submit'?undefined:v.feedback,submittedAt:action==='verification-submit'?now:undefined,history:[...v.history,{action:action==='verification-submit'?'submitted':'draft_saved',actor,at:now,revision:v.revision+1}]}})
+          const next=await change(v=>{assertVerificationEditable(v,req.body?.revision);const documents=v.documents.filter(d=>!d.slot.startsWith('owner-')||application.owners.some(o=>d.slot==='owner-id:'+o.id||d.slot==='owner-address:'+o.id));removedDocuments.push(...v.documents.filter(d=>!documents.includes(d)));if(submitting)validateBusinessSubmission(application,documents,dependencies.now())
+            const agreement=submitting?{projectId,version:agreementVersion,sealedText:sealVerification(text,secret),scope:marketplace?'marketplace':'merchant',
+              digest:createHash('sha256').update(text).digest('hex'),
+              submissionDigest:createHash('sha256').update(JSON.stringify({application,documents})).digest('hex')}:undefined
+            return {...v,documents,cipher:sealVerification(JSON.stringify(application),secret),status:action==='verification-submit'?'submitted':'draft',revision:v.revision+1,correctionArea:submitting?undefined:v.correctionArea,feedback:submitting?undefined:v.feedback,submittedAt:action==='verification-submit'?now:undefined,history:[...v.history,{action:submitting?'submitted':'draft_saved',actor,at:now,revision:v.revision+1,agreement}]}})
           for(const document of removedDocuments)await docs.remove(projectId,document.id).catch(()=>{})
           return res.json({ok:true,verification:publicVerification(next)})
+        }
+        if(action==='admin-verification-review'&&req.body?.decision==='decline_change'){
+          const feedback=clean(req.body?.feedback,2000)
+          if(feedback.length<10)return res.status(400).json({ok:false,error:'Explain why the requested change cannot be made.'})
+          const next=await change(v=>{
+            if(!v.changeRequest||v.revision!==req.body?.revision||!['submitted','approved'].includes(v.status))
+              throw Object.assign(Error('Refresh this application before continuing.'),{status:409})
+            return {...v,changeRequest:undefined,revision:v.revision+1,feedback,history:[...v.history,{action:'change_declined',actor,at:now,revision:v.revision+1,note:feedback}]}
+          })
+          return res.json({ok:true,verification:publicVerification(next),history:next.history})
         }
         if(action==='admin-verification-review'){
           const decision=req.body?.decision,feedback=clean(req.body?.feedback,2000),smileReference=clean(req.body?.smileReference,200)
           if(!['approved','changes_requested','rejected'].includes(decision))return res.status(400).json({ok:false,error:'Choose a review decision.'})
           if(decision==='approved'&&(!smileReference||req.body?.checksComplete!==true))return res.status(400).json({ok:false,error:'Record the Smile check reference and confirm the review checks.'})
           if(decision!=='approved'&&feedback.length<10)return res.status(400).json({ok:false,error:'Explain what the applicant needs to address.'})
-          const next=await change(v=>{if((v.status!=='submitted'&&!(v.status==='approved'&&decision==='changes_requested'))||v.revision!==req.body?.revision)throw Object.assign(Error('This submission changed. Reload before reviewing.'),{status:409});return {...v,changeRequest:undefined,status:decision,required:decision==='changes_requested'?v.required:true,revision:v.revision+1,feedback,reviewedAt:now,history:[...v.history,{action:decision,actor,at:now,revision:v.revision+1,note:feedback,smileReference}]}})
+          const next=await change(v=>{if((v.status!=='submitted'&&!(v.status==='approved'&&decision==='changes_requested'))||v.revision!==req.body?.revision)throw Object.assign(Error('This submission changed. Reload before reviewing.'),{status:409});return {...v,changeRequest:undefined,correctionArea:decision==='changes_requested'?(areas.find(a=>a===req.body?.correctionArea)??v.changeRequest?.area):undefined,status:decision,required:decision==='changes_requested'?v.required:true,revision:v.revision+1,feedback,reviewedAt:now,history:[...v.history,{action:decision,actor,at:now,revision:v.revision+1,note:feedback,smileReference}]}})
           return res.json({ok:true,verification:publicVerification(next),history:next.history})
         }
         return res.status(400).json({ok:false,error:'Unknown verification action.'})
