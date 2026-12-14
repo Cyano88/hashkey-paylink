@@ -436,9 +436,20 @@ export async function createPaycrestOfframpOrder(input: {
   else if (checkoutFee) Object.assign(payload, xpaySenderFee())
   else if (senderFeePercent) payload.senderFeePercent = senderFeePercent
 
-  let data = await paycrestFetch<any>('/v2/sender/orders', {
-    method: 'POST',
-    body: JSON.stringify(payload),
+  const create = (ref:string) => paycrestFetch<any>('/v2/sender/orders', {
+    method:'POST', body: JSON.stringify({...payload,reference:ref})
+  })
+  let data = await create(reference).catch(async error => {
+    if (!profileFee || referenceSuffix || !(error instanceof PaycrestRequestError) ||
+        !/reference already exists/i.test(error.message)) throw error
+    const {renewExpiredBankReference} = await import('./pocket/bank-renewal.js')
+    return renewExpiredBankReference({
+      reference, amount:input.amountNgn, token, currency:input.fiatCurrency ?? 'NGN',
+      refundAddress:input.refundAddress, bankCode:input.bankCode, accountNumber:input.accountNumber
+    }, ref => paycrestFetch('/v2/sender/orders/'+encodeURIComponent(ref),{method:'GET'}), async ref => {
+      if (await getPaycrestPosOrder(input.intentId)) throw Object.assign(Error('This transfer has already been prepared. Reopen the review.'),{status:409})
+      return create(ref)
+    })
   })
   mark?.('providerOrder')
   let merchantBudget:Awaited<ReturnType<typeof createMerchantPayoutBudget>>|undefined

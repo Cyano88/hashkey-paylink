@@ -132,8 +132,16 @@ export function createPaymentExecutionRepository(options: Options = {}) {
     },
     async get(ownerId: string, intentId: string) { const intent = (await readStore()).intents[intentId]; return intent?.ownerId === ownerId ? intent : undefined },
     async findByIdempotency(ownerId: string, kind: PaymentExecutionKind, idempotencyKey: string) {
+      const lookup = scope(clean(ownerId, 180), kind, clean(idempotencyKey, 160))
+      if (kind === 'bank_payout' && durable && !options.readDurable && !options.mutateDurable) {
+        const id = await readDurableJson<string>(storeKey,['idempotency',lookup])
+        if (!id) return undefined
+        const saved = await readDurableJson<Store['intents'][string]>(storeKey,['intents',id])
+        if (!saved || saved.ownerId !== clean(ownerId,180) || saved.kind !== kind) throw Error('Could not verify the earlier payout.')
+        return saved
+      }
       const store = await readStore()
-      const intentId = store.idempotency[scope(clean(ownerId, 180), kind, clean(idempotencyKey, 160))]
+      const intentId = store.idempotency[lookup]
       const intent = store.intents[intentId]
       return intent?.ownerId === clean(ownerId, 180) && intent.kind === kind ? intent : undefined
     },

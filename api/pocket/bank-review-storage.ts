@@ -37,3 +37,10 @@ export const insertDraft = `
   ), updated_at=now()
   WHERE store_key=$1 AND jsonb_typeof(value->'merchants')='object' AND jsonb_typeof(value->'intents')='object'
     AND NOT (value->'merchants' ? $4) AND NOT (value->'intents' ? $5)`
+
+// Bank preparation has no transfer to reconcile. Persist its audit atomically
+// with the draft, independently of the shared wallet execution journal.
+export const insertAuditedDraft = `
+  WITH created AS (${insertDraft} RETURNING store_key)
+  INSERT INTO render_durable_kv (store_key,value,updated_at)
+  SELECT $6::text,$7::jsonb,now() FROM created`

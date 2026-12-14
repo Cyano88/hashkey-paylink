@@ -1,6 +1,6 @@
 // Run with node --import tsx and @electric-sql/pglite installed in the test environment.
 import assert from 'node:assert/strict'
-import {appendAudit,insertDraft,insertOrder,insertExecution,removePublished} from '../api/pocket/bank-review-storage.ts'
+import {appendAudit,insertAuditedDraft,insertDraft,insertOrder,insertExecution,removePublished} from '../api/pocket/bank-review-storage.ts'
 const {PGlite}=await import(process.env.PGLITE_MODULE || '@electric-sql/pglite')
 const db=new PGlite()
 const json=JSON.stringify
@@ -9,13 +9,19 @@ try{
  const initial={actions:{old:{action:'other'}},orders:{funded:{status:'settled'}},merchants:{old:{}},intents:{old:{}},ledgerOutbox:{other:{id:'old'}},idempotency:{old:'old'}}
  await db.query('insert into render_durable_kv values ($1,$2,now())',['test',json(initial)])
  const run=async(sql,args,count=1)=>assert.equal((await db.query(sql,['test',...args])).affectedRows,count)
- const read=async()=> (await db.query('select value from render_durable_kv')).rows[0].value
+ const read=async()=> (await db.query('select value from render_durable_kv where store_key=$1',['test'])).rows[0].value
  const audit={action:'prepare-direct-bank-payout',ownerId:'owner',idempotencyKey:'key'}
  await run(appendAudit,['a',json({...audit,id:'a'}),json(audit)])
  await run(appendAudit,['b',json({...audit,id:'b'}),json(audit)],0)
  const draft=[json({m:{id:'m'}}),json({i:{id:'i'}}),'m','i']
  await run(insertDraft,draft)
  await run(insertDraft,draft,0)
+ const fresh=[json({m2:{id:'m2'}}),json({i2:{id:'i2'}}),'m2','i2','audit:i2',json(audit)]
+ await run(insertAuditedDraft,fresh)
+ await run(insertAuditedDraft,fresh,0)
+ assert.deepEqual((await db.query("select value from render_durable_kv where store_key='audit:i2'")).rows[0].value,audit)
+ await assert.rejects(run(insertAuditedDraft,[json({m3:{}}),json({i3:{}}),'m3','i3','audit:i2',json(audit)]),/duplicate key/)
+ assert(!(await read()).intents.i3)
  const order=[json({p:{id:'p'},i:{id:'p'}}),['i','p']]
  await run(insertOrder,order)
  await run(insertOrder,order,0)

@@ -910,12 +910,15 @@ export async function createNgPosBankReceive(req: Request, body: Record<string, 
   if (review && body.direct_payout === true) {
     // Start the existing single-flight capacity read early. The mandatory
     // allowance check still waits for a valid value before creating an order.
+    void readPocketPaycrestQuote('0.5', currency, baseStablecoin(body.source_asset)).catch(() => undefined)
     void import('./pocket/spending-limits.js').then(m => m.readPocketBankPayoutLimit(currency)).catch(() => undefined)
   }
   const idempotencyKey = creationIdempotencyKey(req, body)
   if (!idempotencyKey) throw ngPosRequestError(400, 'Missing or invalid idempotency key.')
-  const store = await readStore()
   const directPayout = body.direct_payout === true
+  const newDirect = review && directPayout && HAS_DURABLE_STORE && !body.use_saved_bank &&
+    !await readDurableJson<MerchantProfile>(NG_POS_STORE_KEY,['merchants',idempotentResourceId('bank',ownerId,idempotencyKey)])
+  const store:Store = newDirect ? {merchants:{},intents:{},bank_send_links:{}} : await readStore()
   const sourceToken = baseStablecoin(body.source_asset)
   if (sourceToken === 'USDT' && !usdtPayoutAllowed({wallet:body.wallet_address,account:body.account_number,bankCode:body.bank_code,amount:body.amount})) throw ngPosRequestError(503, 'USDT bank payouts are not available yet.')
   if (sourceToken === 'USDT' && country !== 'NG') throw ngPosRequestError(400, 'USDT bank payouts currently support Nigeria only.')
@@ -1067,12 +1070,20 @@ export async function createNgPosBankReceive(req: Request, body: Record<string, 
   }
   merchant.creation_response = response
   if (review && directPayout && intentId && store.intents?.[intentId] && HAS_DURABLE_STORE) {
-    const {insertDraft} = await import('./pocket/bank-review-storage.js')
-    const inserted = await queryDurablePostgres(insertDraft, [NG_POS_STORE_KEY,
+    const {insertAuditedDraft} = await import('./pocket/bank-review-storage.js')
+    const audit = {
+      id:intentId, action:'prepare-direct-bank-payout', status:'completed', resourceId:merchant.merchant_id,
+      ownerId:createHash('sha256').update(`privy:${ownerId}`.toLowerCase()).digest('hex').slice(0,32),
+      idempotencyKey, metadata:{amount:amountNgnText,network:'base'}, createdAt:Date.parse(now),updatedAt:Date.parse(now)
+    }
+    const inserted = await queryDurablePostgres(insertAuditedDraft, [NG_POS_STORE_KEY,
       JSON.stringify({[merchant.merchant_id]:merchant}),JSON.stringify({[intentId]:store.intents[intentId]}),
-      merchant.merchant_id,intentId])
+      merchant.merchant_id,intentId,NG_POS_STORE_KEY+":bank-draft-audit:"+intentId,JSON.stringify(audit)])
     if (inserted.rowCount !== 1) throw ngPosRequestError(409,'This transfer is already being prepared. Try again shortly.')
-  } else await writeStore(store)
+    review.mark('draft')
+    return response
+  }
+  await writeStore(store)
   review?.mark('draft')
   await recordCirclePocketAction({
     ownerId: createHash('sha256').update(`privy:${ownerId}`.toLowerCase()).digest('hex').slice(0, 32),

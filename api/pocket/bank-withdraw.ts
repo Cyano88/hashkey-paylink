@@ -318,11 +318,11 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) return res.status(400).json({ ok: false, error: 'Open your Base Circle wallet before withdrawing.' })
         if (!accountNumber || !text(req.body?.account_name) || !text(req.body?.bank_code)) return res.status(400).json({ ok: false, error: 'Enter a valid destination bank account.' })
         const review: BankReviewContext = { identity: { userId: identity.userId, email: identity.email ?? '' }, mark }
-        await dependencies.authorizeBankAccount(req, {...req.body, currency, account_number: accountNumber}, undefined, review.identity)
-        mark('beneficiary')
-
-        const replay = await dependencies.executions.findByIdempotency(identity.userId, 'bank_payout', idempotencyKey)
-        mark('replayLookup')
+        const [, replay] = await Promise.all([
+          dependencies.authorizeBankAccount(req, {...req.body, currency, account_number: accountNumber}, undefined, review.identity),
+          dependencies.executions.findByIdempotency(identity.userId, 'bank_payout', idempotencyKey)
+        ])
+        mark('beneficiaryAndReplay')
         if (replay) {
           const requestedBeneficiary = beneficiaryFingerprint(text(req.body?.bank_code, 20), accountNumber)
           const sameRequest = baseStablecoin(replay.metadata.asset) === asset && (replay.metadata.fiatCurrency || 'NGN') === currency && Number(replay.metadata.amountNgn) === Number(amount)
