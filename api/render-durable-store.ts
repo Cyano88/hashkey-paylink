@@ -1,3 +1,4 @@
+import { monitorPostgres } from './postgres-connection.js'
 import pg from 'pg'
 
 const { Pool } = pg
@@ -55,6 +56,7 @@ export function renderDurableStoreConnectionConfig(
 const pool = DATABASE_URL
   ? new Pool(renderDurableStoreConnectionConfig(DATABASE_URL))
   : null
+monitorPostgres(pool, 'render-durable-store')
 
 let schemaReady: Promise<void> | null = null
 
@@ -70,7 +72,7 @@ async function ensureSchema() {
       value jsonb not null,
       updated_at timestamptz not null default now()
     );
-  `).then(() => undefined)
+  `).then(() => undefined).catch(error => { schemaReady = null; throw error })
   await schemaReady
 }
 

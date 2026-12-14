@@ -143,6 +143,18 @@ const unavailablePayout = await request(unavailableHandler, prepareBody, { autho
 assert.equal(unavailablePayout.statusCode, 503)
 assert.equal(unavailablePayout.body.error, 'This Naira amount is unavailable right now. Try another amount.')
 
+const disconnected = createPocketBankWithdrawHandler({
+  executions,
+  verifyUser: async () => ({ userId: 'privy-user-1', email: 'ada@example.com' }),
+  authorizeBankAccount: async () => undefined,
+  createBankReceive: async () => { throw new Error('Connection terminated unexpectedly') },
+})
+const interrupted = await request(disconnected, prepareBody, { authorization: 'Bearer privy-token', 'idempotency-key': 'pocket:bank-withdraw:test-request-0003' })
+assert.equal(interrupted.statusCode, 503)
+assert.equal(interrupted.body.code, 'BANK_SERVICE_INTERRUPTED')
+assert.match(interrupted.body.error, /Continue again/)
+assert.doesNotMatch(interrupted.body.error, /terminated|postgres/i)
+
 const authorized = await request(handler, {
   action: 'authorize',
   intent_id: processingOrder.intent_id,

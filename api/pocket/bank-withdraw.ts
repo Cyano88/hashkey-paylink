@@ -1,3 +1,4 @@
+import { isDatabaseDisconnect } from '../postgres-connection.js'
 import {baseStablecoin} from '../../src/lib/baseStablecoins.js'
 import {usdtPayoutAllowed} from './usdt-payout-gate.js'
 import { forwardPocketRequest } from './forward-request.js'
@@ -572,6 +573,15 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
       return res.status(400).json({ ok: false, error: 'Unknown bank payout action.' })
     } catch (reason) {
       const error = reason as Error & { status?: number;code?:string;remainingNgn?:number;dailyLimitNgn?:number;remainingUsd?:number;dailyLimitUsd?:number }
+      if (isDatabaseDisconnect(reason)) {
+        const beforeReview = req.body?.action === 'prepare'
+        return res.status(503).json({
+          ok: false, code: 'BANK_SERVICE_INTERRUPTED',
+          error: beforeReview
+            ? 'We couldn’t load the transfer details. Wait a moment, then tap Continue again.'
+            : 'We couldn’t confirm the transfer status. Check Activity before trying again.',
+        })
+      }
       const message = /no provider available|provider.*amount|conversion with amount/i.test(error.message || '')
         ? (req.body?.country === 'TZ' ? 'This amount is unavailable in Tanzania. Try a different amount.' : req.body?.country === 'KE' ? 'This Kenya shilling amount is unavailable right now. Try another amount.' : req.body?.country === 'UG' ? 'This Uganda shilling amount is unavailable right now. Try another amount.' : 'This Naira amount is unavailable right now. Try another amount.')
         : error.message || 'Bank payout failed.'

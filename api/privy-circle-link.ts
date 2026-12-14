@@ -1,3 +1,4 @@
+import { monitorPostgres } from './postgres-connection.js'
 import { isEvmReplacementCandidate } from '../src/lib/circleEvmReplacement.js'
 import type { Request, Response } from 'express'
 import { mkdir, readFile, writeFile } from 'fs/promises'
@@ -18,6 +19,7 @@ const { Pool } = pg
 const pool = DATABASE_URL
   ? new Pool(renderDurableStoreConnectionConfig(DATABASE_URL))
   : null
+monitorPostgres(pool, 'privy-circle-link')
 
 let schemaReady: Promise<void> | null = null
 function ensureSchema() {
@@ -36,7 +38,7 @@ function ensureSchema() {
         updated_at timestamptz not null default now()
       );
       create index if not exists privy_circle_links_user_chain_idx on privy_circle_links (privy_user_id, chain);
-    `).then(() => undefined)
+    `).then(() => undefined).catch(error => { schemaReady = null; throw error })
   }
   return schemaReady
 }

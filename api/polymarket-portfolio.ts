@@ -1,3 +1,4 @@
+import { monitorPostgres } from './postgres-connection.js'
 import type { Request, Response } from 'express'
 import pg from 'pg'
 import { isAddress } from 'viem'
@@ -32,6 +33,7 @@ const pool = DATABASE_URL
         : { rejectUnauthorized: false },
     })
   : null
+monitorPostgres(pool, 'polymarket-portfolio')
 
 let schemaReady: Promise<void> | null = null
 
@@ -127,7 +129,7 @@ function ensureSchema() {
         on polymarket_alert_history (privy_user_id, created_at desc);
       create index if not exists polymarket_watchlist_user_idx
         on polymarket_watchlist (privy_user_id);
-    `).then(() => undefined)
+    `).then(() => undefined).catch(error => { schemaReady = null; throw error })
   }
   return schemaReady
 }

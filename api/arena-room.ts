@@ -1,3 +1,4 @@
+import { monitorPostgres } from './postgres-connection.js'
 import type { Request, Response } from 'express'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -168,6 +169,7 @@ const pool = DATABASE_URL
         : { rejectUnauthorized: false },
     })
   : null
+monitorPostgres(pool, 'arena-room')
 
 let schemaReady: Promise<void> | null = null
 
@@ -212,7 +214,7 @@ function ensureSchema() {
       alter table arena_rooms add column if not exists host_privy_user_id text;
       create index if not exists arena_rooms_created_at_idx on arena_rooms (created_at desc);
       create index if not exists arena_rooms_host_privy_idx on arena_rooms (host_privy_user_id);
-    `).then(() => undefined)
+    `).then(() => undefined).catch(error => { schemaReady = null; throw error })
   }
   return schemaReady
 }
