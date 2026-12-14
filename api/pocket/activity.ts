@@ -1,3 +1,4 @@
+import {yearContract} from './year-contract.js'
 import {readPocketMarketplaceActivity} from './marketplace-activity.js'
 import {merchantFeeTotal} from '../../src/lib/merchantPaymentFees.js'
 import {readCrossBridgeActivity} from './cross-bridge-activity.js'
@@ -97,10 +98,11 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     const m=record.metadata
     // A Circle challenge without a signed transaction is a draft, not a trade.
     if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
-    const sideLabel=m.side==='up'?'Up':'Down'
+    const contract=yearContract(m.ticker)
+    const sideLabel=contract?(m.side==='up'?'Yes':'No'):m.side==='up'?'Up':'Down'
     const selling=m.direction==='sell'
     const assetCode=/^WX(ANT|NVDA|ZEC|BTC|ETH|SOL|HYPE|XRP)/.exec(m.ticker||'')?.[1]
-    const marketName=assetCode?predictionAssetNames[assetCode]:'Market'
+    const marketName=contract?contract.label:assetCode?predictionAssetNames[assetCode]:'Market'
     const marketDuration=predictionDurationLabel(m.series,m.ticker)
     const marketLabel=marketName+' '+sideLabel+(marketDuration?' · '+marketDuration:'')
     const buyPartial=record.status==='completed'&&!selling&&m.partialFill==='true'&&Boolean(m.filledInputUnits)

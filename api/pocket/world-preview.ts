@@ -1,3 +1,4 @@
+import {yearContract,yearSeries} from './year-contract.js'
 import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import type {Request, Response} from 'express'
 import {nextPulse} from './market-pulse-stream.js'
@@ -7,7 +8,7 @@ import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
 import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
 import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
-import {equityHistory,displayBitcoinMarket, predictionBoard, cryptoMarketBoard, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {yearBoard,equityHistory,displayBitcoinMarket, predictionBoard, cryptoMarketBoard, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 const worldWithdrawalReconcileAt=new Map<string,number>()
 
@@ -15,14 +16,17 @@ export async function worldPreview(query: Request['query']) {
   const series=query.series??'WXBTC60M'
   if(typeof series!=='string')throw Object.assign(Error('Invalid market.'),{status:400})
   const displayOnly=query.view==='detail'&&query.side===undefined&&query.units===undefined&&query.ticker===undefined
-  const market = displayOnly ? await displayBitcoinMarket(series) : await currentBitcoinMarket(series)
+  const selected=displayOnly?query.contract:query.ticker
+  const ticker=typeof selected==='string'?selected:undefined
+  const market = displayOnly ? await displayBitcoinMarket(series,ticker) : await currentBitcoinMarket(series,ticker)
   if (query.side === undefined && query.units === undefined && query.ticker === undefined) {
-    return {...(displayOnly&&"paused" in market?{paused:true}:{}),opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:displayOnly&&/^WX(ANT|NVDA)5M$/.test(series)?await equityHistory(market):[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
+    return {...(displayOnly&&"paused" in market?{paused:true}:{}),opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:displayOnly&&(yearSeries(series)||/^WX(ANT|NVDA)5M$/.test(series))?await equityHistory(market):[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
   }
   if (query.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status:409})
   if ((query.side !== 'up' && query.side !== 'down') || typeof query.units !== 'string' || !/^[1-9][0-9]{0,14}$/.test(query.units)) {
     throw Object.assign(Error('Enter a valid USDC amount and choose a side.'), {status:400})
   }
+  if(yearSeries(series)&&!(query.side==='up'?market.yesAsk:market.noAsk))throw Object.assign(Error('No offer for this outcome.'),{status:422,code:'route_not_found'})
   let wallet: PublicKey | undefined
   if(query.wallet!==undefined){
     try { wallet=new PublicKey(String(query.wallet)) }
@@ -95,6 +99,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
       catch(error){return res.status((error as {status?:number}).status===400?400:503).json({error:'Market pulse unavailable.'})}
     }
     if(req.method==='GET'&&req.query.view==='tape')return res.json({quotes:await marketTape()})
+    if(req.method==='GET'&&req.query.view==='long')return res.json(await yearBoard())
     if(req.query.view==='markets')return res.json(req.query.equities==='2'?await predictionBoard(true):req.query.equities==='1'?await predictionBoard():await cryptoMarketBoard())
     if(req.query.view==='spot'){
       const asset=req.query.asset,open=Number(req.query.open),close=Number(req.query.close)
@@ -126,7 +131,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
             // the quote estimate and must not be presented as the amount charged.
             const isEnriched=legacyFailure?.id===record.id
             const feeLamports=Number(m.actualFeeLamports||(isEnriched?legacyFailureDetails?.actualFeeLamports:undefined)||0)
-            return {id:'failed-order:'+record.id,title:names[assetCode]+' '+(m.side==='up'?'Up':'Down'),ticker,side:(m.direction==='sell'?'sell':'buy')+'_'+(m.side==='up'?'yes':'no'),outcome:m.side==='up'?'up':'down',kind:m.direction==='sell'?'sell':'buy',status:'failed',usd:null,amount:inputUnits>0n?String(Number(inputUnits)/1e6):undefined,time:Math.floor(record.createdAt/1000),chain:'solana',txHash:m.txHash,feeAmount:Number.isSafeInteger(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(9):undefined,feeAsset:'SOL',failureReason:m.failureReason||(isEnriched?legacyFailureDetails?.failureReason:undefined)||'unknown_failure'}
+            return {id:'failed-order:'+record.id,title:yearContract(ticker)?yearContract(ticker)!.label+' '+(m.side==='up'?'Yes':'No'):names[assetCode]+' '+(m.side==='up'?'Up':'Down'),ticker,side:(m.direction==='sell'?'sell':'buy')+'_'+(m.side==='up'?'yes':'no'),outcome:m.side==='up'?'up':'down',kind:m.direction==='sell'?'sell':'buy',status:'failed',usd:null,amount:inputUnits>0n?String(Number(inputUnits)/1e6):undefined,time:Math.floor(record.createdAt/1000),chain:'solana',txHash:m.txHash,feeAmount:Number.isSafeInteger(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(9):undefined,feeAsset:'SOL',failureReason:m.failureReason||(isEnriched?legacyFailureDetails?.failureReason:undefined)||'unknown_failure'}
           })
         let withdrawals=initialWithdrawals
         const pending=withdrawals.find(record=>record.metadata?.walletAddress===wallet&&record.status==='submitted'&&typeof record.metadata?.txHash==='string')

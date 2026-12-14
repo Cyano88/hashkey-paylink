@@ -1,3 +1,4 @@
+import {yearContract,yearSeries} from './year-contract.js'
 import {inspectWorldSigningEnvelope} from './world-prediction-signature.js'
 import {PublicKey} from '@solana/web3.js'
 
@@ -92,10 +93,12 @@ export function bitcoinMarketRules(rules: WorldMarket['rulesPrimary'],showSpot=t
   return `Resolves Up if the ${seconds}-second average ${asset}/USD price at ${closeTime} is at least the ${seconds}-second average at ${openTime}. Otherwise, it resolves Down.${showSpot?' The live spot price is indicative; the market result follows this comparison.':''}`
 }
 
-export function currentBitcoinMarket(series = 'WXBTC60M') {
+export function currentBitcoinMarket(series = 'WXBTC60M',ticker?:string) {
+  if(yearSeries(series))return exactYearMarket(series,ticker)
   return readBitcoinMarket(series,false)
 }
-export function displayBitcoinMarket(series:string){
+export function displayBitcoinMarket(series:string,ticker?:string){
+  if(yearSeries(series))return exactYearMarket(series,ticker)
   return readBitcoinMarket(series,true)
 }
 async function readBitcoinMarket(series:string,displayOnly:boolean) {
@@ -122,12 +125,14 @@ async function readBitcoinMarket(series:string,displayOnly:boolean) {
 
 export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeof currentBitcoinMarket>>) {
   const end = Math.min(Math.floor(Date.now()/1000), market.closesAt)
+  const long=!!yearContract(market.ticker)
+  const start=long?Math.max(market.opensAt,end-86400):market.opensAt
   const url = new URL('/api/v1/market/'+encodeURIComponent(market.ticker)+'/percentage-history', metadataApi)
-  url.search = new URLSearchParams({startTs:String(market.opensAt),endTs:String(end),resolution:/^WX(ANT|NVDA)5M-/.test(market.ticker)?'5':'60'}).toString()
+  url.search = new URLSearchParams({startTs:String(start),endTs:String(end),resolution:long?'3600':/^WX(ANT|NVDA)5M-/.test(market.ticker)?'5':'60'}).toString()
   const series = await readWorld(url,4000)
   if (series.yesMint !== market.up || series.noMint !== market.down || !Array.isArray(series.points)) return []
   return series.points.filter((p: {ts:number;percentage:number}) =>
-    Number.isInteger(p.ts) && p.ts >= market.opensAt && p.ts <= end &&
+    Number.isInteger(p.ts) && p.ts >= start && p.ts <= end &&
     Number.isFinite(p.percentage) && p.percentage >= 0 && p.percentage <= 1
   ).sort((a:{ts:number}, b:{ts:number})=>a.ts-b.ts)
 }
@@ -485,10 +490,79 @@ type HistoryPoint={ts:number;percentage:number}
 const histories=new Map<string,{ticker:string;until:number;request:Promise<HistoryPoint[]>}>()
 export function equityHistory(market:Awaited<ReturnType<typeof displayBitcoinMarket>>):Promise<HistoryPoint[]>{
   const series=market.ticker.split('-')[0]
-  if(!isEquity(series)||market.closesAt*1000<=Date.now())return Promise.resolve([])
-  const cached=histories.get(series)
+  if((!isEquity(series)&&!yearContract(market.ticker))||market.closesAt*1000<=Date.now())return Promise.resolve([])
+  const cached=histories.get(market.ticker)
   if(cached?.ticker===market.ticker&&cached.until>Date.now())return cached.request
   const request=bitcoinProbabilityHistory(market).catch(()=>[])
-  histories.set(series,{ticker:market.ticker,until:Date.now()+4500,request})
+  histories.set(market.ticker,{ticker:market.ticker,until:Date.now()+4500,request})
   return request
+}
+
+type YearMarket=WorldMarket&{marketType:string;noSubTitle:string;rulesSecondary:WorldMarket['rulesPrimary']}
+type YearEvent={ticker:string;seriesTicker:string;category:string;markets:YearMarket[]}
+const yearClose=1798750800
+function yearRules(m:YearMarket,c:NonNullable<ReturnType<typeof yearContract>>){
+  const primary=m.rulesPrimary,secondary=m.rulesSecondary
+  if(!primary||typeof primary==='string'||!secondary||typeof secondary==='string')return
+  const tokens=primary.tokens
+  if(c.asset==='BTC'){
+    if(!secondary.template.startsWith('The Bitcoin price is the BTC/USD price reported on-chain by Chainlink'))return
+    if(m.ticker==='WXBTCYR-26200K-YES'){
+      if(primary.template!=='Resolves YES if the price of Bitcoin (BTC/USD) trades above $200,000 at any point during 2026; otherwise resolves NO.')return
+    }else if(tokens?.threshold?.value!==c.range||primary.template!=='Resolves YES if the price of Bitcoin (BTC/USD) trades {threshold} at any point during 2026; otherwise resolves NO.')return
+  }else if(m.ticker==='WXSPXPOS-26YE-YES'){
+    if(primary.template!=='Resolves YES if the S&P 500 closes 2026 above its 2025 year-end closing level; otherwise resolves NO.')return
+  }else if(tokens?.range?.value!==c.range||tokens.index?.value!==c.name+' Index'||tokens.closeTime?.value!==yearClose||
+    primary.template!=='Resolves YES if the value of the {index} at {closeTime} is {range}; otherwise resolves NO.')return
+  const rules=[primary,secondary].map(r=>r.template.replace(/\{(\w+)\}/g,(_,k:string)=>{
+    const v=r.tokens?.[k]
+    if(v?.type==='timestamp'&&v.value===yearClose)return '31 Dec 2026, 21:00 UTC'
+    return v?.type==='string'?String(v.value):'{unknown}'
+  })).join(' ')
+  return !/[{}]/.test(rules)&&rules.length<1200?rules:undefined
+}
+function yearRow(e:YearEvent,m:YearMarket){
+  const c=yearContract(m.ticker),now=Date.now()/1000
+  if(!c||m.marketType!=='binary'||m.status!=='active'||m.eventTicker!==e.ticker||
+     e.ticker!==m.ticker.slice(0,m.ticker.lastIndexOf('-'))||e.seriesTicker!==m.ticker.split('-')[0]||
+     e.category?.toLowerCase()!==(c.asset==='BTC'?'crypto':'finance')||m.title!==c.title||m.yesSubTitle!=='Yes'||m.noSubTitle!=='No'||
+     !Number.isSafeInteger(m.openTime)||m.openTime>now||m.closeTime!==yearClose||now>=m.closeTime)return
+  const rules=yearRules(m,c),acc=m.accounts?.[settlementMint]
+  if(!rules||!acc?.yesMint||!acc.noMint||acc.yesMint===acc.noMint)return
+  const ask=(p?:string|null)=>p&&Number(p)>0&&Number(p)<1?p:null
+  try{return {ticker:m.ticker,title:c.question,opensAt:m.openTime,closesAt:m.closeTime,
+    yesAsk:ask(m.yesAsk),noAsk:ask(m.noAsk),target:c.label,rules,
+    up:new PublicKey(acc.yesMint).toBase58(),down:new PublicKey(acc.noMint).toBase58()}}
+  catch{return}
+}
+type YearRow=NonNullable<ReturnType<typeof yearRow>>
+const yearCache=new Map<string,{until:number;request:Promise<YearRow[]>}>()
+function readYear(series:string){
+  const cached=yearCache.get(series)
+  if(cached&&cached.until>Date.now())return cached.request
+  const url=new URL('/api/v1/events',metadataApi)
+  url.search=new URLSearchParams({seriesTicker:series,status:'active',withNestedMarkets:'true',limit:'200'}).toString()
+  const request=readWorld(url,7000).then(({events}:{events:YearEvent[]})=>{
+    const rows:YearRow[]=[]
+    for(const e of events)if(e.seriesTicker===series)for(const m of e.markets??[]){
+      const row=yearRow(e,m)
+      if(row)rows.push(row)
+    }
+    return rows
+  })
+  yearCache.set(series,{until:Math.min(yearClose*1000,Date.now()+10000),request})
+  return request
+}
+export async function yearBoard(){
+  if(Date.now()>=yearClose*1000)return {cards:[],partial:false}
+  const results=await Promise.allSettled(['WXBTCYR','WXSPXPOS','WXSPX','WXNDX'].map(readYear))
+  if(results.every(r=>r.status==='rejected'))throw Error('Year markets unavailable.')
+  const rows=results.flatMap(r=>r.status==='fulfilled'?r.value:[])
+  return {partial:results.some(r=>r.status==='rejected'),cards:rows.map(({ticker,yesAsk,noAsk,closesAt})=>({ticker,yesAsk,noAsk,closesAt}))}
+}
+async function exactYearMarket(series:string,ticker?:string){
+  if(!ticker||!yearContract(ticker)||ticker.split('-')[0]!==series)throw Object.assign(Error('Invalid market.'),{status:400})
+  const row=(await readYear(series)).find(m=>m.ticker===ticker)
+  if(!row||Date.now()>=row.closesAt*1000)throw Object.assign(Error('This market is closed.'),{status:409})
+  return row
 }

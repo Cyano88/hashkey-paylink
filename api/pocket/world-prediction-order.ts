@@ -1,3 +1,4 @@
+import {yearSeries} from './year-contract.js'
 import type {Request, Response} from 'express'
 import {randomUUID} from 'node:crypto'
 import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
@@ -86,11 +87,12 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         const series = typeof req.body.series === 'string' && req.body.series.length > 0 ? String(req.body.series) : 'WXBTC60M'
         if (!/^[1-9][0-9]{0,14}$/.test(inputUnits)) throw Object.assign(Error('Enter a valid USDC amount.'), {status: 400})
         if (typeof req.body.ticker !== 'string') throw Object.assign(Error('Missing market.'), {status: 400})
-        const market = await d.market(series)
+        const market = await d.market(series,req.body.ticker)
         if (req.body.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status: 409})
         if (d.now() >= market.closesAt * 1000) throw Object.assign(Error('This market closed. Open the next market.'), {status: 409})
 
         const wallet = new PublicKey(link.circleWalletAddress)
+        if(yearSeries(series)&&!(side==='up'?market.yesAsk:market.noAsk))throw Object.assign(Error('No offer for this outcome. Choose another side or check again later.'),{status:422})
         const outcomeMint = new PublicKey(market[side])
         let reviewed: string | null = null
         let blockhash: string | null = null
