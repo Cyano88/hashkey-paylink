@@ -1,6 +1,6 @@
 type Point=[number,number]
 type History={prices:Point[],volumes:Point[]}
-const ids=new Map([['BTC','bitcoin'],['ETH','ethereum'],['SOL','solana'],['HYPE','hyperliquid'],['XRP','ripple']])
+const ids=new Map([['BTC','bitcoin'],['ETH','ethereum'],['SOL','solana'],['HYPE','hyperliquid'],['XRP','ripple'],['ZEC','zcash']])
 export const pulseCoinId=(asset:string)=>ids.get(asset)
 const minute=60000, hour=60*minute, day=24*hour
 const cache=new Map<string,{expires:number,task:Promise<History>}>()
@@ -20,8 +20,8 @@ function history(id:string,days:1|7,key:string){
   const existing=cache.get(slot)
   if(existing&&existing.expires>now)return existing.task
   const task=(async()=>{
-    const stock=id==='anthropic'
-    const path=stock?'rwas/anthropic/market_chart?days=':'coins/'+id+'/market_chart?vs_currency=usd&days='
+    const stock=id==='anthropic'||id==='nvidia'
+    const path=stock?'rwas/'+id+'/market_chart?days=':'coins/'+id+'/market_chart?vs_currency=usd&days='
     const response=await fetch('https://pro-api.coingecko.com/api/v3/'+path+days,{
       headers:{'x-cg-pro-api-key':key},redirect:'error',signal:AbortSignal.timeout(5500)
     })
@@ -66,7 +66,7 @@ export function pulseMetrics(prices:Point[]){
   return {typical,volatility}
 }
 export async function marketPulse(asset:unknown){
-  const id=asset==='ANT'?'anthropic':typeof asset==='string'?ids.get(asset):undefined
+  const id=asset==='ANT'?'anthropic':asset==='NVDA'?'nvidia':typeof asset==='string'?ids.get(asset):undefined
   if(!id)throw Object.assign(Error('Invalid asset'),{status:400})
   const key=process.env.COINGECKO_PRO_API_KEY?.trim()
   if(!key)throw Error('Pulse unavailable')
@@ -78,7 +78,7 @@ export async function marketPulse(asset:unknown){
   const base=closest(prices,time-day,6*minute)??closest(week,time-day,31*minute)
   const volume=closest(volumes,time,6*minute)??null
   const oldVolume=closest(volumes,time-day,6*minute)??closest(weekly?.volumes??[],time-day,31*minute)
-  return {asset,source:'CoinGecko',...(asset==='ANT'?{instrument:'tokenized-stock'}:{}),time,price,...pulseMetrics(prices),
+  return {asset,source:'CoinGecko',...(asset==='ANT'||asset==='NVDA'?{instrument:'tokenized-stock'}:{}),time,price,...pulseMetrics(prices),
     five:change(price,closest(prices,time-5*minute,minute)),
     hourly:change(price,closest(prices,time-hour,3*minute)),daily:change(price,base),
     volume,volumeChange:volume===null?null:change(volume,oldVolume),

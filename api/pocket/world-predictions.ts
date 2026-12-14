@@ -6,7 +6,7 @@ const orderApi = 'https://quote-api.world.xyz'
 const dflowOrderApi = 'https://quote-api.dflow.net'
 const settlementMint = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
 const usdcMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
-const spotPairs:Record<string,string>={BTC:'XBTUSD',ETH:'ETHUSD',SOL:'SOLUSD',XRP:'XRPUSD',HYPE:'HYPEUSD'}
+const spotPairs:Record<string,string>={BTC:'XBTUSD',ETH:'ETHUSD',SOL:'SOLUSD',XRP:'XRPUSD',HYPE:'HYPEUSD',ZEC:'ZECUSD'}
 type SpotPoint={time:number;price:number}
 type SpotSeries={status:'live'|'delayed'|'unavailable'|'sources-disagree';last:SpotPoint|null;points:SpotPoint[]}
 const spotCache=new Map<string,{until:number;value:SpotSeries}>()
@@ -99,7 +99,7 @@ export function displayBitcoinMarket(series:string){
   return readBitcoinMarket(series,true)
 }
 async function readBitcoinMarket(series:string,displayOnly:boolean) {
-  if(series!=='WXANT5M'&&!/^WX(?:BTC|ETH|SOL|HYPE|XRP)[1-9][0-9]{0,4}M$/.test(series))throw Object.assign(Error('Unsupported market.'),{status:400})
+  if(!special.has(series)&&!/^WX(?:BTC|ETH|SOL|HYPE|XRP)[1-9][0-9]{0,4}M$/.test(series))throw Object.assign(Error('Unsupported market.'),{status:400})
   const url = new URL('/api/v1/events', metadataApi)
   url.search = new URLSearchParams({seriesTicker: series, status: 'active', withNestedMarkets: 'true'}).toString()
   const {events} = await readWorld(url)
@@ -108,10 +108,10 @@ async function readBitcoinMarket(series:string,displayOnly:boolean) {
     for (const market of (event.markets ?? []) as WorldMarket[]) {
       if (!market.ticker?.startsWith(series+'-') || (market.status !== 'active' && !(displayOnly && market.status==='inactive')) ||
           !(market.openTime <= now && now < market.closeTime)) continue
-      if(series==='WXANT5M'&&!validAnthropic(market))continue
+      if(special.has(series)&&(event.seriesTicker!==series||!validSpecial(series,market,event.category)))continue
       const account = market.accounts?.[settlementMint]
       if (!account || account.yesMint === account.noMint) continue
-      const rules=bitcoinMarketRules(market.rulesPrimary,series!=='WXANT5M')
+      const rules=bitcoinMarketRules(market.rulesPrimary,!isEquity(series))
       return {ticker: market.ticker, title: market.title, opensAt: market.openTime, closesAt: market.closeTime,
         ...(market.status==='inactive'?{paused:true,yesAsk:null,noAsk:null}:{yesAsk:market.yesAsk,noAsk:market.noAsk}),target: market.yesSubTitle, rules,
         up: new PublicKey(account.yesMint).toBase58(), down: new PublicKey(account.noMint).toBase58()}
@@ -123,7 +123,7 @@ async function readBitcoinMarket(series:string,displayOnly:boolean) {
 export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeof currentBitcoinMarket>>) {
   const end = Math.min(Math.floor(Date.now()/1000), market.closesAt)
   const url = new URL('/api/v1/market/'+encodeURIComponent(market.ticker)+'/percentage-history', metadataApi)
-  url.search = new URLSearchParams({startTs:String(market.opensAt),endTs:String(end),resolution:market.ticker.startsWith('WXANT5M-')?'5':'60'}).toString()
+  url.search = new URLSearchParams({startTs:String(market.opensAt),endTs:String(end),resolution:/^WX(ANT|NVDA)5M-/.test(market.ticker)?'5':'60'}).toString()
   const series = await readWorld(url,4000)
   if (series.yesMint !== market.up || series.noMint !== market.down || !Array.isArray(series.points)) return []
   return series.points.filter((p: {ts:number;percentage:number}) =>
@@ -398,42 +398,52 @@ type MarketCard={series:string;ticker:string;asset:string;minutes:number;opensAt
 type Board={cards:MarketCard[];paused:MarketCard[]}
 let board: (Board & {until:number})|undefined
 let pendingBoard: Promise<Board>|undefined
-function validAnthropic(m:WorldMarket){
-  return m.closeTime-m.openTime===300&&/^Anthropic price up/i.test(m.title)&&
-    typeof m.rulesPrimary==='object'&&m.rulesPrimary?.tokens?.source?.value==='Chainlink ANT/USD 60-second time-weighted average'&&
+const special=new Map([
+  ['WXANT5M',{asset:'ANT',title:/^Anthropic price up\b/i,category:'finance'}],
+  ['WXNVDA5M',{asset:'NVDA',title:/^NVIDIA price up\b/i,category:'finance'}],
+  ['WXZEC5M',{asset:'ZEC',title:/^ZEC price up\b/i,category:'crypto'}]
+])
+const isEquity=(series:string)=>special.get(series)?.category==='finance'
+function validSpecial(series:string,m:WorldMarket,category?:string){
+  const expected=special.get(series)
+  return expected&&category?.toLowerCase()===expected.category&&m.closeTime-m.openTime===300&&expected.title.test(m.title)&&
+    typeof m.rulesPrimary==='object'&&m.rulesPrimary?.tokens?.source?.value==='Chainlink '+expected.asset+'/USD 60-second time-weighted average'&&
     /^Price to beat: \$[\d,]+(?:\.\d+)?$/.test(m.yesSubTitle)
 }
-let antActive:MarketCard[]=[]
-let antCache:{until:number;result:Promise<Board>}|undefined
-async function anthropicBoard(){
-  if(antCache&&antCache.until>Date.now())return antCache.result
-  const result=readCryptoBoard(true).catch(()=>({cards:[],paused:[]})).then(data=>{
-    antActive=data.cards
-    if(antCache?.result===result)antCache.until=Math.min(antCache.until,...[...data.cards,...data.paused].map(card=>card.closesAt*1000))
+type CachedFinance={until:number;result:Promise<Board>;active:MarketCard[]}
+let finance:CachedFinance|undefined
+function equityBoard(){
+  if(finance&&finance.until>Date.now())return finance.result
+  const result=readBoard(true).catch(()=>({cards:[],paused:[]})).then(data=>{
+    entry.active=data.cards
+    entry.until=Math.min(entry.until,...[...data.cards,...data.paused].map(card=>card.closesAt*1000))
     return data
   })
-  antCache={until:Date.now()+10000,result}
+  const entry:CachedFinance={until:Date.now()+10000,result,active:[]}
+  finance=entry
   return result
 }
-export async function predictionBoard(){
-  const [crypto,ant]=await Promise.all([cryptoMarketBoard(),anthropicBoard()])
-  return {cards:[...crypto.cards,...ant.cards],paused:[...crypto.paused,...ant.paused]}
+export async function predictionBoard(extended=false){
+  const [crypto,equity]=await Promise.all([cryptoMarketBoard(extended),equityBoard()])
+  const include=(c:MarketCard)=>extended||c.asset==='ANT'
+  return {cards:[...crypto.cards,...equity.cards.filter(include)],paused:[...crypto.paused,...equity.paused.filter(include)]}
 }
-async function readCryptoBoard(anthropic=false){
+async function readBoard(equity=false):Promise<Board>{
   const cards=new Map<string,MarketCard>(),paused=new Map<string,MarketCard>()
   const seen=new Set<string>()
   let cursor=''
   do{
     const url=new URL('/api/v1/events',metadataApi)
-    url.search=new URLSearchParams({...(anthropic?{seriesTicker:'WXANT5M'}:{category:'Crypto'}),status:'active',withNestedMarkets:'true',limit:'200',...(cursor?{cursor}:{})}).toString()
-    const page=await readWorld(url,anthropic?2800:12000)
+    url.search=new URLSearchParams({category:equity?'Finance':'Crypto',status:'active',withNestedMarkets:'true',limit:'200',...(cursor?{cursor}:{})}).toString()
+    const page=await readWorld(url,equity?5500:12000)
     if(!Array.isArray(page.events))throw Error('Market list unavailable.')
     const now=Date.now()/1000
     for(const event of page.events){
-      const match=anthropic?/^WX(ANT)(5)M$/.exec(event.seriesTicker):/^WX(BTC|ETH|SOL|HYPE|XRP)([1-9][0-9]{0,4})M$/.exec(event.seriesTicker)
+
+      const match=equity?/^WX(ANT|NVDA)(5)M$/.exec(event.seriesTicker):/^WX(BTC|ETH|SOL|HYPE|XRP|ZEC)([1-9][0-9]{0,4})M$/.exec(event.seriesTicker)
       if(!match)continue
       for(const m of event.markets??[]){
-        if(anthropic&&(!validAnthropic(m)||event.category?.toLowerCase()!=='finance'))continue
+        if((equity||match[1]==='ZEC')&&!validSpecial(event.seriesTicker,m,event.category))continue
         const minutes=Number(match[2])
         if((m.status!=='active'&&m.status!=='inactive')||m.openTime>now||m.closeTime<=now||m.closeTime-m.openTime!==60*minutes||
            !m.ticker?.startsWith(event.seriesTicker+'-')||!m.accounts?.[settlementMint]?.yesMint||!m.accounts?.[settlementMint]?.noMint)continue
@@ -449,9 +459,14 @@ async function readCryptoBoard(anthropic=false){
   const sort=(a:MarketCard,b:MarketCard)=>a.minutes-b.minutes||a.asset.localeCompare(b.asset)
   return {cards:[...cards.values()].sort(sort),paused:[...paused.values()].filter(m=>!cards.has(m.ticker)).sort(sort)}
 }
-export async function cryptoMarketBoard():Promise<Board>{
+export async function cryptoMarketBoard(extended=false):Promise<Board>{
+  const data=await allCryptoMarkets()
+  if(extended)return data
+  return {cards:data.cards.filter(c=>c.asset!=='ZEC'),paused:data.paused.filter(c=>c.asset!=='ZEC')}
+}
+async function allCryptoMarkets():Promise<Board>{
   if(board&&Date.now()<board.until)return {cards:board.cards,paused:board.paused}
-  if(!pendingBoard)pendingBoard=readCryptoBoard().then(data=>{
+  if(!pendingBoard)pendingBoard=readBoard().then(data=>{
     board={until:Math.min(Date.now()+10000,...[...data.cards,...data.paused].map(card=>card.closesAt*1000)),...data}
     return data
   }).finally(()=>{pendingBoard=undefined})
@@ -462,16 +477,18 @@ export async function cryptoMarketCards(){return (await cryptoMarketBoard()).car
 function activeMarketTickersFromCache(){
   const now=Date.now()
   const cards=board&&now<board.until?board.cards:[]
-  const equities=antCache&&now<antCache.until?antActive:[]
+  const equities=finance&&now<finance.until?finance.active:[]
   return new Set([...cards,...equities].filter(card=>card.closesAt*1000>now).map(card=>card.ticker))
 }
 
 type HistoryPoint={ts:number;percentage:number}
-let antHistory:{ticker:string;until:number;request:Promise<HistoryPoint[]>}|undefined
-export function anthropicHistory(market:Awaited<ReturnType<typeof displayBitcoinMarket>>):Promise<HistoryPoint[]>{
-  if(!market.ticker.startsWith('WXANT5M-')||market.closesAt*1000<=Date.now())return Promise.resolve([])
-  if(antHistory?.ticker===market.ticker&&antHistory.until>Date.now())return antHistory.request
+const histories=new Map<string,{ticker:string;until:number;request:Promise<HistoryPoint[]>}>()
+export function equityHistory(market:Awaited<ReturnType<typeof displayBitcoinMarket>>):Promise<HistoryPoint[]>{
+  const series=market.ticker.split('-')[0]
+  if(!isEquity(series)||market.closesAt*1000<=Date.now())return Promise.resolve([])
+  const cached=histories.get(series)
+  if(cached?.ticker===market.ticker&&cached.until>Date.now())return cached.request
   const request=bitcoinProbabilityHistory(market).catch(()=>[])
-  antHistory={ticker:market.ticker,until:Date.now()+4500,request}
+  histories.set(series,{ticker:market.ticker,until:Date.now()+4500,request})
   return request
 }

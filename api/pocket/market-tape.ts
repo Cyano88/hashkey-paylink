@@ -1,6 +1,6 @@
 import {pulseCoinId} from './market-pulse.js'
 
-const symbols=['BTC','SOL','ETH','HYPE','XRP']
+const symbols=['BTC','SOL','ETH','HYPE','XRP','ZEC']
 type Price={asset:string;price:number;time:number;daily:number}
 let quotes:Price[]=[],next=0,pending:Promise<void>|undefined
 export async function marketTape(fetcher=fetch){

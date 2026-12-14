@@ -70,7 +70,7 @@ function displayTokenUnits(value: string | undefined, decimals = 6): string | un
   return fraction ? whole + '.' + fraction : whole
 }
 
-const predictionAssetNames: Record<string, string> = {BTC:'Bitcoin', ETH:'Ethereum', SOL:'Solana', ANT:'Anthropic',HYPE:'Hyperliquid', XRP:'XRP'}
+const predictionAssetNames: Record<string, string> = {BTC:'Bitcoin', ETH:'Ethereum', SOL:'Solana', NVDA:'NVIDIA',ZEC:'Zcash',ANT:'Anthropic',HYPE:'Hyperliquid', XRP:'XRP'}
 function predictionDurationLabel(series?:string, ticker?:string) {
   const duration = /(\d+)(M|H)(?:$|[-_])/i.exec(series || '') || /(\d+)(M|H)(?:$|[-_])/i.exec(ticker || '')
   if (!duration) return ''
@@ -99,7 +99,7 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
     const sideLabel=m.side==='up'?'Up':'Down'
     const selling=m.direction==='sell'
-    const assetCode=/^WX(ANT|BTC|ETH|SOL|HYPE|XRP)/.exec(m.ticker||'')?.[1]
+    const assetCode=/^WX(ANT|NVDA|ZEC|BTC|ETH|SOL|HYPE|XRP)/.exec(m.ticker||'')?.[1]
     const marketName=assetCode?predictionAssetNames[assetCode]:'Market'
     const marketDuration=predictionDurationLabel(m.series,m.ticker)
     const marketLabel=marketName+' '+sideLabel+(marketDuration?' · '+marketDuration:'')

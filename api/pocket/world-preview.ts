@@ -7,7 +7,7 @@ import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
 import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
 import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
-import {anthropicHistory,displayBitcoinMarket, predictionBoard, cryptoMarketBoard, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {equityHistory,displayBitcoinMarket, predictionBoard, cryptoMarketBoard, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 const worldWithdrawalReconcileAt=new Map<string,number>()
 
@@ -17,7 +17,7 @@ export async function worldPreview(query: Request['query']) {
   const displayOnly=query.view==='detail'&&query.side===undefined&&query.units===undefined&&query.ticker===undefined
   const market = displayOnly ? await displayBitcoinMarket(series) : await currentBitcoinMarket(series)
   if (query.side === undefined && query.units === undefined && query.ticker === undefined) {
-    return {...(displayOnly&&"paused" in market?{paused:true}:{}),opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:displayOnly&&series==='WXANT5M'?await anthropicHistory(market):[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
+    return {...(displayOnly&&"paused" in market?{paused:true}:{}),opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:displayOnly&&/^WX(ANT|NVDA)5M$/.test(series)?await equityHistory(market):[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
   }
   if (query.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status:409})
   if ((query.side !== 'up' && query.side !== 'down') || typeof query.units !== 'string' || !/^[1-9][0-9]{0,14}$/.test(query.units)) {
@@ -95,7 +95,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
       catch(error){return res.status((error as {status?:number}).status===400?400:503).json({error:'Market pulse unavailable.'})}
     }
     if(req.method==='GET'&&req.query.view==='tape')return res.json({quotes:await marketTape()})
-    if(req.query.view==='markets')return res.json(req.query.equities==='1'?await predictionBoard():await cryptoMarketBoard())
+    if(req.query.view==='markets')return res.json(req.query.equities==='2'?await predictionBoard(true):req.query.equities==='1'?await predictionBoard():await cryptoMarketBoard())
     if(req.query.view==='spot'){
       const asset=req.query.asset,open=Number(req.query.open),close=Number(req.query.close)
       if(typeof asset!=='string'||!Number.isSafeInteger(open)||!Number.isSafeInteger(close))return res.sendStatus(400)
@@ -119,8 +119,8 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
         const failedOrders=orders.filter(record=>record.action==='wallet.world-order'&&record.status==='failed'&&record.metadata?.network==='solana'&&record.metadata.walletAddress===walletKey&&Boolean(record.metadata.txHash))
           .filter(record=>!knownHashes.has(String(record.metadata?.txHash||'').toLowerCase()))
           .map(record=>{
-            const m=record.metadata||{},ticker=m.ticker||'',assetCode=/^WX(ANT|BTC|ETH|SOL|XRP|HYPE)/.exec(ticker)?.[1]||'BTC'
-            const names:Record<string,string>={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',ANT:'Anthropic',HYPE:'Hyperliquid'}
+            const m=record.metadata||{},ticker=m.ticker||'',assetCode=/^WX(ANT|NVDA|ZEC|BTC|ETH|SOL|XRP|HYPE)/.exec(ticker)?.[1]||'BTC'
+            const names:Record<string,string>={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',NVDA:'NVIDIA',ZEC:'Zcash',ANT:'Anthropic',HYPE:'Hyperliquid'}
             const inputUnits=/^\d+$/.test(m.amount||'')?BigInt(m.amount):0n
             // Only show a fee confirmed from the failed transaction. feeLamports is
             // the quote estimate and must not be presented as the amount charged.
