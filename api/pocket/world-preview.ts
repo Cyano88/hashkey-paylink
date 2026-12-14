@@ -1,12 +1,13 @@
 import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import type {Request, Response} from 'express'
 import {nextPulse} from './market-pulse-stream.js'
+import {marketTape} from './market-tape.js'
 import {marketPulse} from './market-pulse.js'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
 import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
 import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
-import {displayBitcoinMarket, cryptoMarketBoard, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {displayBitcoinMarket, predictionBoard, cryptoMarketBoard, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 const worldWithdrawalReconcileAt=new Map<string,number>()
 
@@ -93,7 +94,8 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
       try{return res.json(await marketPulse(req.query.asset))}
       catch(error){return res.status((error as {status?:number}).status===400?400:503).json({error:'Market pulse unavailable.'})}
     }
-    if(req.query.view==='markets')return res.json(await cryptoMarketBoard())
+    if(req.method==='GET'&&req.query.view==='tape')return res.json({quotes:await marketTape()})
+    if(req.query.view==='markets')return res.json(req.query.equities==='1'?await predictionBoard():await cryptoMarketBoard())
     if(req.query.view==='spot'){
       const asset=req.query.asset,open=Number(req.query.open),close=Number(req.query.close)
       if(typeof asset!=='string'||!Number.isSafeInteger(open)||!Number.isSafeInteger(close))return res.sendStatus(400)
@@ -117,8 +119,8 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
         const failedOrders=orders.filter(record=>record.action==='wallet.world-order'&&record.status==='failed'&&record.metadata?.network==='solana'&&record.metadata.walletAddress===walletKey&&Boolean(record.metadata.txHash))
           .filter(record=>!knownHashes.has(String(record.metadata?.txHash||'').toLowerCase()))
           .map(record=>{
-            const m=record.metadata||{},ticker=m.ticker||'',assetCode=/^WX(BTC|ETH|SOL|XRP|HYPE)/.exec(ticker)?.[1]||'BTC'
-            const names:Record<string,string>={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',HYPE:'Hyperliquid'}
+            const m=record.metadata||{},ticker=m.ticker||'',assetCode=/^WX(ANT|BTC|ETH|SOL|XRP|HYPE)/.exec(ticker)?.[1]||'BTC'
+            const names:Record<string,string>={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',ANT:'Anthropic',HYPE:'Hyperliquid'}
             const inputUnits=/^\d+$/.test(m.amount||'')?BigInt(m.amount):0n
             // Only show a fee confirmed from the failed transaction. feeLamports is
             // the quote estimate and must not be presented as the amount charged.
