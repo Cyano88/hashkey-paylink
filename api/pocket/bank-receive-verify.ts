@@ -36,6 +36,14 @@ export function createPocketBankVerifyHandler(dependencies: PocketBankVerifyHand
       if (!isPocketBankVerifyRequest(req.body)) {
         return fail(400, 'VALIDATION_FAILED', ['TZS','KES'].includes(req.body?.currency) ? 'Check the account or mobile money number and provider.' : req.body?.currency === 'UGX' ? 'Enter a valid Uganda mobile money number and provider.' : 'Enter a valid bank and 10-digit account number.', false, 'bankAccount')
       }
+      if (dependencies.verifyAccount === verifyNgPosBankAccount) {
+        const currency = req.body.currency ?? 'NGN'
+        // Start the read-only, single-flight capacity lookup while the user
+        // verifies the recipient. No order or allowance reservation is made.
+        if (currency==='NGN'||currency==='KES'||currency==='TZS'||currency==='UGX') {
+          void import('./spending-limits.js').then(m=>m.readPocketBankPayoutLimit(currency)).catch(()=>undefined)
+        }
+      }
       const data = await dependencies.verifyAccount(req.body)
       if (!isPocketBankVerifyData(data)) {
         throw Object.assign(new Error('Bank provider returned an invalid verification result.'), { status: 502 })

@@ -1,0 +1,19 @@
+import assert from 'node:assert/strict'
+import {build} from 'esbuild'
+const result=await build({entryPoints:['api/pocket/spending-limits.ts'],write:false,bundle:true,platform:'node',format:'esm',plugins:[{name:'capacity',setup(b){
+ b.onResolve({filter:/privy-circle-link|paycrest-pos/},a=>({path:a.path,namespace:'test'}))
+ b.onLoad({filter:/.*/,namespace:'test'},()=>({contents:`export const verifiedPrivyUser=()=>{};
+ export const getPaycrestOfframpRate=async q=>{globalThis.probes.push(q.amount);if(q.fiat==='KES')throw Error('unavailable');return 100}
+ export const resolvePaycrestOfframpAvailability=async q=>{globalThis.searches++;return {availableUsdc:'42',rate:100}}`}))
+}}]})
+globalThis.probes=[];globalThis.searches=0
+const {readPocketBankPayoutLimit:read}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'))
+assert.equal((await read('NGN',706118)).maxUsdc,1)
+assert.equal(globalThis.searches,0)
+assert.equal((await read('NGN',1000001)).maxUsdc,2)
+assert.equal((await read('NGN')).maxUsdc,42)
+assert.equal((await read('NGN',50000000)).maxUsdc,42)
+assert.equal((await read('KES',1000000)).maxUsdc,42)
+assert.equal((await read('UGX',11000000000)).maxUsdc,42)
+assert.deepEqual(globalThis.probes,['1','2','1'])
+console.log('PASS size-specific check, ceiling, cold failure fallback, warm limits and isolation')

@@ -1435,7 +1435,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
             usdc = (Number(intent.amount_ngn) / quote.rate).toFixed(6)
           }
         }
-        await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true)
+        await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true, Boolean(review))
       }
       review?.mark('allowanceCheck')
       if (existing && !ensurePayable) {
@@ -1492,7 +1492,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
         await reservePocketBankAllowance(payerIdentity.userId, {
           id: intentId, amount: intent.amount_ngn, currency: pocketFiatCurrency(merchant.country),
           usdc: order.amount_usdc, token: baseStablecoin(intent.source_token),
-        }, true)
+        }, true, Boolean(review))
       }
       if(order.source==='ngpos')await checkCheckoutBuyerAllowance(payerIdentity.userId,order,true)
       schedulePaycrestOrderReconciliation(order.intent_id)

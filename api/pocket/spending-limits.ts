@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { verifiedPrivyUser } from "../privy-circle-link.js";
-import { resolvePaycrestOfframpAvailability } from "../paycrest-pos.js";
+import { getPaycrestOfframpRate, resolvePaycrestOfframpAvailability } from "../paycrest-pos.js";
 
 const CACHE_MS = 5 * 60_000;
 const cache = new Map<string, {
@@ -55,7 +55,24 @@ async function readBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN') 
   return work;
 }
 
-export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN') {
+export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN', reviewUnits?:number) {
+  const known = cache.get(fiat)
+  if (known && known.expiresAt > Date.now()) return known.value
+  // A quote review only needs proof of capacity for this debit. Never
+  // publish a single-size probe as the market-wide spending limit.
+  if (reviewUnits && Number.isSafeInteger(reviewUnits) && reviewUnits > 0) {
+    const configured = Number(process.env.POCKET_BANK_PAYOUT_LIMIT_PROBE_USDC || 10_000)
+    const ceiling = Number.isFinite(configured) ? Math.max(1, Math.min(Math.floor(configured),1_000_000)) : 10_000
+    const size = Math.ceil(reviewUnits / 1_000_000)
+    if (size <= ceiling) {
+      try {
+        const rate = await getPaycrestOfframpRate({network:'base',token:'USDC',fiat,amount:String(size)})
+        const updated = cache.get(fiat)
+        if (updated && updated.expiresAt > Date.now()) return updated.value
+        if (Number.isFinite(rate) && rate > 0) return {maxUsdc:size, ngnEquivalent:size*rate, asOf:Date.now()}
+      } catch { /* Use the full availability search when this size is unavailable. */ }
+    }
+  }
   return readBankPayoutLimit(fiat);
 }
 
