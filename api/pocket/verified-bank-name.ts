@@ -41,8 +41,9 @@ export async function verifyBankPayoutBeneficiary(
   req: Request,
   body: Record<string, unknown>,
   dependencies: VerifiedBankNameDependencies = defaultDependencies,
+  identity?: VerifiedProfileUser,
 ) {
-  const result = await verifyPocketBankAccount(req, body, dependencies)
+  const result = await verifyPocketBankAccount(req, body, identity ? { ...dependencies, verifyUser: async () => identity } : dependencies)
   if (result.verification.name_required && (!validPayoutCurrency(body.currency) || !mobilePayout(body.currency, body.bank_code) || typeof body.account_name !== 'string' || body.account_name.trim().length < 2 || body.account_name.trim().length > 160 || body.account_name.trim().toUpperCase() === 'OK')) {
     throw Object.assign(new Error('Enter the recipient name registered with the mobile money provider.'), { status: 400 })
   }

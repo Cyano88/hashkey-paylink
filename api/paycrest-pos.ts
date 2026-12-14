@@ -5,7 +5,7 @@ import {usdtPayoutAllowed} from './pocket/usdt-payout-gate.js'
 import { paycrestComplianceFields } from './paycrest-compliance-state.js'
 import { updatePaycrestOrderStore, paycrestTransactionReferences } from './paycrest-order-state.js'
 import type { Request, Response } from 'express'
-import { xpaySenderFee, assertXPaySenderFee } from './pocket/xpay-fee.js'
+import { xpaySenderFee, assertXPaySenderFee, assertPocketProfileFee } from './pocket/xpay-fee.js'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { dirname, resolve } from 'path'
@@ -387,7 +387,7 @@ export async function createPaycrestOfframpOrder(input: {
   referenceSuffix?: string
   paymentExpiresAt?: string
   unifiedXPay?: boolean
-}) {
+}, mark?: (stage: string) => void) {
   if(input.paymentExpiresAt&&(!Number.isFinite(Date.parse(input.paymentExpiresAt))||Date.parse(input.paymentExpiresAt)<=Date.now()))throw Object.assign(Error('Payment session expired. Reopen the QR to start again.'),{status:410})
   const token = baseStablecoin(input.token)
   if (token === 'USDT') {
@@ -422,25 +422,31 @@ export async function createPaycrestOfframpOrder(input: {
     },
     reference,
   }
-  // Current Pocket, XPay and hosted local payouts share the approved explicit fee policy.
+  // Pocket bank transfers inherit the Paycrest trading profile, including its fee cap.
   const merchantPaid=input.source==='hosted-checkout'||input.source==='ngpos'
-  const pocketSenderFee = merchantPaid||input.unifiedXPay || input.source === 'bank-withdraw' || input.source === 'hosted-checkout'
-  if (pocketSenderFee) Object.assign(payload, xpaySenderFee())
+  const profileFee = input.source === 'bank-withdraw'
+  const checkoutFee = merchantPaid || input.unifiedXPay
+  if (profileFee) payload.transactionFeePayer = 'customer'
+  else if (checkoutFee) Object.assign(payload, xpaySenderFee())
   else if (senderFeePercent) payload.senderFeePercent = senderFeePercent
 
   let data = await paycrestFetch<any>('/v2/sender/orders', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+  mark?.('providerOrder')
   let merchantBudget:Awaited<ReturnType<typeof createMerchantPayoutBudget>>|undefined
   if(merchantPaid){merchantBudget=await createMerchantPayoutBudget(input.estimatedAmountUsdc,payload,data,body=>paycrestFetch<any>('/v2/sender/orders',{method:'POST',body:JSON.stringify(body)}));data=merchantBudget.data}
-  else if (pocketSenderFee) assertXPaySenderFee(data)
+  else if (profileFee) assertPocketProfileFee(data, token)
+  else if (checkoutFee) assertXPaySenderFee(data)
   if (token === 'USDT' && (data?.source?.currency !== token || data?.source?.network !== 'base')) throw Error('Paycrest payout asset could not be verified.')
   const providerAccount = data?.providerAccount ?? data?.provider_account ?? {}
   const receiveAddress = firstText(providerAccount.receiveAddress, providerAccount.receive_address)
   if (!isAddress(receiveAddress)) throw new Error('Paycrest did not return a valid Base receive address.')
 
-  const amountUsdc = payableCryptoAmount(data)
+  const amountUsdc = profileFee
+    ? decimalText(providerAccount.amountToTransfer ?? providerAccount.amount_to_transfer)
+    : payableCryptoAmount(data)
   if (!amountUsdc || Number(amountUsdc) <= 0) {
     throw new Error(`Paycrest did not return the exact ${token} amount to collect.`)
   }
@@ -574,6 +580,7 @@ export async function createPaycrestOnrampOrder(input: {
 }
 
 export async function getPaycrestPosOrder(id: string) {
+  if (HAS_DURABLE_STORE) return (await readDurableJson<PaycrestOrderRecord>(STORE_KEY, ['orders', id])) ?? null
   const store = await readStore()
   return store.orders[id] ?? null
 }
@@ -582,6 +589,10 @@ export async function getPaycrestPosOrder(id: string) {
 // never restore spending capacity. Read the store once for all current charges.
 export async function getDurablePaycrestPosOrders(ids: string[]) {
   if (!ids.length) return []
+  if (ids.length === 1) {
+    const order = await readDurableJson<PaycrestOrderRecord>(STORE_KEY, ['orders', ids[0]])
+    return order ? [order] : []
+  }
   const store = await readDurableJson<Partial<PaycrestStore>>(STORE_KEY)
   return ids.flatMap(id => store?.orders?.[id] ? [store.orders[id]] : [])
 }

@@ -894,14 +894,24 @@ export async function createNgPosMerchant(req: Request, body: Record<string, unk
   return response
 }
 
-export async function createNgPosBankReceive(req: Request, body: Record<string, unknown> = req.body ?? {}) {
+// Internal only. The HTTP handler never accepts identity from the request body or headers.
+export type BankReviewContext = {
+  identity: { userId: string; email: string }
+  mark: (stage: string) => void
+}
+export async function createNgPosBankReceive(req: Request, body: Record<string, unknown> = req.body ?? {}, review?: BankReviewContext) {
   if (body.country !== undefined && !['NG','UG','KE','TZ'].includes(String(body.country))) throw ngPosRequestError(400, 'Unsupported payout country.')
   const country = body.country === 'TZ' ? 'TZ' : body.country === 'KE' ? 'KE' : body.country === 'UG' ? 'UG' : 'NG'
   if ((country === 'KE' || country === 'TZ') && body.direct_payout !== true) throw ngPosRequestError(400, 'This country is available for direct transfers only.')
   const currency = pocketFiatCurrency(country)
-  const session = await verifiedPrivyUser(req)
+  const session = review?.identity ?? await verifiedPrivyUser(req)
   const ownerId = session.userId
   await requirePocketBasicKyc(ownerId)
+  if (review && body.direct_payout === true) {
+    // Start the existing single-flight capacity read early. The mandatory
+    // allowance check still waits for a valid value before creating an order.
+    void import('./pocket/spending-limits.js').then(m => m.readPocketBankPayoutLimit(currency)).catch(() => undefined)
+  }
   const idempotencyKey = creationIdempotencyKey(req, body)
   if (!idempotencyKey) throw ngPosRequestError(400, 'Missing or invalid idempotency key.')
   const store = await readStore()
@@ -1150,6 +1160,10 @@ export async function createNgPosBankSend(
 }
 
 export default async function handler(req: Request, res: Response) {
+  return handleNgPos(req, res)
+}
+
+export async function handleNgPos(req: Request, res: Response, review?: BankReviewContext) {
   try {
     if (req.method === 'GET') {
       const merchantId = cleanText(req.query.merchant_id, '').replace(/[^a-zA-Z0-9_-]/g, '')
@@ -1363,17 +1377,19 @@ export default async function handler(req: Request, res: Response) {
       const payerWallet = cleanText(body.payer_wallet, '') as `0x${string}`
       let payerName = cleanText(body.payer_name, '')
       if (!intentId || !isAddress(refundAddress)) return res.status(400).json({ ok: false, error: 'Circle wallet is required before creating naira settlement.' })
-      let existing = await getPaycrestPosOrder(intentId)
+      const [currentOrder, currentStore] = await Promise.all([getPaycrestPosOrder(intentId), readStore()])
+      let existing = currentOrder
+      review?.mark('orderLookup')
       // Hosted checkout already created this payout server-side. Restoring it does
       // not collect another payer name; authentication and KYC still run below.
       const ensurePayable = body.ensure_payable === true
-      const store = await readStore()
+      const store = currentStore
       const intent = store.intents?.[intentId]
       const merchant = intent ? store.merchants[intent.merchant_id] : undefined
       if(!intent?.xpay_checkout_id&&!payerName&&existing?.source!=='hosted-checkout')return res.status(400).json({ok:false,error:'Payer name is required before creating naira settlement.'})
       if(intent?.xpay_checkout_id&&!existing?.tx_hash)await assertUnifiedXPayDestination(intent.xpay_checkout_id,intent.merchant_id,merchant?.updated_at || '',true)
       if (!existing && merchant && await isPosRetired(merchant.merchant_id)) return res.status(410).json({ok:false,error:'This collection is closed.'})
-      const payerIdentity=await verifiedPrivyUser(req)
+      const payerIdentity=review?.identity ?? await verifiedPrivyUser(req)
       if(intent?.xpay_checkout_id)payerName=await verifiedQrCheckoutPayer(req,payerIdentity.userId,refundAddress,payerWallet,Boolean(existing))
       else if(existing?.source==='hosted-checkout'||existing?.source==='ngpos'||intent?.source==='pos'){
         try{await requirePocketBasicKyc(payerIdentity.userId)}catch(error){if((error as {code?:string}).code==='KYC_BASIC_REQUIRED')throw Object.assign(Error('Complete Basic verification for online and QR purchases.'),{status:403,code:'KYC_PURCHASE_REQUIRED'});throw error}
@@ -1386,7 +1402,9 @@ export default async function handler(req: Request, res: Response) {
           // Direct drafts intentionally omit FX. Reuse a saved debit when available.
           if (existing) usdc = existing.amount_usdc
           else {
+            review?.mark('eligibility')
             const quote = await readPocketPaycrestQuote('0.5', currency, baseStablecoin(intent.source_token))
+            review?.mark('rate')
             if (quote.stale || quote.expiresAt <= Date.now() || !Number.isFinite(quote.rate) || quote.rate <= 0) {
               return res.status(503).json({ ok: false, error: 'Bank rates are unavailable. Try again shortly.' })
             }
@@ -1401,6 +1419,7 @@ export default async function handler(req: Request, res: Response) {
         }
         await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true)
       }
+      review?.mark('allowanceCheck')
       if (existing && !ensurePayable) {
         const execution = await syncOwnedPosExecution(existing)
         return res.json({ ok: true, order: existing, payment_execution: execution ? { id: execution.id, state: execution.state } : undefined })
@@ -1426,6 +1445,7 @@ export default async function handler(req: Request, res: Response) {
       if (!merchant?.encrypted_bank_details) return res.status(404).json({ ok: false, error: 'Merchant bank payout is not available.' })
       const bank = decryptBankDetails(merchant.encrypted_bank_details)
       const bankCode = await resolvePaycrestInstitutionCode({ bankCode: bank.bank_code, bankName: merchant.bank_name, currency: pocketFiatCurrency(merchant.country) })
+      review?.mark('institution')
       const order = await createPaycrestOfframpOrder({
         intentId,
         merchantId: merchant.merchant_id,
@@ -1446,9 +1466,10 @@ export default async function handler(req: Request, res: Response) {
         source: intent.source === 'bank-withdraw' ? 'bank-withdraw' : intent.source === 'bank-receive' ? 'bank-receive' : 'ngpos',
         memo: payerName.slice(0, 40) || 'Hash PayLink',
         referenceSuffix: existing ? createHash('sha256').update(existing.paycrest_order_id).digest('hex').slice(0, 10) : undefined,
-      })
+      }, review?.mark)
       // The provider's full debit, including fees, must pass before review.
       // Only bank-withdraw/authorize reserves the allowance.
+      review?.mark('orderSave')
       if (intent.source === 'bank-withdraw') {
         await reservePocketBankAllowance(payerIdentity.userId, {
           id: intentId, amount: intent.amount_ngn, currency: pocketFiatCurrency(merchant.country),

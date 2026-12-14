@@ -1,6 +1,5 @@
 import { isAddress, parseUnits } from 'viem'
 import { getPaycrestOfframpRate } from './paycrest-pos.js'
-import { xpaySenderFee } from './pocket/xpay-fee.js'
 
 // Pin the exact provider-supported asset. A matching ticker alone is insufficient.
 // Verified against Paycrest GET /v2/tokens on 2026-10-08.
@@ -55,6 +54,6 @@ export function buildPaycrestBaseUsdtOrder(input: {
     amount:input.amountFiat, amountIn:'fiat',
     source:{type:'crypto',currency:'USDT',network:'base',refundAddress:input.refundAddress},
     destination:{type:'fiat',currency:input.fiat,recipient:{institution:input.institution,accountIdentifier:input.accountIdentifier,accountName:input.accountName,memo:'Hash PayLink'}},
-    reference:input.reference,...xpaySenderFee(),
+    reference:input.reference,transactionFeePayer:'customer',
   }
 }

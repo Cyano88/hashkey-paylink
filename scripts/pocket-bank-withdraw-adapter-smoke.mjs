@@ -63,18 +63,21 @@ let persistedOrder = processingOrder
 let refreshedOrder = processingOrder
 let historyReads = 0
 let handlerNow = 2
+let authCalls=0
+const reviewUsers=[]
 let allowanceBlocked=false;const allowances=[]
 const handler = createPocketBankWithdrawHandler({
   executions,
   reserveAllowance: async (owner,input) => {if(allowanceBlocked)throw Object.assign(Error('Daily allowance reached.'),{status:403,code:'KYC_ADVANCED_REQUIRED',remainingNgn:0,dailyLimitNgn:50000});allowances.push({owner,input})},
   now: () => handlerNow,
-  verifyUser: async () => ({ userId: 'privy-user-1', email: 'ada@example.com' }),
-  authorizeBankAccount: async () => ({ verification: { account_name: 'ADA LOVELACE' } }),
+  verifyUser: async () => {authCalls++;return {userId:'privy-user-1',email:'ada@example.com'}},
+  authorizeBankAccount: async (_req,_body,_deps,identity) => {reviewUsers.push(identity?.userId);return { verification: { account_name: 'ADA LOVELACE' } }},
   readBridgeStatus: async () => {
     if (bridgeState === 'unavailable') throw new Error('Circle bridge status is temporarily unavailable.')
     return { status: bridgeState, destinationTxHash: bridgeState === 'confirmed' ? `0x${'4'.repeat(64)}` : undefined }
   },
-  createBankReceive: async req => {
+  createBankReceive: async (req,_body,review) => {
+    reviewUsers.push(review?.identity.userId)
     calls.push({ kind: 'create', body: req.body, headers: req.headers })
     return { ok: true, link: { intent_id: processingOrder.intent_id, merchant_id: processingOrder.merchant_id } }
   },
@@ -89,7 +92,8 @@ const handler = createPocketBankWithdrawHandler({
     routeAction = { id: 'route-1', ownerId: input.ownerId, idempotencyKey: input.idempotencyKey, action: input.action, status: input.status, resourceId: input.resourceId, metadata: input.metadata, createdAt: 1, updatedAt: 2 }
     return routeAction
   },
-  invokeLegacy: async (_req, body) => {
+  invokeLegacy: async (_req, body, review) => {
+    if(review)reviewUsers.push(review.identity.userId)
     calls.push({ kind: 'legacy', body })
     if (body.action === 'offrampStatus') return { status: 200, body: { ok: true, order: body.refresh ? refreshedOrder : persistedOrder } }
     if (body.action === 'markOfframpPaid') { persistedOrder = { ...processingOrder, status: 'deposited', tx_hash: body.tx_hash }; return { status: 200, body: { ok: true, order: persistedOrder } } }
@@ -110,8 +114,10 @@ const prepareBody = {
   wallet_address: '0x2222222222222222222222222222222222222222',
 }
 const idempotencyKey = 'pocket:bank-withdraw:test-request-0001'
-const prepared = await request(handler, prepareBody, { authorization: 'Bearer privy-token', 'idempotency-key': idempotencyKey })
+const prepared = await request(handler, {...prepareBody,identity:{userId:'spoofed'}}, { authorization: 'Bearer privy-token', 'idempotency-key': idempotencyKey })
 assert.equal(prepared.statusCode, 200)
+assert.equal(authCalls,1)
+assert.deepEqual(reviewUsers,Array(3).fill('privy-user-1'))
 assert.equal(prepared.body.data.state, 'processing')
 assert.equal(prepared.body.data.amountUsdc, '1')
 assert.equal(prepared.body.data.executionId, 'pex_bank_withdraw_test')

@@ -1,9 +1,18 @@
 import {build} from 'esbuild'
 import {parseUnits,formatUnits} from 'viem'
 import assert from 'node:assert/strict'
+import {assertPocketProfileFee} from '../api/pocket/xpay-fee.ts'
+for(const token of ['USDC','USDT']){
+ const sample={amount:'10',senderFee:'0.05',senderFeePercent:'0.5',transactionFee:'0.02',providerAccount:{amountToTransfer:'10.07',currency:token}}
+ assertPocketProfileFee(sample,token)
+ assertPocketProfileFee({...sample,amount:'12000',senderFee:'50',providerAccount:{amountToTransfer:'12050.02',currency:token}},token)
+ for(const patch of [{senderFeePercent:'0.51'},{senderFee:'0.1'},{transactionFee:undefined},{providerAccount:{amountToTransfer:'10.12',currency:token}},{senderFeeAddress:'0x'+'9'.repeat(40)}]){
+  assert.throws(()=>assertPocketProfileFee({...sample,...patch},token),/bank fee/)
+ }
+}
 const store=new Map();globalThis.__feePayerStore=store
 const mocks={
- 'render-durable-store':`export const hasRenderDurableStore=()=>true;export const readDurableJson=async k=>globalThis.__feePayerStore.get(k);export const mutateDurableJson=async(k,f)=>{const v=await f(globalThis.__feePayerStore.get(k));globalThis.__feePayerStore.set(k,v);return v}`,
+ 'render-durable-store':`export const hasRenderDurableStore=()=>true;export const readDurableJson=async (k,path=[])=>path.reduce((v,key)=>v?.[key],globalThis.__feePayerStore.get(k));export const mutateDurableJson=async(k,f)=>{const v=await f(globalThis.__feePayerStore.get(k));globalThis.__feePayerStore.set(k,v);return v}`,
  'pos-payment-executions':`export const syncPosSettlementExecutionByResource=async()=>{}`,
  'hosted-checkouts':`export const markHostedCheckoutNairaPayout=async()=>{throw Error('Unexpected hosted checkout mutation')}`,
  'paycrest-reconcile':`export const reconcilePaycrestOrderPayment=async()=>{throw Error('Unexpected reconciliation')}`,
@@ -18,15 +27,17 @@ globalThis.fetch=async(url,init)=>{
  payload=JSON.parse(init.body)
  const fullFee=payload.transactionFeePayer==='customer'&&!forceNetFee
  if(payload.amountIn==='crypto'){const fee=forceNetFee?'0':payload.senderFee;return Response.json({status:'success',data:{id:'provider-'+payload.reference,status:'initiated',amount:payload.amount,rate:payload.rate,senderFee:fee,transactionFee:'0.02',source:payload.source,destination:payload.destination,providerAccount:{receiveAddress:'0x'+'2'.repeat(40),amountToTransfer:formatUnits(parseUnits(payload.amount,6)+parseUnits(fee,6)+20000n,6),currency:'USDC',validUntil:new Date(Date.now()+600000).toISOString()}}},{status:201})}
- return Response.json({status:'success',data:{id:'provider-'+payload.reference,status:'initiated',amount:'0.732075',rate:'1365.98',senderFeePercent:'0.25',senderFee:fullFee?'0.0018':'0',transactionFee:'0.02',providerAccount:{receiveAddress:'0x'+'2'.repeat(40),amountToTransfer:fullFee?'0.753875':'0.752075',currency:'USDC',validUntil:new Date(Date.now()+600000).toISOString()}}},{status:201})
+ return Response.json({status:'success',data:{id:'provider-'+payload.reference,status:'initiated',amount:'0.732075',rate:'1365.98',senderFeePercent:'0.5',senderFee:fullFee?'0.0037':'0',transactionFee:'0.02',providerAccount:{receiveAddress:'0x'+'2'.repeat(40),amountToTransfer:fullFee?'0.755775':'0.752075',currency:'USDC',validUntil:new Date(Date.now()+600000).toISOString()}}},{status:201})
 }
 try{
- const {createPaycrestOfframpOrder}=await import('../.codex-temp/paycrest-fee-payer-fixture.mjs')
+ const {createPaycrestOfframpOrder,getPaycrestPosOrder}=await import('../.codex-temp/paycrest-fee-payer-fixture.mjs')
  const input={merchantId:'fixture',amountNgn:'1000',estimatedAmountUsdc:'0.732075',bankCode:'FIXTURE',accountNumber:'0000000001',accountName:'FIXTURE',refundAddress:'0x'+'1'.repeat(40),payerName:'FIXTURE'}
  for(const [intentId,source,fiatCurrency,unifiedXPay] of [['ng','bank-withdraw','NGN',false],['ug','bank-withdraw','UGX',false],['xpay','ngpos','NGN',true],['hosted-ng','hosted-checkout','NGN',false],['hosted-ug','hosted-checkout','UGX',false]]){
   const order=await createPaycrestOfframpOrder({...input,intentId,source,fiatCurrency,unifiedXPay})
-  assert.equal(payload.transactionFeePayer,'customer');assert.equal(payload.senderFeePercent,source==='bank-withdraw'?'0.25':undefined);assert.equal(payload.destination.currency,fiatCurrency)
-  assert.equal(order.amount_usdc,source==='bank-withdraw'?'0.753875':'0.732075','Merchant customer total stays fixed; personal withdrawals retain their original policy')
+  assert.equal((await getPaycrestPosOrder(intentId)).amount_usdc,order.amount_usdc)
+  if(source==='bank-withdraw') assert.equal(payload.senderFeeAddress,undefined)
+  assert.equal(payload.transactionFeePayer,'customer');assert.equal(payload.senderFeePercent,undefined);assert.equal(payload.destination.currency,fiatCurrency)
+  assert.equal(order.amount_usdc,source==='bank-withdraw'?'0.755775':'0.732075','Merchant customer total stays fixed; personal withdrawals retain their original policy')
   if(source!=='bank-withdraw'){assert.equal(order.merchant_fees.platformFee,'0.0018');assert.equal(order.merchant_fees.netAmount,'0.710275');assert.equal(order.merchant_fees.networkFee,'0.02')}
  }
  const earlier=new Date(Date.now()+300000).toISOString()
