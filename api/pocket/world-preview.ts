@@ -5,16 +5,17 @@ import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
 import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
 import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
-import {cryptoMarketCards, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {displayBitcoinMarket, cryptoMarketBoard, worldRecentActivity, worldOpenPositionValue, worldSpotSeries, currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 
 const worldWithdrawalReconcileAt=new Map<string,number>()
 
 export async function worldPreview(query: Request['query']) {
   const series=query.series??'WXBTC60M'
   if(typeof series!=='string')throw Object.assign(Error('Invalid market.'),{status:400})
-  const market = await currentBitcoinMarket(series)
+  const displayOnly=query.view==='detail'&&query.side===undefined&&query.units===undefined&&query.ticker===undefined
+  const market = displayOnly ? await displayBitcoinMarket(series) : await currentBitcoinMarket(series)
   if (query.side === undefined && query.units === undefined && query.ticker === undefined) {
-    return {opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
+    return {...(displayOnly&&"paused" in market?{paused:true}:{}),opensAt:market.opensAt, yesAsk:market.yesAsk,noAsk:market.noAsk,points:[], ticker: market.ticker, title: market.title, closesAt: market.closesAt, target: market.target, rules: market.rules}
   }
   if (query.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status:409})
   if ((query.side !== 'up' && query.side !== 'down') || typeof query.units !== 'string' || !/^[1-9][0-9]{0,14}$/.test(query.units)) {
@@ -90,7 +91,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
       try{return res.json(await marketPulse(req.query.asset))}
       catch(error){return res.status((error as {status?:number}).status===400?400:503).json({error:'Market pulse unavailable.'})}
     }
-    if(req.query.view==='markets')return res.json({cards:await cryptoMarketCards()})
+    if(req.query.view==='markets')return res.json(await cryptoMarketBoard())
     if(req.query.view==='spot'){
       const asset=req.query.asset,open=Number(req.query.open),close=Number(req.query.close)
       if(typeof asset!=='string'||!Number.isSafeInteger(open)||!Number.isSafeInteger(close))return res.sendStatus(400)
