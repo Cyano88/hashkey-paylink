@@ -1,5 +1,6 @@
 import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import type {Request, Response} from 'express'
+import {marketPulse} from './market-pulse.js'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
 import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
@@ -85,6 +86,10 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
   res.setHeader('Cache-Control','private, no-store')
   try {
     const owner = await verifiedPrivyUser(req)
+    if(req.query.view==='pulse'){
+      try{return res.json(await marketPulse(req.query.asset))}
+      catch(error){return res.status((error as {status?:number}).status===400?400:503).json({error:'Market pulse unavailable.'})}
+    }
     if(req.query.view==='markets')return res.json({cards:await cryptoMarketCards()})
     if(req.query.view==='spot'){
       const asset=req.query.asset,open=Number(req.query.open),close=Number(req.query.close)
