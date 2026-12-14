@@ -5,7 +5,7 @@ import {PublicKey} from '@solana/web3.js'
 const metadataApi = 'https://api.world.xyz'
 const orderApi = 'https://quote-api.world.xyz'
 const dflowOrderApi = 'https://quote-api.dflow.net'
-const settlementMint = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
+export const settlementMint = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
 const usdcMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 const spotPairs:Record<string,string>={BTC:'XBTUSD',ETH:'ETHUSD',SOL:'SOLUSD',XRP:'XRPUSD',HYPE:'HYPEUSD',ZEC:'ZECUSD'}
 type SpotPoint={time:number;price:number}
@@ -212,9 +212,9 @@ export async function worldSpotSeries(asset:string,open:number,close:number):Pro
 // Inspect the quote and pass its signing envelope to the caller for server-side verification.
 export async function inspectBitcoinOrder(market: Awaited<ReturnType<typeof currentBitcoinMarket>>,
   side: 'up'|'down', usdcUnits: string, wallet?: PublicKey,
-  inspectTransaction?: (tx: ReturnType<typeof inspectWorldSigningEnvelope>, minimumOutputUnits: string, order: {direction:'buy'|'sell';inputMint:string;outputMint:string;inputUnits:string;outputUnits:string;executionMode:'sync'|'async'}) => Promise<void>, reserveBytes = 0, direction: 'buy'|'sell' = 'buy') {
+  inspectTransaction?: (tx: ReturnType<typeof inspectWorldSigningEnvelope>, minimumOutputUnits: string, order: {direction:'buy'|'sell';inputMint:string;outputMint:string;inputUnits:string;outputUnits:string;executionMode:'sync'|'async'}) => Promise<void>, reserveBytes = 0, direction: 'buy'|'sell' = 'buy', payment: 'CASH'|'USDC' = 'USDC') {
   if (!/^[1-9][0-9]{0,18}$/.test(usdcUnits)) throw Error('Invalid order amount.')
-  const inputMint = direction === 'buy' ? usdcMint : market[side]
+  const inputMint = direction === 'buy' ? (payment === 'CASH' ? settlementMint : usdcMint) : market[side]
   const outputMint = direction === 'buy' ? market[side] : settlementMint
   const url = new URL('/order', orderApi)
   url.search = new URLSearchParams({inputMint, outputMint, amount: usdcUnits,

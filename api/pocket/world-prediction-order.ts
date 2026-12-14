@@ -8,7 +8,7 @@ import {verifiedPrivyUser, circleLinkKey, readCircleLink} from '../privy-circle-
 import {claimCirclePocketAction, findCirclePocketAction, listCirclePocketActions, recordCirclePocketAction} from '../circle-pocket-action-journal.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 import {createCircleNativeSolanaChallenge} from '../circle-solana-email.js'
-import {currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
+import {settlementMint,currentBitcoinMarket, inspectBitcoinOrder} from './world-predictions.js'
 import {verifyWorldWalletSignature} from './world-prediction-signature.js'
 import {openWorldOrder, sealWorldOrder, worldOrderReview, WORLD_QUOTE_TTL_MS, type WorldOrderQuote} from './world-prediction-quote.js'
 import {reconcileWorldOrder, broadcastWorldOrder} from './world-prediction-reconciliation.js'
@@ -83,9 +83,12 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         const side: 'up'|'down' = requestedSide
         if (req.body.direction === 'sell') throw Object.assign(Error('Selling prediction positions is not available yet.'), {status: 404})
         const direction = 'buy' as const
+        const payment = req.body.payment ?? 'USDC'
+        if (payment !== 'USDC' && payment !== 'CASH') throw Object.assign(Error('Invalid payment asset.'), {status:400})
+        const expectedMint = payment === 'CASH' ? settlementMint : usdcMintAddress
         let inputUnits = String(req.body.inputUnits || '')
         const series = typeof req.body.series === 'string' && req.body.series.length > 0 ? String(req.body.series) : 'WXBTC60M'
-        if (!/^[1-9][0-9]{0,14}$/.test(inputUnits)) throw Object.assign(Error('Enter a valid USDC amount.'), {status: 400})
+        if (!/^[1-9][0-9]{0,14}$/.test(inputUnits)) throw Object.assign(Error('Enter a valid prediction amount.'), {status: 400})
         if (typeof req.body.ticker !== 'string') throw Object.assign(Error('Missing market.'), {status: 400})
         const market = await d.market(series,req.body.ticker)
         if (req.body.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status: 409})
@@ -115,7 +118,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
             const outputMint = new PublicKey(order.outputMint)
             const [inputInfo,outputInfo] = await Promise.all([rpc.getAccountInfo(inputMint),rpc.getAccountInfo(outputMint)])
             if (!inputInfo || !outputInfo || !tokenPrograms.has(inputInfo.owner.toBase58()) || !tokenPrograms.has(outputInfo.owner.toBase58())) { verificationIssue = 'token_mint_missing_or_unsupported'; return }
-            if (inputMint.toBase58() !== usdcMintAddress || outputMint.toBase58() !== market[side]) { verificationIssue = 'buy_mint_mismatch'; return }
+            if (inputMint.toBase58() !== expectedMint || outputMint.toBase58() !== market[side]) { verificationIssue = 'buy_mint_mismatch'; return }
             const [sourceAccount] = PublicKey.findProgramAddressSync([wallet.toBuffer(),inputInfo.owner.toBuffer(),inputMint.toBuffer()],associatedTokenProgram)
             const [destinationAccount] = PublicKey.findProgramAddressSync([wallet.toBuffer(),outputInfo.owner.toBuffer(),outputMint.toBuffer()],associatedTokenProgram)
             const before = await rpc.getMultipleAccountsInfoAndContext([wallet, sourceAccount, destinationAccount])
@@ -126,7 +129,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               return data.readBigUInt64LE(64)
             }
             if (tokenAmount(before.value[1]?.data, inputMint) < BigInt(order.inputUnits)) {
-              verificationIssue = 'insufficient_source_usdc'
+              verificationIssue = 'insufficient_prediction_balance'
               return
             }
 
@@ -234,7 +237,8 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
               }
             }
           } catch (error) { verificationIssue = 'verification_exception:' + (error instanceof Error ? error.message : String(error)).slice(0, 160) }
-        }, missingPayer ? 150 : 0, direction)
+        }, missingPayer ? 150 : 0, direction, payment)
+        if (inspected.inputMint !== expectedMint) throw Object.assign(Error("Payment asset changed. Review this prediction again."), {status:409})
 
         if (!reviewed || !blockhash) throw Object.assign(Error('World returned no signable transaction.'), {status: 503})
         const swapTerms = 'swapTerms' in inspected ? inspected.swapTerms : undefined
@@ -244,8 +248,8 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         }
         if (feeLamports === null || fundingLamports === null || !economicEffectsVerified) {
           console.warn('world-order-cost-check', {series, verificationIssue, feeSet:feeLamports !== null, fundingSet:fundingLamports !== null, economicEffectsVerified})
-          if (verificationIssue === 'insufficient_source_usdc') {
-            throw Object.assign(Error('Your Solana USDC balance is below this amount. Enter a smaller amount or add USDC.'), {status: 409})
+          if (verificationIssue === 'insufficient_prediction_balance') {
+            throw Object.assign(Error(payment==='CASH'?'Deposit into your World balance or enter a smaller amount.':'Your Solana USDC balance is below this amount. Enter a smaller amount or add USDC.'), {status: 409})
           }
           throw Object.assign(Error('Order cost could not be verified. Try again shortly.'), {status: 503})
         }
@@ -328,7 +332,7 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
           side: q.side,
           direction,
           amount: q.inputUnits,
-          assetSymbol: direction === 'buy' ? 'USDC' : q.side === 'up' ? 'Up' : 'Down',
+          assetSymbol: direction === 'buy' ? (q.inputMint===settlementMint?'CASH':'USDC') : q.side === 'up' ? 'Up' : 'Down',
           inputMint: q.inputMint || usdcMintAddress,
           outputMint: q.outputMint || (q.side === 'up' ? 'YES' : 'NO'),
           outputUnits: q.outputUnits || q.outcomeUnits,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs'
+import {readFileSync, mkdirSync, existsSync} from 'node:fs'
 import {build} from 'esbuild'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {dirname, resolve} from 'node:path'
@@ -11,8 +11,7 @@ const tempDir = resolve(repoRoot, '.codex-temp')
 if (!existsSync(tempDir)) mkdirSync(tempDir, {recursive: true})
 
 const original = readFileSync(activityPath, 'utf8')
-const shimmedPath = resolve(tempDir, 'activity-under-test.ts')
-writeFileSync(shimmedPath, original + '\nexport {bridgeActivityRow as __testBridgeActivityRow}\n')
+const contents = original + '\nexport {bridgeActivityRow as __testBridgeActivityRow}\n'
 
 const mocks: Record<string, string> = {
   './marketplace-activity.js': 'export const readPocketMarketplaceActivity=async()=>[]',
@@ -46,7 +45,7 @@ const mocks: Record<string, string> = {
 
 const bundleOut = resolve(tempDir, 'prediction-release-regression-20261207.mjs')
 await build({
-  entryPoints: [shimmedPath],
+  stdin: {contents, resolveDir: dirname(activityPath), loader:'ts'},
   outfile: bundleOut,
   bundle: true,
   platform: 'node',

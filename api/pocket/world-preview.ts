@@ -24,7 +24,7 @@ export async function worldPreview(query: Request['query']) {
   }
   if (query.ticker !== market.ticker) throw Object.assign(Error('This market closed. Open the next market.'), {status:409})
   if ((query.side !== 'up' && query.side !== 'down') || typeof query.units !== 'string' || !/^[1-9][0-9]{0,14}$/.test(query.units)) {
-    throw Object.assign(Error('Enter a valid USDC amount and choose a side.'), {status:400})
+    throw Object.assign(Error('Enter a valid prediction amount and choose a side.'), {status:400})
   }
   if(yearSeries(series)&&!(query.side==='up'?market.yesAsk:market.noAsk))throw Object.assign(Error('No offer for this outcome.'),{status:422,code:'route_not_found'})
   let wallet: PublicKey | undefined
@@ -84,8 +84,8 @@ export async function worldPreview(query: Request['query']) {
         needsSol=shortfallLamports>0
       }
     } catch { /* A quote remains useful when its SOL estimate is unavailable. */ }
-  }, missingPayer ? 150 : 0)
-  return {side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:quote.outcomeUnits,
+  }, missingPayer ? 150 : 0, 'buy', query.payment==='CASH'?'CASH':'USDC')
+  return {inputMint:quote.inputMint,side:quote.side,inputUnits:quote.inputUnits,outcomeUnits:quote.outcomeUnits,
     minimumOutcomeUnits:quote.minimumOutcomeUnits,ticker:market.ticker,closesAt:market.closesAt,feeLamports,fundingLamports,needsSol,shortfallLamports}
 }
 
@@ -118,7 +118,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
         // Successful enrichment persists, so normal activity refreshes do no RPC read.
         const legacyFailure=orders.filter(record=>record.action==='wallet.world-order'&&record.status==='failed'&&record.metadata?.network==='solana'&&record.metadata.walletAddress===walletKey&&record.metadata.txHash&&(!record.metadata.failureReason||!record.metadata.actualFeeLamports)&&(!Number(record.metadata.failureDetailsCheckedAt)||Date.now()-Number(record.metadata.failureDetailsCheckedAt)>=300_000)).sort((a,b)=>b.createdAt-a.createdAt)[0]
         let legacyFailureDetails:{failureReason?:string;actualFeeLamports?:string}|undefined
-        if(legacyFailure){try{legacyFailureDetails=await reconcileWorldOrder(legacyFailure)}catch{ /* Activity remains available if fee enrichment is temporarily unavailable. */ }}
+        if(legacyFailure){try{const result=await reconcileWorldOrder(legacyFailure);legacyFailureDetails={failureReason:'failureReason' in result?result.failureReason:undefined,actualFeeLamports:'actualFeeLamports' in result?result.actualFeeLamports:undefined}}catch{ /* Activity remains available if fee enrichment is temporarily unavailable. */ }}
         // World does not index reverted swaps as market activity. Keep signed,
         // on-chain failed attempts visible in Pocket without counting them as volume.
         const failedOrders=orders.filter(record=>record.action==='wallet.world-order'&&record.status==='failed'&&record.metadata?.network==='solana'&&record.metadata.walletAddress===walletKey&&Boolean(record.metadata.txHash))
@@ -131,7 +131,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
             // the quote estimate and must not be presented as the amount charged.
             const isEnriched=legacyFailure?.id===record.id
             const feeLamports=Number(m.actualFeeLamports||(isEnriched?legacyFailureDetails?.actualFeeLamports:undefined)||0)
-            return {id:'failed-order:'+record.id,title:yearContract(ticker)?yearContract(ticker)!.label+' '+(m.side==='up'?'Yes':'No'):names[assetCode]+' '+(m.side==='up'?'Up':'Down'),ticker,side:(m.direction==='sell'?'sell':'buy')+'_'+(m.side==='up'?'yes':'no'),outcome:m.side==='up'?'up':'down',kind:m.direction==='sell'?'sell':'buy',status:'failed',usd:null,amount:inputUnits>0n?String(Number(inputUnits)/1e6):undefined,time:Math.floor(record.createdAt/1000),chain:'solana',txHash:m.txHash,feeAmount:Number.isSafeInteger(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(9):undefined,feeAsset:'SOL',failureReason:m.failureReason||(isEnriched?legacyFailureDetails?.failureReason:undefined)||'unknown_failure'}
+            return {paymentAsset:m.assetSymbol==='CASH'?'CASH':'USDC',id:'failed-order:'+record.id,title:yearContract(ticker)?yearContract(ticker)!.label+' '+(m.side==='up'?'Yes':'No'):names[assetCode]+' '+(m.side==='up'?'Up':'Down'),ticker,side:(m.direction==='sell'?'sell':'buy')+'_'+(m.side==='up'?'yes':'no'),outcome:m.side==='up'?'up':'down',kind:m.direction==='sell'?'sell':'buy',status:'failed',usd:null,amount:inputUnits>0n?String(Number(inputUnits)/1e6):undefined,time:Math.floor(record.createdAt/1000),chain:'solana',txHash:m.txHash,feeAmount:Number.isSafeInteger(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(9):undefined,feeAsset:'SOL',failureReason:m.failureReason||(isEnriched?legacyFailureDetails?.failureReason:undefined)||'unknown_failure'}
           })
         let withdrawals=initialWithdrawals
         const pending=withdrawals.find(record=>record.metadata?.walletAddress===wallet&&record.status==='submitted'&&typeof record.metadata?.txHash==='string')
@@ -151,9 +151,10 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
           const inputAmount=/^\d+$/.test(amountUnits)?String(Number(amountUnits)/1e6):undefined
           const receivedAmount=record.status==='completed'&&/^\d+$/.test(outputUnits)?String(Number(outputUnits)/1e6):undefined
           const feeLamports=Number(record.metadata?.feeLamports||0)+Number(record.metadata?.fundingLamports||0)
+          if(record.metadata?.cashFlow==='deposit')return {id:'deposit:'+record.id,title:'World cash deposit',ticker:'USDC',side:'deposit',kind:'deposit' as const,status:record.status,usd:Number(inputAmount),time:Math.floor(record.createdAt/1000),amount:inputAmount,receivedAmount,destinationAsset:'CASH',destination:'World balance',chain:'solana',txHash:record.metadata.txHash,feeAmount:Number.isFinite(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(8):undefined,feeAsset:'SOL',contextLabel:'World cash deposit',activityLabel:'World cash deposit'}
           return {id:'withdrawal:'+record.id,title:'Cash withdrawal',ticker:'USDC',side:'withdraw',kind:'withdraw' as const,status:record.status,usd:receivedAmount?Number(receivedAmount):null,time:Math.floor(record.createdAt/1000),amount:inputAmount,receivedAmount,destinationAsset:'USDC',destination:'Pocket Solana wallet',chain:'solana',txHash:typeof record.metadata?.txHash==='string'?record.metadata.txHash:undefined,feeAmount:Number.isFinite(feeLamports)&&feeLamports>0?(feeLamports/1e9).toFixed(8):undefined,feeAsset:'SOL',contextLabel:'Prediction cash withdrawal',activityLabel:'Prediction cash withdrawal'}
         })
-        return res.json({...history,items:[...cashRows,...failedOrders,...history.items].sort((a,b)=>(b.time||0)-(a.time||0))})
+        return res.json({...history,items:[...cashRows,...failedOrders,...history.items.map(item=>({...item,paymentAsset:item.kind==='buy'&&orders.some(o=>o.metadata?.txHash===item.txHash&&item.txHash&&o.metadata?.assetSymbol==='CASH')?'CASH':'USDC'}))].sort((a,b)=>(b.time||0)-(a.time||0))})
       }
       return res.json(await worldOpenPositionValue(wallet,orders))
     }
