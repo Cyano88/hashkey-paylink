@@ -297,6 +297,9 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
       const key = 'pocket:world-order:' + q.id
       const existing = await d.find(ownerId, key, actionName)
 
+      if (existing?.status === 'not_submitted' && existing.metadata?.approvalOutcome === 'preflight_rejected') {
+        return res.json({ok:true, status:'not_submitted', failureReason:existing.metadata.failureReason})
+      }
       if (existing && ['cancelled', 'not_submitted'].includes(existing.status) && !existing.metadata?.txHash) {
         return res.json({ok: true, status: 'not_submitted', reason: 'cancelled'})
       }
@@ -387,12 +390,16 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
         const hash = bs58.encode(VersionedTransaction.deserialize(Buffer.from(raw, 'base64')).signatures[0])
         if (existing.metadata.txHash && existing.metadata.txHash !== hash) throw Error('Order signature changed.')
 
+        if (existing.metadata.txHash || existing.metadata.signedTransaction) {
+          return res.json({ok:true, ...(await d.reconcile(existing))})
+        }
+        const broadcastClaim = randomUUID()
         // Persist the signed artifacts before broadcasting. Lander may accept, time out, or
         // silently succeed; the authoritative confirmation comes from Solana.
         const saved = await d.record({
           ...existing,
           status: 'submitted',
-          metadata: {...existing.metadata, signedTransaction: raw, txHash: hash},
+          metadata: {...existing.metadata, signedTransaction: raw, txHash: hash, broadcastClaim},
         })
         if (['cancelled', 'not_submitted'].includes(saved.status) && !saved.metadata?.txHash) {
           return res.json({ok: true, status: 'not_submitted', reason: 'cancelled'})
@@ -401,6 +408,9 @@ export function createWorldOrderHandler(overrides: WorldOrderHandlerOverrides = 
           return res.json({ok: true, status: saved.status, txHash: saved.metadata?.txHash, amountOut: saved.metadata?.amountOut, filledInputUnits:saved.metadata?.filledInputUnits, partialFill:saved.metadata?.partialFill==='true', failureReason:saved.metadata?.failureReason})
         }
 
+        if (saved.status !== 'submitted' || saved.metadata?.broadcastClaim !== broadcastClaim) {
+          return res.json({ok:true, ...(await d.reconcile(saved))})
+        }
         await d.broadcast(saved, raw, hash, q)
         return res.json({ok: true, ...(await d.reconcile(await d.find(ownerId, key, actionName) || saved))})
       }

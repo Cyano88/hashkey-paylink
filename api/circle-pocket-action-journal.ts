@@ -267,13 +267,27 @@ export async function recordCirclePocketAction(input: {
       }
       // Close/status/submit may race. Only transaction evidence may revive a
       // cancelled approval; a new local submission must lose to cancellation.
+      // Serialize identical submit requests in the durable mutation. A second
+      // sender could otherwise reject a transaction already sent by the first.
+      if (input.action === 'wallet.world-order' && input.status === 'submitted'
+        && input.metadata?.broadcastClaim && (existing.metadata?.signedTransaction || existing.metadata?.txHash)
+        && input.metadata.broadcastClaim !== existing.metadata.broadcastClaim) return existing
+      const rejectedByPreflight = input.action === 'wallet.world-order'
+        && existing.status === 'submitted' && input.status === 'not_submitted'
+        && !!existing.metadata?.broadcastClaim && !existing.metadata.landerOutcome
+        && input.metadata?.broadcastClaim === existing.metadata.broadcastClaim
+        && !!existing.metadata.txHash && input.metadata.txHash === existing.metadata.txHash
+        && !!existing.metadata.signedTransaction && input.metadata.signedTransaction === existing.metadata.signedTransaction
+        && input.metadata.approvalOutcome === 'preflight_rejected'
+        && input.metadata.landerOutcome?.startsWith('rpc_error:-32002:')
+        && ['price_moved_preflight', 'preflight_failed'].includes(input.metadata.failureReason)
       const expiredWorldWithdrawalWithNoChainSignature = input.action === 'wallet.world-cash-withdrawal'
         && input.status === 'not_submitted'
         && input.metadata?.approvalOutcome === 'signature_not_found_after_blockhash_expiry'
       const expiredWorldOrderWithNoChainSignature = input.action === 'wallet.world-order'
         && input.status === 'not_submitted'
         && input.metadata?.approvalOutcome === 'signature_not_found_after_blockhash_expiry'
-      if (['cancelled','not_submitted'].includes(input.status) && (existing.metadata?.txHash || existing.metadata?.signedTransaction) && !expiredWorldWithdrawalWithNoChainSignature && !expiredWorldOrderWithNoChainSignature) return existing
+      if (['cancelled','not_submitted'].includes(input.status) && (existing.metadata?.txHash || existing.metadata?.signedTransaction) && !expiredWorldWithdrawalWithNoChainSignature && !expiredWorldOrderWithNoChainSignature && !rejectedByPreflight) return existing
       if (['cancelled','not_submitted'].includes(existing.status) && ['started','submitted'].includes(input.status)
         && (input.action === 'wallet.world-order' || input.action === 'wallet.world-cash-withdrawal' || !input.metadata?.txHash || input.metadata?.submissionClaim === 'true')) return existing
       if(['wallet.native-send','wallet.native-swap','wallet.bsc-swap','wallet.bsc-send','wallet.cash-conversion','wallet.world-order','wallet.world-cash-withdrawal'].includes(input.action)){
