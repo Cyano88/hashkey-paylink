@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {EventEmitter} from 'node:events'
-import {createPulseFeed} from '../api/pocket/market-pulse-stream.js'
+import type {Response} from 'express'
+import {createPulseFeed,nextPulse} from '../api/pocket/market-pulse-stream.js'
 import type WebSocket from 'ws'
 class Socket extends EventEmitter{
   readyState=1
@@ -42,3 +43,23 @@ assert.equal(sockets.length,2)
 sol();sol()
 assert.equal(sockets[1].readyState,3)
 console.log('PASS shared subscriptions, validation, fanout, cache, reconnect, unsubscribe and idle shutdown')
+
+const listener=createPulseFeed(()=>{const s=new Socket();sockets.push(s);return s as unknown as WebSocket})
+const body:any[]=[]
+const response=()=>Object.assign(new EventEmitter(),{json:(b:unknown)=>body.push(b),sendStatus:(s:number)=>body.push(s)}) as unknown as Response
+nextPulse('SOL','0','one',response(),listener)
+const wire=sockets.at(-1)!
+wire.emit('open')
+wire.receive({type:'confirm_subscription',identifier:'{"channel":"CGSimplePrice"}'})
+const current=Date.now()
+wire.receive({...frame,t:current/1000,i:'solana'})
+assert.equal(body[0].quote.time,current)
+nextPulse('SOL',String(current),'one',response(),listener)
+assert.equal(body.length,1)
+wire.receive({...frame,t:(current+1000)/1000,i:'solana'})
+assert.equal(body[1].quote.time,current+1000)
+nextPulse('SOL','0','two',response(),listener)
+assert.equal(body[2].quote.time,current+1000)
+nextPulse('SOL','invalid','one',response(),listener)
+assert.equal(body[3],400)
+console.log('PASS native JSON, cursor, immediate cached quote, shared socket, invalid cursor')

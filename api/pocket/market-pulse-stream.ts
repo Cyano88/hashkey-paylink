@@ -42,15 +42,15 @@ export function createPulseFeed(connect:(key:string)=>WebSocket=key=>new WebSock
       let data
       try{data=JSON.parse(raw.toString())}catch{return}
       if(!data||typeof data!=='object')return
-      if(data.type==='confirm_subscription'&&data.identifier===identifier){
+      if(data.type==='confirm_subscription'){
         ready=true
         tokens([...channels.keys()])
         return
       }
-      if(data.type==='reject_subscription'||data.code>=4000){ws.terminate();return}
+      if(data.type==='reject_subscription'||data.code>=4000){console.warn('pulse-provider rejected',Number(data.code)||0);ws.terminate();return}
       const tick=data.message?.c?data.message:data
       const channel=channels.get(tick.i)
-      if(!ready||!channel||tick.c!=='C1'||tick.vs!=='usd'||!Number.isFinite(tick.p)||tick.p<=0||!Number.isFinite(tick.t))return
+      if(!ready||!channel||tick.c!=='C1'||(tick.vs!==undefined&&tick.vs!=='usd')||!Number.isFinite(tick.p)||tick.p<=0||!Number.isFinite(tick.t))return
       const time=Math.round(tick.t*1000),now=Date.now()
       if(time<now-staleMs||time>now+5000||time<=(channel.latest?.time??0))return
       const quote:Quote={asset:channel.asset,time,price:tick.p,...(Number.isFinite(tick.pp)?{daily:tick.pp}:{})}
@@ -59,7 +59,7 @@ export function createPulseFeed(connect:(key:string)=>WebSocket=key=>new WebSock
       arm()
       for(const listener of channel.listeners)listener(quote)
     })
-    ws.on('error',()=>{if(socket===ws)ws.terminate()})
+    ws.on('error',err=>{if(socket===ws){console.warn('pulse-provider connection',Number(err.message.match(/response: (\d{3})/)?.[1])||0);ws.terminate()}})
     ws.on('close',()=>{
       if(socket!==ws)return
       socket=undefined;ready=false
@@ -92,31 +92,52 @@ export function createPulseFeed(connect:(key:string)=>WebSocket=key=>new WebSock
 }
 const subscribe=createPulseFeed()
 const viewers=new Map<string,number>()
-export function streamPulse(asset:unknown,owner:string,res:Response){
-  if(typeof asset!=='string'||!pulseCoinId(asset))return res.sendStatus(400)
+const snapshots=new Map<string,{until:number;task:Promise<Quote|null>}>()
+function snapshot(asset:string){
+  const cached=snapshots.get(asset)
+  if(cached&&cached.until>Date.now())return cached.task
+  const id=pulseCoinId(asset)!
+  const task=(async()=>{
+    const url='https://pro-api.coingecko.com/api/v3/simple/price?vs_currencies=usd&include_last_updated_at=true&include_24hr_change=true&ids='+id
+    const response=await fetch(url,{headers:{'x-cg-pro-api-key':process.env.COINGECKO_PRO_API_KEY!.trim()},redirect:'error',signal:AbortSignal.timeout(3500)})
+    if(!response.ok)return null
+    const row=(await response.json())?.[id]
+    const time=row?.last_updated_at*1000,price=row?.usd
+    if(!Number.isSafeInteger(time)||time<Date.now()-staleMs||time>Date.now()+5000||!Number.isFinite(price)||price<=0)return null
+    return {asset,time,price,source:'snapshot',...(Number.isFinite(row.usd_24h_change)?{daily:row.usd_24h_change}:{})}
+  })().catch(()=>null)
+  snapshots.set(asset,{until:Date.now()+30000,task})
+  return task
+}
+// Native HTTP delivers complete JSON only. Wait for one newer quote, then let
+// the client resume from its timestamp. Briefly keep the subscription between reads.
+export function nextPulse(asset:unknown,after:unknown,owner:string,res:Response,listen=subscribe){
+  if(typeof asset!=='string'||!pulseCoinId(asset)||typeof after!=='string'||!/^\d{1,13}$/.test(after))return res.sendStatus(400)
   if(!process.env.COINGECKO_PRO_API_KEY?.trim())return res.sendStatus(503)
   if(res.destroyed)return
   const count=viewers.get(owner)??0
   if(count>=4||viewers.size>=2000)return res.sendStatus(429)
-  res.set({'Content-Type':'application/x-ndjson','X-Accel-Buffering':'no','Cache-Control':'private, no-store, no-transform'})
-  res.flushHeaders()
   viewers.set(owner,count+1)
-  let closed=false
-  function write(line:string){
-    if(closed||res.destroyed)return
-    if(!res.write(line+'\n'))res.end()
-  }
-  const heartbeat=setInterval(()=>write(''),12000)
-  const limit=setTimeout(()=>res.end(),240000)
-  const off=subscribe(asset,quote=>write(JSON.stringify(quote)))
+  let finished=false
+  let off=()=>{}
   function cleanup(){
-    if(closed)return
-    closed=true;clearInterval(heartbeat);clearTimeout(limit);off()
+    if(finished)return
+    finished=true
+    clearTimeout(limit)
     const n=(viewers.get(owner)??1)-1
     if(n>0)viewers.set(owner,n)
     else viewers.delete(owner)
+    setTimeout(()=>off(),6000).unref()
   }
+  function finish(quote:Quote|null){
+    if(finished)return
+    cleanup()
+    if(!res.destroyed)res.json({quote})
+  }
+  const limit=setTimeout(async()=>{
+    const fallback=await snapshot(asset)
+    finish(fallback&&fallback.time>Number(after)?fallback:null)
+  },18000)
   res.once('close',cleanup)
-  res.once('finish',cleanup)
-  write('')
+  off=listen(asset,q=>{if(q.time>Number(after))finish(q)})
 }

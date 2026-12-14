@@ -1,6 +1,6 @@
 import {Connection, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import type {Request, Response} from 'express'
-import {streamPulse} from './market-pulse-stream.js'
+import {nextPulse} from './market-pulse-stream.js'
 import {marketPulse} from './market-pulse.js'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {listCirclePocketActions} from '../circle-pocket-action-journal.js'
@@ -88,7 +88,7 @@ export default async function worldPreviewHandler(req: Request,res: Response) {
   res.setHeader('Cache-Control','private, no-store')
   try {
     const owner = await verifiedPrivyUser(req)
-    if(req.method==='GET'&&req.query.view==='pulse-stream')return streamPulse(req.query.asset,owner.userId,res)
+    if(req.method==='GET'&&req.query.view==='pulse-next')return nextPulse(req.query.asset,req.query.after,owner.userId,res)
     if(req.query.view==='pulse'){
       try{return res.json(await marketPulse(req.query.asset))}
       catch(error){return res.status((error as {status?:number}).status===400?400:503).json({error:'Market pulse unavailable.'})}
