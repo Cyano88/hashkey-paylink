@@ -123,8 +123,8 @@ async function readBitcoinMarket(series:string,displayOnly:boolean) {
 export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeof currentBitcoinMarket>>) {
   const end = Math.min(Math.floor(Date.now()/1000), market.closesAt)
   const url = new URL('/api/v1/market/'+encodeURIComponent(market.ticker)+'/percentage-history', metadataApi)
-  url.search = new URLSearchParams({startTs:String(market.opensAt),endTs:String(end),resolution:'60'}).toString()
-  const series = await readWorld(url)
+  url.search = new URLSearchParams({startTs:String(market.opensAt),endTs:String(end),resolution:market.ticker.startsWith('WXANT5M-')?'5':'60'}).toString()
+  const series = await readWorld(url,4000)
   if (series.yesMint !== market.up || series.noMint !== market.down || !Array.isArray(series.points)) return []
   return series.points.filter((p: {ts:number;percentage:number}) =>
     Number.isInteger(p.ts) && p.ts >= market.opensAt && p.ts <= end &&
@@ -464,4 +464,14 @@ function activeMarketTickersFromCache(){
   const cards=board&&now<board.until?board.cards:[]
   const equities=antCache&&now<antCache.until?antActive:[]
   return new Set([...cards,...equities].filter(card=>card.closesAt*1000>now).map(card=>card.ticker))
+}
+
+type HistoryPoint={ts:number;percentage:number}
+let antHistory:{ticker:string;until:number;request:Promise<HistoryPoint[]>}|undefined
+export function anthropicHistory(market:Awaited<ReturnType<typeof displayBitcoinMarket>>):Promise<HistoryPoint[]>{
+  if(!market.ticker.startsWith('WXANT5M-')||market.closesAt*1000<=Date.now())return Promise.resolve([])
+  if(antHistory?.ticker===market.ticker&&antHistory.until>Date.now())return antHistory.request
+  const request=bitcoinProbabilityHistory(market).catch(()=>[])
+  antHistory={ticker:market.ticker,until:Date.now()+4500,request}
+  return request
 }
