@@ -1,6 +1,7 @@
 type Point=[number,number]
 type History={prices:Point[],volumes:Point[]}
 const ids=new Map([['BTC','bitcoin'],['ETH','ethereum'],['SOL','solana'],['HYPE','hyperliquid'],['XRP','ripple']])
+export const pulseCoinId=(asset:string)=>ids.get(asset)
 const minute=60000, hour=60*minute, day=24*hour
 const cache=new Map<string,{expires:number,task:Promise<History>}>()
 
