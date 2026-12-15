@@ -15,3 +15,23 @@ export function curatedArcPaymentTokens<T extends { address: string; symbol: str
     return token ? [token] : []
   })
 }
+
+/** Display valuation only; token quantities remain exact for transaction construction. */
+export function arcPaymentValueUsd(token: {symbol:string;balance:string|null;balanceStatus:string;priceUSD?:number}):number|null {
+  if(token.balanceStatus!=='ok'||token.balance===null||token.balance.trim()==='')return null
+  const amount=Number(token.balance)
+  if(!Number.isFinite(amount)||amount<0)return null
+  if(amount===0)return 0
+  const price=token.symbol==='USDC'?1:token.priceUSD
+  if(typeof price!=='number'||!Number.isFinite(price)||price<=0)return null
+  const value=amount*price
+  return Number.isFinite(value)?value:null
+}
+export function arcPaymentTotalUsd(tokens: Array<{address:string;symbol:string;decimals:number;balance:string|null;balanceStatus:string;priceUSD?:number}>):number|null {
+  const assets=curatedArcPaymentTokens(tokens)
+  if(assets.length!==ARC_PAYMENT_ASSETS.length)return null
+  const values=assets.map(arcPaymentValueUsd)
+  if(values.some(value=>value===null))return null
+  const total=values.reduce<number>((sum,value)=>sum+value!,0)
+  return Number.isFinite(total)?total:null
+}

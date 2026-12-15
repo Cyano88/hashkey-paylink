@@ -464,8 +464,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
   })
 }
 
-function executeChallengeWithTimeout(sdk: W3SSdk, challengeId: string, message: string) {
-  return withTimeout(executeChallenge(sdk, challengeId), 120_000, message)
+function executeChallengeWithTimeout(sdk: W3SSdk, challengeId: string, message: string, timeoutMs=120_000) {
+  return withTimeout(executeChallenge(sdk, challengeId), timeoutMs, message)
 }
 
 function authenticatedSdk(session: CircleEvmEmailSession) {
@@ -484,7 +484,7 @@ function applyHashPayLinkCircleUi(sdk: W3SSdk, context?: {
   asset?: string
   recipient?: string
   chainLabel?: string
-  purpose?: 'bridge'
+  purpose?: 'bridge' | 'cash' | 'swap'
 }) {
   const asset = context?.asset ?? 'USDC'
   const amount = context?.amount
@@ -533,7 +533,7 @@ function applyHashPayLinkCircleUi(sdk: W3SSdk, context?: {
       resend: 'Resend code',
     },
     transactionRequest: {
-      title: context?.purpose === 'bridge' ? 'Confirm bridge' : 'Confirm payment',
+      title: context?.purpose === 'cash' ? 'Confirm top-up' : context?.purpose === 'swap' ? 'Confirm swap' : context?.purpose === 'bridge' ? 'Confirm bridge' : 'Confirm payment',
       subtitle: amount
         ? `${amount} ${asset} on ${chainLabel}`
         : `${asset} on ${chainLabel}`,
@@ -547,7 +547,7 @@ function applyHashPayLinkCircleUi(sdk: W3SSdk, context?: {
       rawTx: 'Approve payment',
     },
     contractInteraction: {
-      title: context?.purpose === 'bridge' ? 'Confirm bridge' : 'Confirm payment',
+      title: context?.purpose === 'cash' ? 'Confirm top-up' : context?.purpose === 'swap' ? 'Confirm swap' : context?.purpose === 'bridge' ? 'Confirm bridge' : 'Confirm payment',
       subtitle: amount
         ? `${amount} ${asset} on ${chainLabel}`
         : `${asset} on ${chainLabel}`,
@@ -565,7 +565,7 @@ function applyHashPayLinkCircleUi(sdk: W3SSdk, context?: {
         },
         abiInfo: {
           functionNameLabel: 'Action',
-          functionName: context?.purpose === 'bridge' ? `Bridge ${asset}` : `Send ${asset} payment`,
+          functionName: context?.purpose === 'cash' ? 'Confirm top-up' : context?.purpose === 'swap' ? 'Confirm swap' : context?.purpose === 'bridge' ? `Bridge ${asset}` : `Send ${asset} payment`,
           parametersLabel: 'Payment details',
           parameters: [
             amount ? `Amount: ${amount} ${asset}` : `Asset: ${asset}`,
@@ -1023,7 +1023,8 @@ export async function executeCircleEvmEmailChallenge(params: {
   session: CircleEvmEmailSession
   challengeId: string
   pendingMessage?: string
-  approval?: { asset: 'USDC' | 'USDT'; amount: string; totalAmount?: string; purpose?: 'bridge' }
+  timeoutMs?:number
+  approval?: { asset: string; amount: string; totalAmount?: string; purpose?: 'bridge' | 'cash' | 'swap' }
 }) {
   const challengeId = String(params.challengeId ?? '').trim()
   if (!challengeId || challengeId.length > 256) throw new Error('Circle wallet challenge is invalid.')
@@ -1038,6 +1039,7 @@ export async function executeCircleEvmEmailChallenge(params: {
     challengeId,
     params.pendingMessage
       ?? 'Circle wallet confirmation did not finish. If you approved it, check the agreement status before trying again.',
+    params.timeoutMs,
   )
   const txHash = findTxHash(result)
   if (txHash) return { transactionHash: txHash, transactionId: findTransactionId(result) }
@@ -1216,7 +1218,7 @@ export async function readCircleEvmBridgeChallenge(session: CircleEvmEmailSessio
   const state = transactionState(challenge)
   const transactionId = challengeCorrelationId(challenge)
   const failedWithoutTransaction = Boolean(challenge && !transactionId && ['FAILED', 'EXPIRED', 'CANCELLED', 'CANCELED'].includes(state))
-  if (!transactionId) return { failedWithoutTransaction, sourceFailed: false }
+  if (!transactionId) return { failedWithoutTransaction, sourceFailed: false, awaitingApproval:!!challenge&&state==='PENDING'&&!failedWithoutTransaction }
   const result = await circleWalletApi<{ transaction?: Record<string, unknown> }>({ action: 'getTransaction', userToken: session.userToken, transactionId, chain: session.chain })
   const transaction = result.transaction
   const sourceFailed = Boolean(transaction && transaction.walletId === session.wallet.id && transaction.blockchain === session.wallet.blockchain && transactionState(transaction) === 'FAILED')
@@ -1224,6 +1226,7 @@ export async function readCircleEvmBridgeChallenge(session: CircleEvmEmailSessio
 }
 
 export async function bridgeCircleEvmEmailWallet(params: {
+  purpose?: 'cash'
   onBeforeChallenge?: () => void
   onReservation?: (state: CircleEvmBridgeReservation) => void
   quoteToken?: string

@@ -57,7 +57,7 @@ export const POCKET_BASE_PATH = pocketBasePathForHostname(typeof window === 'und
 
 export type PocketRouteState =
   | { section: 'services'; view: 'overview' | 'predictionFunds' | 'predictions' | 'esim' }
-  | { section: 'xstocks'; view: 'home' | 'market' | 'activity' | 'portfolio' | 'account' | 'send' | 'receive' | 'trade' | 'swap' | 'request' | 'xpay' | 'notifications' | 'verify-name' }
+  | { section: 'xstocks'; view: 'home' | 'detail' | 'market' | 'activity' | 'portfolio' | 'account' | 'send' | 'receive' | 'trade' | 'swap' | 'request' | 'xpay' | 'notifications' | 'verify-name' }
   | { section: 'home'; view: 'xpay' | 'overview' | 'deposit' | 'send' | 'swap' | 'scan' | 'transfer' | 'receive' | 'pos-manage' }
   | { section: 'profile'; view: 'details' | 'verify-name' }
   | { section: 'notifications'; view: 'inbox' }
@@ -117,7 +117,7 @@ export function resolvePocketRoute(pathname: string): PocketRouteState | null {
   if (path === POCKET_ROUTES.esim) return { section: 'services', view: 'esim' }
   if (path === '/xpay' || /^\/xpay\/checkout\/xp_[0-9a-f-]{36}$/.test(path)) return {section:'home',view:'xpay'}
   if (/^\/xpay\/[0-9a-f-]{36}$/.test(path)) return { section: 'xstocks', view: 'xpay' }
-  const stockView = path.match(/^\/xstocks\/(home|market|activity|portfolio|account|send|receive|trade|swap|request|xpay|notifications|verify-name)$/)?.[1]
+  const stockView = path.match(/^\/xstocks\/(home|detail|market|activity|portfolio|account|send|receive|trade|swap|request|xpay|notifications|verify-name)$/)?.[1]
   if (stockView) return { section: 'xstocks', view: stockView as Extract<PocketRouteState, { section: 'xstocks' }>['view'] }
   if (path === POCKET_ROUTES.home) return { section: 'home', view: 'overview' }
   if (path === POCKET_ROUTES.transfer) return { section: 'home', view: 'transfer' }

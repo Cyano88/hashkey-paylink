@@ -1,3 +1,4 @@
+import {formatPocketCashReviewAmount} from '../pocket/lib/pocketAmountDisplay'
 import { createCircleSdk } from './createCircleSdk'
 import { installCircleApprovalSurface } from './circleApprovalSurface'
 import { executeRecoverableCircleApproval } from './circleRecoverableApproval'
@@ -171,7 +172,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
   })
 }
 
-function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'USDC'|'USDT';amount:string;totalAmount?:string;destinationAddress:string}, prediction?: {ticker:string;side:'up'|'down';direction?:'buy'|'sell';inputUsdc:string;outcomeCash:string;inputAmount?:string;inputAsset?:string;outputAmount?:string;outputAsset?:string}, withdrawal?: {inputCash:string;outputUsdc:string}) {
+function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'USDC'|'USDT'|'SOL';purpose?:'send'|'swap'|'cash'|'bridge';amount:string;totalAmount?:string;destinationAddress:string}, prediction?: {ticker:string;binary?:boolean;side:'up'|'down';inputCash:string;outcomeCash:string}, withdrawal?: {deposit?:boolean;inputCash:string;outputUsdc:string}) {
+  const asset=bridge?.asset??'USDC'
+  const amount=bridge&&formatPocketCashReviewAmount(bridge.amount,asset)
+  const total=bridge?.totalAmount&&formatPocketCashReviewAmount(bridge.totalAmount,asset)
   sdk.setThemeColor({
     backdrop: '#020617',
     backdropOpacity: 0.42,
@@ -184,7 +188,7 @@ function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'US
   })
   sdk.setResources({
     dAppIcon: '/hash-logo.png',
-    transactionTokenIcon: bridge?.asset==='USDT'?'/brand/usdt.svg':'/brand/circle-logo.jpeg',
+    transactionTokenIcon: bridge?.asset==='SOL'?'/brand/solana-logo.jpeg':bridge?.asset==='USDT'?'/brand/usdt.svg':'/brand/circle-logo.jpeg',
   })
   sdk.setLocalizations({
     common: {
@@ -192,18 +196,22 @@ function applyHashPayLinkCircleSolanaUi(sdk: W3SSdk, bridge?: {asset?: 'SOL'|'US
       confirm: 'Confirm',
       sign: 'Approve',
     },
-    ...(bridge?{transactionRequest:{
-      title:'Confirm bridge',subtitle:bridge.amount+' '+(bridge.asset||'USDC')+' from Solana',
+    ...(bridge?{signatureRequest:{subtitle:amount+' '+asset+' on Solana'},transactionRequest:{
+      title:bridge.purpose==='cash'?'Confirm top-up':bridge.purpose==='swap'?'Confirm swap':bridge.purpose==='send'?'Confirm send':'Confirm bridge',subtitle:amount+' '+asset+' from Solana',
       toLabel:'Recipient',to:[bridge.destinationAddress.slice(0,6)+'...'+bridge.destinationAddress.slice(-4)],
-      totalLabel:'Total',total:[(bridge.totalAmount||bridge.amount)+' '+(bridge.asset||'USDC')],
-      mainCurrency:{amount:bridge.amount,symbol:bridge.asset||'USDC'},
-      rawTxDescription:'Bridge details',rawTx:'Approve bridge',
-    }}:prediction?{transactionRequest:{
-      title:prediction.direction==='sell'?'Confirm sale':'Confirm prediction',subtitle:prediction.ticker+' '+(prediction.side==='up'?'Up':'Down'),
-      toLabel:prediction.direction==='sell'?'Position':'Market',to:[prediction.ticker+' '+(prediction.side==='up'?'Up':'Down')],
-      totalLabel:prediction.direction==='sell'?'Estimated cash received':'Payout if won',total:[(prediction.outputAmount||prediction.outcomeCash)+' '+(prediction.outputAsset||(prediction.direction==='sell'?'CASH':'CASH'))],
-      mainCurrency:{amount:prediction.inputAmount||prediction.inputUsdc,symbol:prediction.inputAsset||(prediction.direction==='sell'?'Outcome':'USDC')},
-      rawTxDescription:prediction.direction==='sell'?'Sale details':'Order details',rawTx:prediction.direction==='sell'?'Approve sale':'Approve prediction',
+      totalLabel:'Total',total:total?[total+' '+asset]:undefined,
+      mainCurrency:{amount:amount!,symbol:asset},
+      rawTxDescription:bridge.purpose==='cash'?'Top-up details':bridge.purpose==='swap'?'Swap details':bridge.purpose==='send'?'Transfer details':'Bridge details',rawTx:bridge.purpose==='cash'?'Approve top-up':bridge.purpose==='swap'?'Approve swap':bridge.purpose==='send'?'Approve transfer':'Approve bridge',
+    }}:prediction?{signatureRequest:{subtitle:'CASH '+prediction.inputCash+' on Solana'},transactionRequest:{
+      title:'Confirm prediction',subtitle:prediction.binary?(prediction.side==='up'?'Yes':'No')+' · '+prediction.ticker:prediction.ticker+' '+(prediction.side==='up'?'Up':'Down'),
+      toLabel:'Market',to:[prediction.ticker],totalLabel:'Payout if won',total:[prediction.outcomeCash+' CASH'],
+      mainCurrency:{amount:prediction.inputCash,symbol:'CASH'},rawTxDescription:'Order details',rawTx:'Approve prediction',
+    }}:withdrawal?.deposit?{transactionRequest:{
+      title:'Confirm deposit',subtitle:withdrawal.inputCash+' USDC to CASH',
+      toLabel:'Receive in',to:['World balance'],
+      totalLabel:'Estimated CASH received',total:[withdrawal.outputUsdc+' CASH'],
+      mainCurrency:{amount:withdrawal.inputCash,symbol:'USDC'},
+      rawTxDescription:'Deposit details',rawTx:'Approve deposit',
     }}:withdrawal?{transactionRequest:{
       title:'Confirm withdrawal',subtitle:withdrawal.inputCash+' CASH to USDC',
       toLabel:'Receive in',to:['Your Pocket Solana wallet'],
@@ -565,7 +573,7 @@ export async function sendCircleSolanaTransfer(params: {
 }
 
 export async function signCircleSolanaTransaction(params: {
-  bridge?: { idempotencyKey?:string; reservationVersion?:number; totalAmount?: string; asset?: 'USDT'; bridgeId?: string; quoteToken?: string; destination: 'base' | 'arbitrum' | 'arc' | 'ethereum' | 'polygon'; destinationAddress: string; amount: string; accessToken: string }
+  bridge?: { idempotencyKey?:string; reservationVersion?:number; purpose?: 'cash'; totalAmount?: string; asset?: 'USDC' | 'USDT'; bridgeId?: string; quoteToken?: string; destination: 'base' | 'arbitrum' | 'arc' | 'ethereum' | 'polygon' | 'bsc' | 'xlayer'; destinationAddress: string; amount: string; accessToken: string }
   session: SolanaEmailSession
   rawTransaction: string
   memo: string
@@ -609,7 +617,7 @@ export async function executeCircleSolanaEmailChallenge(params:{session:SolanaEm
 
 /** Executes a Circle challenge for a World prediction order already created by the
  * server-side order journal. Returns signed bytes only; broadcasting stays server-side. */
-export async function executeCirclePredictionOrderChallenge(params:{session:SolanaEmailSession;challengeId:string;prediction:{ticker:string;side:'up'|'down';direction?:'buy'|'sell';inputUsdc:string;outcomeCash:string;inputAmount?:string;inputAsset?:string;outputAmount?:string;outputAsset?:string}}){
+export async function executeCirclePredictionOrderChallenge(params:{session:SolanaEmailSession;challengeId:string;prediction:{ticker:string;binary?:boolean;side:'up'|'down';inputCash:string;outcomeCash:string}}){
   if(!APP_ID)throw new Error('Circle Solana email wallet is not configured.')
   if(!params.challengeId||params.challengeId.length>256)throw new Error('Circle signing challenge is unavailable.')
   const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})
@@ -619,12 +627,21 @@ export async function executeCirclePredictionOrderChallenge(params:{session:Sola
   return result.data.signedTransaction
 }
 
-export async function executeCirclePredictionWithdrawalChallenge(params:{session:SolanaEmailSession;challengeId:string;withdrawal:{inputCash:string;outputUsdc:string}}){
+export async function executeCirclePredictionWithdrawalChallenge(params:{session:SolanaEmailSession;challengeId:string;withdrawal:{deposit?:boolean;inputCash:string;outputUsdc:string}}){
   if(!APP_ID)throw new Error('Circle Solana email wallet is not configured.')
   if(!params.challengeId||params.challengeId.length>256)throw new Error('Circle signing challenge is unavailable.')
   const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})
   applyHashPayLinkCircleSolanaUi(sdk,undefined,undefined,params.withdrawal)
   const result=await executeChallenge(sdk,params.challengeId)
   if(result.type!=='SIGN_TRANSACTION'||!result.data?.signedTransaction)throw new Error(`Circle did not return a signed Solana transaction. Status: ${result.status||'unknown'}`)
+  return result.data.signedTransaction
+}
+
+export async function executeCircleNativeSolanaChallenge(params:{session:SolanaEmailSession;challengeId:string;amount:string;totalAmount:string;recipient:string;purpose?:'swap'|'bridge'|'cash';asset?:'SOL'|'USDC'|'USDT'}) {
+  if(!APP_ID||!params.challengeId||params.challengeId.length>256)throw Error('Reconnect your Solana wallet.')
+  const sdk=createCircleSdk({appSettings:{appId:APP_ID},authentication:{userToken:params.session.userToken,encryptionKey:params.session.encryptionKey}})
+  applyHashPayLinkCircleSolanaUi(sdk,{asset:params.asset||'SOL',purpose:params.purpose||'send',amount:params.amount,totalAmount:params.totalAmount,destinationAddress:params.recipient})
+  const result=await executeChallenge(sdk,params.challengeId)
+  if(result.type!=='SIGN_TRANSACTION'||!result.data?.signedTransaction)throw Error('Transfer approval has not completed. Check its status before trying again.')
   return result.data.signedTransaction
 }

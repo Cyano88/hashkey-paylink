@@ -18,6 +18,7 @@ export function pocketBridgeApiErrorMessage(value: unknown, fallback: string) {
 }
 
 export async function bridgeCircleSolanaWallet(input: {
+  purpose?: 'cash'
   idempotencyKey: string
   onBeforePrepare?: () => void
   onReservation?: (state:CircleEvmBridgeReservation) => void

@@ -26,7 +26,14 @@ function rawPocketActivityAmount(row: Pick<PocketActivityRow, 'source' | 'amount
   return formatPocketAssetAmount(row.amount,asset) + ' ' + asset
 }
 
+export function isStockFundingRow(row:PocketActivityRow){
+  return row.source==='wallet-bridge'&&row.activityLabel==='Stock Cash funding'
+}
+export function stockCashCredit(row:PocketActivityRow){
+  return isStockFundingRow(row)&&['completed','confirmed','successful','success','paid'].includes(pocketActivityStatus(row))&&row.destinationAsset==='USDC'&&Number(row.receivedAmount)>0?row.receivedAmount:undefined
+}
 export function pocketActivityTitle(row: PocketActivityRow): string {
+  if(isStockFundingRow(row))return 'Stock Cash'
   if(row.source==='wallet-withdrawal'&&/prediction/i.test((row.contextLabel||'')+' '+(row.activityLabel||'')))return 'Cash withdrawal'
   if(row.source==='prediction-order')return row.contextLabel||'Prediction market'
   if(row.settlementType==='hosted_checkout')return 'Web payment'
@@ -63,6 +70,7 @@ export function pocketActivityAction(row: PocketActivityRow): string {
   if (row.source === 'esim') return 'eSIM'
   if (row.source?.startsWith('bank-') || row.settlementType?.toLowerCase() === 'instant_fiat') return 'Bank transfer'
   if (row.source === 'bills') return ({airtime:'Airtime',data:'Data',tv:'TV',electricity:'Electricity'}[row.billCategory!] || 'Bill payment')
+  if(isStockFundingRow(row))return stockCashCredit(row)?'Added to Stock Cash':'Stock Cash funding'
   if (row.source === 'wallet-bridge') return 'Bridge'
   if (row.source === 'wallet-swap') return 'Swap'
   if (row.source === 'wallet-deposit') return 'Received'

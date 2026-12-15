@@ -1,3 +1,8 @@
+import PocketPredictIcon from './PocketPredictIcon'
+import {cashSummary,WorldReceiptUnits,worldReceiptDate} from './PocketWorldReceipt'
+import {yearContract} from '../lib/yearContract'
+import {stockCashCredit,isStockFundingRow} from '../lib/pocketActivityPresentation'
+import PocketStockFundingResult from './PocketStockFundingResult'
 import { FullScreenReceiptSurface } from '../../components/UnifiedReceipt'
 import { POCKET_BASE_PATH, POCKET_ROUTES } from '../lib/pocketRoutes'
 import {useLocation,useNavigate} from 'react-router-dom'
@@ -8,8 +13,6 @@ import PocketTransactionDetails from './PocketTransactionDetails'
 import PocketTransactionSheet from './PocketTransactionSheet'
 import PocketPoweredByWorld from './PocketPoweredByWorld'
 import PocketPredictionAssetIcon from './PocketPredictionAssetIcon'
-import PocketWorldCashIcon from './PocketWorldCashIcon'
-import PocketLocalEquivalent from './PocketLocalEquivalent'
 import usePocketDisplayCurrency from '../hooks/usePocketDisplayCurrency'
 import type { PocketActivityRow } from '../models/pocketActivity'
 import { pocketActivityReceipt, pocketActivityStatus, pocketMovementTitle } from '../lib/pocketReceipt'
@@ -22,8 +25,29 @@ export default function PocketActivityReceipt({ row, onClose, onRefund, children
   const receipt = pocketActivityReceipt(row, { allowPending: true })
   const refundId = row.source === 'bills' ? row.merchantId : undefined
   const statusValue=pocketActivityStatus(row)
+  if(isStockFundingRow(row)){
+    const refunded=['refunded','reversed'].includes(statusValue)
+    const notSent=['not_submitted','cancelled'].includes(statusValue)
+    const failed=notSent||['failed','expired','rejected'].includes(statusValue)
+    const delivered=stockCashCredit(row)
+    return <PocketStockFundingResult receiptOnly state={refunded?'reversed':failed?'failed':delivered?'successful':'pending'}
+      notSent={notSent} amount={row.amount} asset={row.assetSymbol||'USDC'} source={row.chain} received={row.receivedAmount}
+      fee={row.feeAmount} reference={row.providerReference||row.eventId} createdAt={row.ts} onDone={onClose}
+      refundAmount={row.refundAmount||''} refundNetwork={row.refundNetwork||''} refundAsset={row.refundAsset||''}
+      transaction={refunded?row.refundTxHash:row.destinationTxHash||row.txHash}/>
+  }
   const predictionOrder=row.source==='prediction-order'
   const predictionWithdrawal=row.source==='wallet-withdrawal'&&/prediction/i.test((row.contextLabel||'')+' '+(row.activityLabel||''))
+  if(row.source==='wallet-withdrawal'&&row.activityLabel==='World cash deposit'){
+    const completed=['confirmed','completed','successful','success','settled'].includes(statusValue)
+    const failed=['failed','expired','not_submitted','cancelled'].includes(statusValue)
+    return <PocketTransactionSheet title="World cash deposit" headerIcon={<PocketPredictIcon className="h-5 w-5"/>} detailsHeroIcon={<PocketPredictIcon className="h-14 w-14"/>} state={completed?'successful':failed?'failed':'pending'} statusLabel={completed?'Cash deposited':failed?'Deposit failed':'Checking deposit'} amountContent={completed&&row.receivedAmount?<WorldReceiptUnits amount={row.receivedAmount} symbol="CASH"/>:<WorldReceiptUnits amount={row.amount} symbol="USDC"/>} detailsReceipt detailsRows={[
+      ['From','Pocket Solana wallet'],[completed?'Paid with':'Amount',<WorldReceiptUnits amount={row.amount} symbol="USDC"/>],['To','World balance'],
+      ...(row.feeAmount?[['Network cost',<WorldReceiptUnits amount={row.feeAmount} symbol={row.feeAsset||'SOL'} fee/>] as [string,ReactNode]]:[]),
+      ['Network','Solana'],...(row.ts>0?[['Date',worldReceiptDate(row.ts)] as [string,ReactNode]]:[]),['Reference',row.eventId],
+      ...(row.txHash?[['Transaction',row.txHash] as [string,ReactNode]]:[])
+    ]} footer={<PocketPoweredByWorld compact/>} onDone={onClose} successHaptic={false}/>
+  }
   if(predictionOrder||predictionWithdrawal){
     const notSent=statusValue==='not_submitted'
     const notBroadcast=notSent||statusValue==='cancelled'
@@ -33,26 +57,32 @@ export default function PocketActivityReceipt({ row, onClose, onRefund, children
     const transactionState=completed?'successful':failed?'failed':'pending'
     const statusLabel=predictionWithdrawal?(completed?'Cash withdrawn':notSent?'Withdrawal not sent':statusValue==='cancelled'?'Withdrawal cancelled':failed?'Withdrawal failed':'Withdrawing'):row.activityLabel==='Prediction sale'?(completed?'Position sold':failed?'Sale failed':'Selling'):(row.predictionResult==='won'?'Settled · Won':row.predictionResult==='lost'?'Settled · Lost':['settled','won','lost'].includes(statusValue)?'Settled':completed?'Prediction placed':failed?'Prediction not placed':'Processing')
     const title=predictionOrder?(row.contextLabel||'Prediction'): 'Cash withdrawal'
-    const amountNumber=Number(row.amount)
+    const amountNumber=row.amount?Number(row.amount):NaN
     const amountLabel=Number.isFinite(amountNumber)?new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}).format(amountNumber):row.amount
     const assetSource=row.predictionTicker||row.memo||row.contextLabel||''
-    const assetMatch=/(?:WX)?(BTC|ETH|SOL|XRP|HYPE)/i.exec(assetSource)
-    const predictionAsset=assetMatch?.[1]?.toUpperCase()||(/\bethereum\b/i.test(assetSource)?'ETH':/\bsolana\b/i.test(assetSource)?'SOL':/\bxrp|ripple\b/i.test(assetSource)?'XRP':/\bhyperliquid\b/i.test(assetSource)?'HYPE':'BTC')
-    const detailsHeroIcon=predictionWithdrawal?<PocketWorldCashIcon className="h-14 w-14"/>:<PocketPredictionAssetIcon asset={predictionAsset} size={56}/>
-    const localEquivalent=Number.isFinite(amountNumber)?displayCurrency==='USDC'?<span className="mt-1 block min-h-4 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2}).format(amountNumber)}</span>:<PocketLocalEquivalent amount={amountNumber} asset="USDC" className="mt-1 min-h-4 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400"/>:null
-    const amountContent=predictionOrder?<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2">{row.predictionResult==='won'?<PocketWorldCashIcon className="h-5 w-5 shrink-0"/>:<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-contain grayscale contrast-200 dark:invert"/>}<span>{row.predictionResult==='won'?'+':row.predictionResult==='lost'?'−':''}{amountLabel}{row.predictionResult==='won'?'':' USDC'}</span></span>{localEquivalent}</span>:<span className="flex flex-col items-center"><span className="inline-flex items-center gap-2"><PocketWorldCashIcon className="h-5 w-5 shrink-0"/><span>{amountLabel}</span></span>{localEquivalent}</span>
-    const detailsAmountContent=predictionWithdrawal?<span>{amountLabel} CASH</span>:undefined
+    const assetMatch=/\b(?:WX)?(BTC|ANT|NVDA|ZEC|ETH|SOL|XRP|HYPE)(?=\d+M|\b)/i.exec(assetSource)
+    const predictionAsset=yearContract(row.predictionTicker)?.asset||assetMatch?.[1]?.toUpperCase()||(/\bethereum\b/i.test(assetSource)?'ETH':/\bsolana\b/i.test(assetSource)?'SOL':/\bxrp|ripple\b/i.test(assetSource)?'XRP':/\bhyperliquid\b/i.test(assetSource)?'HYPE':/\banthropic\b/i.test(assetSource)?'ANT':/\bnvidia\b/i.test(assetSource)?'NVDA':/\bzcash\b/i.test(assetSource)?'ZEC':'BTC')
+    const detailsHeroIcon=predictionWithdrawal?<PocketPredictIcon className="h-14 w-14"/>:<PocketPredictionAssetIcon asset={predictionAsset} size={56}/>
+    const usd=(value:number)=>value>0&&value<0.01?'< $0.01':value.toLocaleString('en-US',{style:'currency',currency:'USD'})
+    const localEquivalent=Number.isFinite(amountNumber)&&displayCurrency==='USDC'&&row.predictionResult?<span className="mt-1 block min-h-4 text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{usd(amountNumber)}</span>:null
+    const outcomeSign=predictionOrder?(row.predictionResult==='won'?'+':row.predictionResult==='lost'?'−':''):''
+    const amountContent=!Number.isFinite(amountNumber)?undefined:<span className="flex flex-col items-center"><WorldReceiptUnits amount={predictionWithdrawal&&completed&&Number.isFinite(amountNumber)?cashSummary(amountNumber):outcomeSign+amountLabel} symbol={predictionWithdrawal||row.predictionResult==='won'||row.assetSymbol==='CASH'?'CASH':'USDC'}/>{predictionWithdrawal&&displayCurrency==='USDC'?null:localEquivalent}</span>
+    const detailsAmountContent=predictionWithdrawal?<WorldReceiptUnits amount={amountLabel} symbol="CASH"/>:undefined
     const detailsRows:Array<[string,ReactNode]>=[
       ...(predictionWithdrawal?[['From','World balance'] as [string,ReactNode]]:[]),
-      ...(predictionWithdrawal&&completed&&row.receivedAmount&&row.destinationAsset?[['Received',<span className="inline-flex items-center justify-end gap-1.5">{row.destinationAsset.toUpperCase()==='USDC'&&<img src="/brand/usdc-circle-logo.png" alt="" aria-hidden="true" className="h-4 w-4 rounded-full object-contain grayscale contrast-200 dark:invert"/>}{row.receivedAmount+' '+row.destinationAsset}</span>] as [string,ReactNode]]:[]),
+      ...(predictionWithdrawal&&completed&&row.receivedAmount&&row.destinationAsset?[['Received',<WorldReceiptUnits amount={row.receivedAmount} symbol={row.destinationAsset}/>] as [string,ReactNode]]:[]),
       ...(predictionWithdrawal?[['To',row.destination||row.recipient||'Pocket Solana wallet'] as [string,ReactNode]]:[]),
-      ...(predictionWithdrawal&&!notBroadcast&&row.feeAmount?[[ 'Network cost',row.feeAmount+' '+(row.feeAsset||'SOL')] as [string,ReactNode]]:[]),
-      ...(predictionOrder&&failed?[['Reason',row.failureReason==='price_moved_preflight'?'Price moved beyond the reviewed limit. No order was sent and no network fee was charged.':row.failureReason==='preflight_failed'?'The order did not pass Solana’s preflight check. It was not sent and no network fee was charged.':row.failureReason==='price_moved'?failedSale?'Price moved beyond the reviewed limit. Your position was not sold.':'Price moved beyond the reviewed limit. Your USDC was not spent.':row.failureReason==='transaction_failed'?failedSale?'The sale failed on Solana. Your position remains open; a network fee was charged.':'The order failed on Solana. Your USDC was not spent; a network fee was charged.':row.failureReason==='order_expired'?'The sale did not complete. Your position remains open.':failedSale?'The sale did not complete.':'The order did not complete.'] as [string,ReactNode]]:[]),
-      ...(predictionOrder&&failed&&row.feeAmount?[['Network cost',row.feeAmount+' '+(row.feeAsset||'SOL')] as [string,ReactNode]]:[]),
-      ['Network',row.chain==='solana'?'Solana':row.chain],['Date',new Date(row.ts).toLocaleString()],
+      ...(predictionWithdrawal&&!notBroadcast&&row.feeAmount?[['Network cost',<WorldReceiptUnits amount={row.feeAmount} symbol={row.feeAsset||'SOL'} fee/>] as [string,ReactNode]]:[]),
+      ...(predictionOrder&&failed?[['Reason',row.failureReason==='price_moved'?failedSale?'Price moved beyond the reviewed limit. Your position was not sold.':'Price moved beyond the reviewed limit. Your stake was not spent.':row.failureReason==='transaction_failed'?failedSale?'The sale failed on Solana. Your position remains open; a network fee was charged.':'The order failed on Solana. Your stake was not spent; a network fee was charged.':row.failureReason==='order_expired'?'The sale did not complete. Your position remains open.':failedSale?'The sale did not complete.':'The order did not complete.'] as [string,ReactNode]]:[]),
+      ...(row.predictionResult?[['Result',row.predictionResult==='won'?'Won · Total payout':'Lost'] as [string,ReactNode]]:[]),
+      ...(row.predictionResult&&Number.isFinite(row.predictionCostUsd)?[['Stake',usd(row.predictionCostUsd!)] as [string,ReactNode]]:[]),
+      ...(row.predictionResult&&Number.isFinite(row.predictionPnlUsd)?[['Net P&L',(row.predictionPnlUsd!<0?'−':row.predictionPnlUsd!>0?'+':'')+usd(Math.abs(row.predictionPnlUsd!))] as [string,ReactNode]]:[]),
+      ...(predictionOrder&&!notBroadcast&&row.feeAmount?[['Network cost',<WorldReceiptUnits amount={row.feeAmount} symbol={row.feeAsset||'SOL'} fee/>] as [string,ReactNode]]:[]),
+      ['Network',row.chain==='solana'?'Solana':row.chain],...(row.ts>0?[['Date',worldReceiptDate(row.ts)] as [string,ReactNode]]:[]),
+      ...(row.eventId?[['Reference',row.eventId] as [string,ReactNode]]:[]),
       ...(row.txHash&&!notBroadcast?[['Transaction',row.txHash] as [string,ReactNode]]:[]),
     ]
-    return <PocketTransactionSheet title={title} headerIcon={predictionWithdrawal?<PocketWorldCashIcon className="h-5 w-5"/>:<PocketPredictionAssetIcon asset={predictionAsset} size={20}/>} detailsHeroIcon={detailsHeroIcon} state={transactionState} statusLabel={statusLabel} amountContent={amountContent} detailsAmountContent={detailsAmountContent} detailsRows={detailsRows} detailsReceipt detailsDoneLabel="Done" footer={<PocketPoweredByWorld compact/>} successHaptic={false} onDone={onClose}/>
+    return <PocketTransactionSheet title={title} headerIcon={predictionWithdrawal?<PocketPredictIcon className="h-5 w-5"/>:<PocketPredictionAssetIcon asset={predictionAsset} size={20}/>} detailsHeroIcon={detailsHeroIcon} state={transactionState} statusLabel={statusLabel} amountContent={amountContent} detailsAmountContent={detailsAmountContent} detailsRows={detailsRows} detailsReceipt detailsDoneLabel="Done" footer={<PocketPoweredByWorld compact/>} successHaptic={false} onDone={onClose}/>
   }
   const localSend=row.source==='wallet-withdrawal'&&row.eventId.startsWith('send:')
   const sendNotice=localSend&&statusValue==='failed'?row.failureReason:

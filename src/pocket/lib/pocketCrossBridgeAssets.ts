@@ -1,3 +1,4 @@
+import { networkEnabled } from '../../lib/networkAvailability'
 import {CHAIN_META} from '../../lib/chains'
 import {POCKET_USDT_ASSETS} from './pocketUsdtAssets'
 import {POCKET_BSC} from './pocketBsc'
@@ -8,9 +9,10 @@ import {xLayerUsde,xLayerUsdg} from './pocketXLayerPaymentAssets'
 export const CROSS_BRIDGE_NETWORKS=['ethereum','base','arbitrum','polygon','solana','arc','bsc','xlayer','celo'] as const
 export type CrossBridgeNetwork=typeof CROSS_BRIDGE_NETWORKS[number]
 // Rollout eligibility is separate from asset support and historical recovery.
-export const CROSS_BRIDGE_ROLLOUT_NETWORKS=[...CROSS_BRIDGE_NETWORKS]
+export const CROSS_BRIDGE_ROLLOUT_NETWORKS=CROSS_BRIDGE_NETWORKS.filter(networkEnabled)
 export function assertCrossBridgeRollout(source:CrossBridgeNetwork,destination:CrossBridgeNetwork){
  crossBridgeNetwork(source);crossBridgeNetwork(destination)
+ if(!networkEnabled(source)||!networkEnabled(destination))throw Error('This route is unavailable. Choose another network.')
 }
 export type CrossBridgeAsset={symbol:string;address:string;decimals:number;native:boolean}
 export const CROSS_BRIDGE_NATIVE_ADDRESS='0x0000000000000000000000000000000000000000'

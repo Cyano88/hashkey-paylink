@@ -148,3 +148,104 @@ body:has([data-pocket-keyboard]) [aria-label="Amount keypad"] { display:none; }
   order: 1;
   margin-top: 0;
 }
+
+:is(button.pocket-bank-progress, .pocket-bank-progress > button)[aria-busy="true"]:disabled {
+  opacity: 1;
+  background: #737373;
+  color: #fff;
+  cursor: not-allowed;
+  transition: none;
+}
+:root.dark :is(button.pocket-bank-progress, .pocket-bank-progress > button)[aria-busy="true"]:disabled {
+  background: #858585;
+  color: #101010;
+}
+.pocket-bank-progress > button[aria-busy="true"] > .animate-spin { display: none; }
+:is(button.pocket-bank-progress, .pocket-bank-progress > button)[aria-busy="true"] > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+:is(button.pocket-bank-progress, .pocket-bank-progress > button)[aria-busy="true"] > span:last-child::before {
+  content: '';
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: linear-gradient(105deg, #bbc3cd 27%, #fff 45%, #fff 55%, #bbc3cd 73%) 100% 0 / 300% 100% no-repeat;
+  box-shadow: 0 0 5px rgb(255 255 255 / .32);
+  animation: pocket-bank-cta-sweep 1.25s ease-in-out infinite;
+}
+@keyframes pocket-bank-cta-sweep { to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :is(button.pocket-bank-progress, .pocket-bank-progress > button)[aria-busy="true"] > span:last-child::before {
+    animation: none;
+    background-position: center;
+  }
+}
+.pocket-bank-progress, .pocket-shimmer.pocket-lookup-glow {
+  --pocket-bank-shine: linear-gradient(105deg, transparent 24%, rgb(255 255 255 / .85) 50%, transparent 76%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pocket-bank-success-pop {
+    animation: pocket-bank-pop 880ms 100ms ease-out backwards;
+  }
+  .pocket-bank-success-pop svg path {
+    stroke-dasharray: 26;
+    animation: pocket-bank-draw 620ms 220ms ease-in-out backwards;
+  }
+}
+@keyframes pocket-bank-pop {
+  0% { transform: scale(.84); }
+  33% { transform: scale(1.07); }
+  68% { transform: scale(.985); }
+  100% { transform: scale(1); }
+}
+@keyframes pocket-bank-draw {
+  from { stroke-dashoffset: 26; }
+  to { stroke-dashoffset: 0; }
+}
+/* Send uses the same field hierarchy and action spacing as bank transfer. */
+.pocket-send-form .pocket-form-fields { padding-bottom:12px; }
+.pocket-send-form .pocket-form-fields > * + * { margin-top:12px; }
+.pocket-send-form :is(.send-label,label[for],[data-pocket-send-amount] > span:first-child,.space-y-2\.5 > p:first-child) {
+  color:#595959; font-size:13px; font-weight:500; line-height:18px;
+}
+.dark .pocket-send-form :is(.send-label,label[for],[data-pocket-send-amount] > span:first-child,.space-y-2\.5 > p:first-child) { color:#a3a3a3; }
+.pocket-send-form {
+  --send-field:#f9fafb; --send-border:#e5e7eb; --send-text:#171717; --send-hint:#656565; --send-secondary:#525252;
+}
+.dark .pocket-send-form {
+  --send-field:#181818; --send-border:#2b2b2b; --send-text:#f5f5f5; --send-hint:#a3a3a3; --send-secondary:#d4d4d4;
+}
+.pocket-send-form .pocket-form-fields :is(button[aria-haspopup],.rounded-full.border) {
+  border-radius:9999px; min-height:56px; background:var(--send-field); border-color:var(--send-border);
+}
+.pocket-send-form .pocket-form-fields :is(button[aria-haspopup],input) {
+  font-size:14px; font-weight:500; line-height:20px; color:var(--send-text); letter-spacing:normal;
+}
+.pocket-send-form .pocket-form-fields input::placeholder {color:var(--send-hint);font-weight:400;opacity:1;}
+.pocket-send-form .pocket-form-fields [data-pocket-send-amount] input {font-size:16px;line-height:24px;font-variant-numeric:tabular-nums;}
+.pocket-send-form .pocket-form-fields :is([data-pocket-send-amount] b,button[aria-label^="Paste"],button[aria-label^="Scan"]) {
+  color:var(--send-secondary); font-size:13px; font-weight:500;
+}
+.dark [data-send-choices] [role=option] {color:#f5f5f5;}
+.dark [data-send-choices] [role=option] .text-xs {color:#a3a3a3;}
+.pocket-send-form .pocket-keypad-dock { display:flex; flex-direction:column; gap:12px; padding-top:4px; }
+.pocket-send-form .pocket-keypad-dock [aria-label="Amount keypad"] { padding-top:0; }
+.pocket-send-form .pocket-keypad-dock .pocket-cta-primary {font-size:15px;font-weight:600;line-height:20px;}
+.pocket-send-form [id$="-error"][role=status] {color:#d32f2f;font-size:13px;text-align:center;}
+.dark .pocket-send-form [id$="-error"][role=status] {color:#ff5252;}
+
+[data-stock-entry] [role="alert"] { color: #d32f2f; font-size: 13px; line-height: 18px; font-weight: 500; text-align: center; }
+.dark [data-stock-entry] [role="alert"] { color: #ff5252; }
+
+[data-pocket-transaction-details] > div:has([data-market-units]) {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: .25rem;
+}
+[data-pocket-transaction-details] dd:has([data-market-units]) {
+  max-width: 100%;
+  margin-inline-start: auto;
+}

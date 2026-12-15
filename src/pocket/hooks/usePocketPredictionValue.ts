@@ -3,7 +3,7 @@ import usePocketIdentity from './usePocketIdentity'
 import usePocketWallets from './usePocketWallets'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 
-export type PredictionRow={ticker?:string;size?:string;id:string;title:string;side:string;outcome?:string;kind?:'buy'|'sell'|'redeem'|'burn'|'withdraw';status?:string;usd:number|null;costUsd?:number|null;pnlUsd?:number|null;sellable?:boolean;result?:'won'|'lost';time?:number;amount?:string;receivedAmount?:string;destinationAsset?:string;destination?:string;chain?:string;txHash?:string;feeAmount?:string;feeAsset?:string;failureReason?:string}
+export type PredictionRow={ticker?:string;size?:string;id:string;title:string;side:string;outcome?:string;paymentAsset?:'USDC'|'CASH';kind?:'deposit'|'buy'|'sell'|'redeem'|'burn'|'withdraw';status?:string;usd:number|null;costUsd?:number|null;pnlUsd?:number|null;sellable?:boolean;result?:'won'|'lost';time?:number;amount?:string;receivedAmount?:string;destinationAsset?:string;destination?:string;chain?:string;txHash?:string;feeAmount?:string;feeAsset?:string;failureReason?:string}
 type Values={items?:PredictionRow[];address:string;positions?:number|null;openPnl?:number|null;cash?:number|null;cashLoading?:boolean;cashFailed?:boolean;positionsLoading?:boolean;positionsFailed?:boolean}
 type CashRead={balance?:number;lastAttempt:number;lastSuccess:number;failed:boolean}
 const cashReads=new Map<string,CashRead>()
@@ -27,6 +27,7 @@ export default function usePocketPredictionValue({enabled=true,includeCash=true,
     const owner=address
     const controller=new AbortController()
     let timer:ReturnType<typeof setTimeout>,busy=false,cashBusy=false
+    let fastUntil=0, queued=false, activePosition=false
     const cashRead=cashReadFor(owner)
     async function refresh(checkCash=false,forceCash=false){
       clearTimeout(timer)
@@ -34,15 +35,29 @@ export default function usePocketPredictionValue({enabled=true,includeCash=true,
       busy=true
       const readCash=includeCash&&checkCash&&(forceCash||Date.now()-cashRead.lastAttempt>=60000)&&!cashBusy
       if(readCash)cashRead.lastAttempt=Date.now()
-      setValues(prev=>({address:owner,items:prev?.address===owner?prev.items:undefined,positions:prev?.address===owner?prev.positions:undefined,openPnl:prev?.address===owner?prev.openPnl:undefined,cash:prev?.address===owner?prev.cash:cashRead.balance??null,cashLoading:readCash?true:prev?.address===owner?prev.cashLoading:false,cashFailed:prev?.address===owner?prev.cashFailed:cashRead.failed&&cashRead.balance===undefined,positionsLoading:true,positionsFailed:false}))
+      setValues(prev=>({address:owner,items:prev?.address===owner?prev.items:undefined,positions:prev?.address===owner?prev.positions:undefined,openPnl:prev?.address===owner?prev.openPnl:undefined,cash:prev?.address===owner?prev.cash:cashRead.balance??null,cashLoading:readCash?true:prev?.address===owner?prev.cashLoading:false,cashFailed:prev?.address===owner?prev.cashFailed:cashRead.failed&&cashRead.balance===undefined,positionsLoading:true,positionsFailed:prev?.address===owner&&!!prev.positionsFailed}))
       async function positions(){
-        const token=await reader.current()
+        const timeout=new AbortController()
+        const stop=()=>timeout.abort()
+        controller.signal.addEventListener('abort',stop,{once:true})
+        const deadline=setTimeout(stop,9000)
+        try{
+        const token=await Promise.race([reader.current(),new Promise<null>(resolve=>timeout.signal.addEventListener('abort',()=>resolve(null),{once:true}))])
         if(!token)throw Error()
-        const r=await fetch(pocketApiUrl('/api/pocket/world/preview?view=positions&wallet='+encodeURIComponent(owner)),{signal:controller.signal,cache:'no-store',headers:{authorization:'Bearer '+token}})
+        const r=await fetch(pocketApiUrl('/api/pocket/world/preview?view=positions&wallet='+encodeURIComponent(owner)),{signal:timeout.signal,cache:'no-store',headers:{authorization:'Bearer '+token}})
         if(!r.ok)throw Error()
         const data=await r.json()
         if(!Array.isArray(data.items))throw Error()
-        return {items:data.items,usd:typeof data.valueUsd==='number'&&Number.isFinite(data.valueUsd)&&data.valueUsd>=0?data.valueUsd:null,openPnl:typeof data.pnlUsd==='number'&&Number.isFinite(data.pnlUsd)?data.pnlUsd:null}
+        const items:PredictionRow[]=data.items.map((row:PredictionRow)=>{
+          const valid=typeof row.usd==='number'&&Number.isFinite(row.usd)&&row.usd>=0
+          const cost=row.costUsd
+          const pnlUsd=typeof row.pnlUsd==='number'&&Number.isFinite(row.pnlUsd)?row.pnlUsd:
+            valid&&typeof cost==='number'&&Number.isFinite(cost)&&cost>=0?Math.round((row.usd!-cost)*1e6)/1e6:null
+          return {...row,pnlUsd}
+        })
+        const openPnl=Number.isFinite(data.pnlUsd)?data.pnlUsd:items.length&&items.every(row=>typeof row.pnlUsd==='number')?items.reduce((sum,row)=>sum+row.pnlUsd!,0):null
+        return {items,usd:typeof data.valueUsd==='number'&&Number.isFinite(data.valueUsd)&&data.valueUsd>=0?data.valueUsd:null,openPnl}
+        }finally{clearTimeout(deadline);controller.signal.removeEventListener('abort',stop)}
       }
       async function cash(){
         const r=await fetch(pocketApiUrl('/api/solana-balance'),{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({asset:'CASH',accountAddress:owner})})
@@ -67,14 +82,15 @@ export default function usePocketPredictionValue({enabled=true,includeCash=true,
       if(controller.signal.aborted)return
       setValues(prev=>{const last=prev?.address===owner?prev:undefined;return {address:owner,items:positionValue?positionValue.items:last?.items,positions:positionValue?positionValue.usd:last?.positions,openPnl:positionValue?positionValue.openPnl:last?.openPnl,cash:prev?.address===owner?prev.cash:cashRead.balance??null,cashLoading:prev?.address===owner?prev.cashLoading:undefined,cashFailed:prev?.address===owner?prev.cashFailed:false,positionsLoading:false,positionsFailed:positionValue===null}})
       busy=false
-      const hasOpenPosition=Boolean(positionValue?.items.some((item:PredictionRow)=>Number(item.size)>0))
-      const nextRefresh=hasOpenPosition?Math.min(refreshMs,5000):refreshMs
+      if(positionValue)activePosition=positionValue.items.some(item=>Number(item.size)>0)
+      const nextRefresh=activePosition||Date.now()<fastUntil?Math.min(refreshMs,5000):!positionValue?Math.min(refreshMs,10000):refreshMs
+      if(queued){queued=false;timer=setTimeout(()=>refresh(true,true),750);return}
       if(!document.hidden)timer=setTimeout(()=>refresh(true),nextRefresh)
     }
     refreshPositions.current=()=>{void refresh(false)}
     refreshCash.current=()=>{cashRead.lastAttempt=0;if(busy||cashBusy){clearTimeout(timer);timer=setTimeout(()=>void refresh(true,true),750)}else void refresh(true,true)}
     const visibility=()=>{if(document.hidden)clearTimeout(timer);else void refresh(true)}
-    const settled=()=>{cashRead.lastAttempt=0;if(busy){clearTimeout(timer);timer=setTimeout(()=>void refresh(true,true),750)}else void refresh(true,true)}
+    const settled=()=>{fastUntil=Date.now()+30000;cashRead.lastAttempt=0;if(busy){queued=true;return}void refresh(true,true)}
     void refresh(true)
     document.addEventListener('visibilitychange',visibility)
     window.addEventListener('pocket:prediction-refresh',settled)
@@ -82,7 +98,7 @@ export default function usePocketPredictionValue({enabled=true,includeCash=true,
   },[address,enabled,includeCash,refreshMs])
   const current=values?.address===address?values:undefined
   const usdc=row?.known?row.balance:undefined
-  const total=typeof usdc==='number'&&typeof current?.cash==='number'&&typeof current.positions==='number'?usdc+current.cash+current.positions:null
+  const total=typeof current?.cash==='number'&&typeof current.positions==='number'?current.cash+current.positions:null
   return {address,usdc,items:current?.items,resolved:wallets.resolved,cash:current?.cash,cashLoading:current?.cashLoading??Boolean(address),cashFailed:current?.cashFailed??false,positions:current?.positions,openPnl:current?.openPnl,positionsLoading:current?.positionsLoading??Boolean(address),positionsFailed:current?.positionsFailed??false,refreshPositions:()=>refreshPositions.current(),refreshCash:()=>refreshCash.current(),total}
 }
 export type PredictionValue=ReturnType<typeof usePocketPredictionValue>

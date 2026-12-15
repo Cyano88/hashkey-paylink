@@ -1,4 +1,5 @@
 import {MoneyAmount,MoneyText} from '../../components/MoneyText'
+import PocketBalanceRefresh from './PocketBalanceRefresh'
 import {useState} from 'react'
 import {ChevronRight,Eye,EyeOff,QrCode} from './PocketIcons'
 import {formatPocketDisplayAmount} from '../lib/pocketMoney'
@@ -9,12 +10,12 @@ export default function PocketStockBalanceCard({total,cash,investments,gas,loadi
  const [index,setIndex]=useState(0)
  const entries=[{label:'Spendable',value:cash,unit:'USDC'},{label:'Stocks invested',value:investments,unit:'USD'},{label:'Transaction fees',value:gas,unit:'OKB'}]
  const entry=entries[index]
- const unavailable=walletMissing?'Open wallet':'Unavailable'
+ const unavailable=walletMissing?'Open wallet':'Refresh balance'
  return <section data-pocket-balance-card className="overflow-hidden rounded-[26px] bg-gray-950 px-5 py-4 text-white shadow-[0_18px_48px_rgba(15,23,42,0.14)] dark:bg-white dark:text-gray-950">
   <div className="relative">
    <div className="min-w-0 text-center">
     <div className="flex items-center justify-center px-12"><div className="relative"><p className="text-[10px] font-black uppercase tracking-[0.2em] text-white/50 dark:text-gray-500">Total value</p><button type="button" onClick={onToggle} className="absolute left-full top-1/2 ml-1.5 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-white/65 hover:bg-white/10 dark:text-gray-500 dark:hover:bg-gray-950/[0.06]" aria-label={visible?'Hide balances':'Show balances'}>{visible?<Eye className="h-3.5 w-3.5"/>:<EyeOff className="h-3.5 w-3.5"/>}</button></div></div>
-    <div className="mt-1.5">{visible&&total===null&&loading?<span role="status" aria-label="Loading balances" className="mx-auto block h-10 w-44 animate-pulse rounded-xl bg-white/15 dark:bg-gray-950/10"/>:<p className="min-w-0 text-[clamp(1.75rem,9vw,2.5rem)] font-bold tabular-nums tracking-tight"><span className="relative inline-block"><span data-pocket-total-amount>{!visible?'••••':total===null?'—':<MoneyAmount currency="USD" amount={formatPocketDisplayAmount(total)}/>}</span></span></p>}</div>
+    <div className="mt-1.5">{visible&&total===null&&loading?<span role="status" aria-label="Loading balances" className="mx-auto block h-10 w-44 animate-pulse rounded-xl bg-white/15 dark:bg-gray-950/10"/>:<p className="min-w-0 text-[clamp(1.75rem,9vw,2.5rem)] font-bold tabular-nums tracking-tight"><span className="relative inline-block"><span data-pocket-total-amount>{!visible?'••••':total===null?<PocketBalanceRefresh failed={!loading&&!walletMissing}/>:<MoneyAmount currency="USD" amount={formatPocketDisplayAmount(total)}/>}</span></span></p>}</div>
     <div className="mt-2 flex h-8 items-center justify-center">{visible && <button type="button" aria-label="Change display currency" aria-haspopup="dialog" aria-expanded={currencyOpen} onClick={onCurrencySelect} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium tabular-nums transition hover:bg-white/15    dark:bg-gray-950/[0.07] dark:hover:bg-gray-950/10"><MoneyText>{localEquivalent || displayCurrency || 'USD'}</MoneyText><ChevronRight className="h-3.5 w-3.5" /></button>}</div>
     {visible && (staleLabel || total===null&&!loading) && <p className="mt-1 text-[10px] text-white/55 dark:text-gray-500">{staleLabel || unavailable}</p>}
    </div>

@@ -20,8 +20,11 @@ export default function PocketRouteShell({
   elasticFixedPage = false,
   compactFlow = false,
   scrollKey,
+  contentKey,
   rail,
-  refreshEnabled = true,
+  refreshEnabled: requestedRefreshEnabled = true,
+  restoreScroll = true,
+  fixedHeader,
 }: {
   active: PocketNavTab
   children: ReactNode
@@ -31,13 +34,17 @@ export default function PocketRouteShell({
   elasticFixedPage?: boolean
   compactFlow?: boolean
   scrollKey?: string
+  contentKey?: string
   rail?: 'stablecoins' | 'xstocks'
   refreshEnabled?: boolean
+  restoreScroll?: boolean
+  fixedHeader?: ReactNode
 }) {
   const { pathname, state, key: locationKey } = useLocation()
   const navigationType=useNavigationType()
   const path = pathname.slice(POCKET_BASE_PATH.length)
-  const hideNavigation = [POCKET_ROUTES.transfer, POCKET_ROUTES.send, POCKET_ROUTES.receive, POCKET_ROUTES.deposit, POCKET_ROUTES.swap, POCKET_ROUTES.usdc, POCKET_ROUTES.bank, '/xstocks/send', '/xstocks/receive'].includes(path) || path === POCKET_ROUTES.bills || path.startsWith(POCKET_ROUTES.bills + '/')
+  const refreshEnabled = requestedRefreshEnabled && path === POCKET_ROUTES.home
+  const hideNavigation = [POCKET_ROUTES.transfer, POCKET_ROUTES.send, POCKET_ROUTES.receive, POCKET_ROUTES.deposit, POCKET_ROUTES.swap, POCKET_ROUTES.usdc, POCKET_ROUTES.bank, '/xstocks/send', '/xstocks/receive', '/xstocks/detail'].includes(path) || path === POCKET_ROUTES.bills || path.startsWith(POCKET_ROUTES.bills + '/')
   const scrollPath=pathname+(scrollKey?':'+scrollKey:'')
   const [keyboardOpen, setKeyboardOpen] = useState(false)
   const [inputFocused, setInputFocused] = useState(false)
@@ -48,6 +55,17 @@ export default function PocketRouteShell({
   const [refreshing, setRefreshing] = useState(false)
   const [refreshMessage, setRefreshMessage] = useState('')
   const scrollerRef = useRef<HTMLDivElement>(null)
+  const fixedHeaderRef = useRef<HTMLDivElement>(null)
+  const [fixedHeaderHeight, setFixedHeaderHeight] = useState(0)
+  useLayoutEffect(() => {
+    const header = fixedHeaderRef.current
+    if (!header) { setFixedHeaderHeight(0); return }
+    const measure = () => setFixedHeaderHeight(header.getBoundingClientRect().height)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [Boolean(fixedHeader)])
   const lastScroll=useRef<Record<string,number>>({})
   const scrollFrame = useRef<number | null>(null)
   const pullStartY = useRef<number | null>(null)
@@ -59,7 +77,7 @@ export default function PocketRouteShell({
 
   useLayoutEffect(() => {
     const header = document.querySelector<HTMLElement>('[data-hashpaylink-top-nav]')
-    if (!header) return
+    if (!header) { setHeaderHeight(0); return }
     const updateHeaderHeight = () => setHeaderHeight(Math.ceil(header.getBoundingClientRect().bottom))
     updateHeaderHeight()
     const observer = new ResizeObserver(updateHeaderHeight)
@@ -75,14 +93,14 @@ export default function PocketRouteShell({
     const scroller = scrollerRef.current
     if (!scroller) return
     if (fixedPage) { scroller.scrollTop = 0; return }
-    const saved = lastScroll.current[scrollPath] ?? Number(window.sessionStorage.getItem(`pocket:scroll:${scrollPath}`) || 0)
+    const saved = restoreScroll ? lastScroll.current[scrollPath] ?? Number(window.sessionStorage.getItem(`pocket:scroll:${scrollPath}`) || 0) : 0
     scroller.scrollTop = Number.isFinite(saved) && saved > 0 ? saved : 0
     return () => {
       if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current)
       scrollFrame.current=null
       window.sessionStorage.setItem(`pocket:scroll:${scrollPath}`, String(lastScroll.current[scrollPath] ?? saved))
     }
-  }, [scrollPath, fixedPage])
+  }, [scrollPath, fixedPage, restoreScroll])
 
   const rememberScroll = (event: UIEvent<HTMLDivElement>) => {
     const top = event.currentTarget.scrollTop
@@ -110,7 +128,7 @@ export default function PocketRouteShell({
   }
 
   const runRefresh = async () => {
-    if (refreshInFlight.current || refreshTriggered.current) return
+    if (!refreshEnabled || refreshInFlight.current || refreshTriggered.current) return
     refreshInFlight.current = true
     refreshTriggered.current = true
     pullStartY.current = null
@@ -208,7 +226,7 @@ export default function PocketRouteShell({
   }, [])
 
   useEffect(() => {
-    const editable = (target: EventTarget | null) => target instanceof HTMLElement && (target.matches('textarea, input:not([readonly]):not([disabled]):not([type=button]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])') || target.isContentEditable)
+    const editable = (target: EventTarget | null) => target instanceof HTMLElement && (target.matches('textarea, input:not([inputmode=none]):not([readonly]):not([disabled]):not([type=button]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])') || target.isContentEditable)
     let timer: ReturnType<typeof setTimeout>
     const focus = () => { clearTimeout(timer); setInputFocused(editable(document.activeElement)) }
     const blur = () => { clearTimeout(timer); timer = setTimeout(focus, 160) }
@@ -259,6 +277,7 @@ export default function PocketRouteShell({
   return (
     <div className="h-full min-h-0 w-full max-w-none min-w-0">
       <div className="relative h-full min-h-0 w-full min-w-0 overflow-hidden bg-[#F5F5F7] dark:bg-black">
+          {fixedHeader && <div ref={fixedHeaderRef} data-pocket-fixed-header className="absolute inset-x-0 mx-auto w-[calc(100%-2rem)] max-w-[430px] pt-4 pb-1" style={{top: headerHeight > 0 ? headerHeight : 'var(--pocket-safe-top)'}}>{fixedHeader}</div>}
           <div
             data-pocket-scroller
             data-pocket-fixed-page={fixedPage || undefined}
@@ -272,28 +291,28 @@ export default function PocketRouteShell({
             className="absolute inset-x-0 bottom-0 overflow-x-hidden overflow-y-auto overscroll-y-none [scrollbar-color:rgba(148,163,184,0.35)_transparent] [scrollbar-width:thin]"
             style={{
               overflowY: fixedPage ? 'hidden' : undefined,
-              top: headerHeight > 0 ? headerHeight : 'var(--pocket-safe-top)',
+              top: `calc(${headerHeight > 0 ? `${headerHeight}px` : 'var(--pocket-safe-top)'} + ${fixedHeaderHeight}px)`,
               scrollPaddingTop: 16,
-              scrollPaddingBottom: hideNavigation ? 'max(1.5rem, calc(0.75rem + var(--pocket-safe-bottom)))' : 'calc(7.5rem + var(--pocket-safe-bottom))',
+              scrollPaddingBottom: hideNavigation ? 'var(--pocket-bottom-clearance)' : 'calc(7.5rem + var(--pocket-safe-bottom))',
             }}
           >
-            <div data-pocket-refresh-indicator role="status" aria-label={refreshing ? 'Refreshing Pocket' : pullDistance >= REFRESH_THRESHOLD ? 'Release to refresh' : 'Pull to refresh'} aria-hidden={!refreshEnabled || (!refreshing && (!refreshEligible.current || pullDistance < REFRESH_REVEAL_THRESHOLD))} className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center" style={{ opacity: refreshEnabled && (refreshing || (refreshEligible.current && pullDistance >= REFRESH_REVEAL_THRESHOLD)) ? 1 : 0, transform: `translateY(${pullDistance - 48}px)`, transition: pullDragging ? 'none' : 'transform 200ms ease-out, opacity 150ms ease-out' }}>
+            {refreshEnabled && <div data-pocket-refresh-indicator role="status" aria-label={refreshing ? 'Refreshing Pocket' : pullDistance >= REFRESH_THRESHOLD ? 'Release to refresh' : 'Pull to refresh'} aria-hidden={!refreshEnabled || (!refreshing && (!refreshEligible.current || pullDistance < REFRESH_REVEAL_THRESHOLD))} className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center" style={{ opacity: refreshEnabled && (refreshing || (refreshEligible.current && pullDistance >= REFRESH_REVEAL_THRESHOLD)) ? 1 : 0, transform: `translateY(${pullDistance - 48}px)`, transition: pullDragging ? 'none' : 'transform 200ms ease-out, opacity 150ms ease-out' }}>
               <PocketRefreshIndicator refreshing={refreshing} progress={pullDistance / REFRESH_THRESHOLD}/>
-            </div>
+            </div>}
             <div
-              key={locationKey}
+              key={contentKey??locationKey}
               data-pocket-page-content
               data-dragging={pullDragging || undefined}
               className={`pocket-boundary-content mx-auto w-[calc(100%-2rem)] max-w-[430px] space-y-5 pb-[calc(7.5rem+var(--pocket-safe-bottom))] ${navigationType==='PUSH' && state?.pocketRailTransition ? 'pocket-mode-content' : ''}`}
               style={{
                 // A short pull stretches gently; a deliberate refresh returns content home.
                 transform: `translate3d(0, ${refreshing ? 0 : pullDistance > 0 && refreshEnabled && refreshEligible.current ? Math.min(pullDistance, 24) * Math.max(0, 1 - Math.max(0, pullDistance - 24) / (REFRESH_REVEAL_THRESHOLD - 24)) : pullDistance}px, 0)`,
-                minHeight: fixedPage || compactFlow ? 0 : `calc(100dvh - ${headerHeight}px)`,
+                minHeight: fixedPage || compactFlow ? 0 : fixedHeader ? '100%' : `calc(100dvh - ${headerHeight}px)`,
                 height: fixedPage ? '100%' : undefined,
                 display: fixedPage ? 'flex' : undefined,
                 flexDirection: fixedPage ? 'column' : undefined,
                 gap: fixedPage ? 12 : undefined,
-                paddingBottom: hideNavigation ? (keyboardOpen || inputFocused ? 12 : 'max(1.5rem, calc(0.75rem + var(--pocket-safe-bottom)))') : fixedPage ? (keyboardOpen || inputFocused ? 12 : 'calc(5rem + var(--pocket-safe-bottom))') : undefined,
+                paddingBottom: hideNavigation || (fixedPage && (keyboardOpen || inputFocused)) ? 'var(--pocket-bottom-clearance)' : fixedPage ? 'calc(5rem + var(--pocket-safe-bottom))' : undefined,
                 paddingTop: 16,
               }}
             >

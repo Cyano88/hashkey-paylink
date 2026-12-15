@@ -7,6 +7,7 @@ export type PocketActivityRow = {
   marketplaceDebitAmount?:string
   receiptAudience?:'payer'|'merchant'|'seller'|'marketplace'
   marketplaceBankFees?:import('../../lib/paymentReceiptPdf').PaylinkReceipt['marketplaceBankFees']
+
   merchantFees?:MerchantPaymentFees
   merchantNetAmount?: string
   merchantName?: string
@@ -54,6 +55,8 @@ export type PocketActivityRow = {
   paycrestStatus?: string
   activityLabel?: string
   predictionTicker?: string
+  predictionPnlUsd?: number
+  predictionCostUsd?: number
   predictionResult?: 'won' | 'lost'
   predictionSide?: 'up' | 'down'
   direction?: 'in' | 'out'

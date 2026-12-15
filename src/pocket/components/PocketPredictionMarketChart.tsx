@@ -10,14 +10,14 @@ const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',max
 const timeLabel=(time:number)=>new Date(time*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'})
 const ageLabel=(seconds:number)=>seconds<60?`${Math.max(1,Math.floor(seconds))}s ago`:`${Math.floor(seconds/60)}m ago`
 
-export default function PocketPredictionMarketChart({asset,open,close,target,getAccessToken}:{asset:string;open:number;close:number;target:string;getAccessToken?:()=>Promise<string|null>}){
+export default function PocketPredictionMarketChart({suspended=false,asset,open,close,target,getAccessToken}:{suspended?:boolean;asset:string;open:number;close:number;target:string;getAccessToken?:()=>Promise<string|null>}){
   const [points,setPoints]=useState<Point[]>([]),[last,setLast]=useState<Point|null>(null),[animatedLast,setAnimatedLast]=useState<Point|null>(null)
   const [feedStatus,setFeedStatus]=useState<FeedStatus>('loading'),[now,setNow]=useState(Date.now()/1000)
   const animationFrame=useRef<number|null>(null),animatedRef=useRef<Point|null>(null)
   useEffect(()=>{
+    if(suspended)return
     let stopped=false,task:AbortController|null=null,timer:ReturnType<typeof setTimeout>
-    if(animationFrame.current!==null)cancelAnimationFrame(animationFrame.current)
-    animatedRef.current=null;setAnimatedLast(null);setLast(null);setPoints([]);setFeedStatus('loading')
+    // The parent keys this chart by round. Resume without clearing its history.
     async function update(){
       if(stopped||document.hidden||task||Date.now()/1000>=close||!getAccessToken)return
       const request=new AbortController();task=request
@@ -43,7 +43,7 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
     function visibility(){clearTimeout(timer);if(document.hidden)task?.abort();else void update()}
     void update();document.addEventListener('visibilitychange',visibility)
     return()=>{stopped=true;task?.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',visibility)}
-  },[asset,open,close,getAccessToken])
+  },[asset,open,close,getAccessToken,suspended])
   useEffect(()=>{
     const tick=()=>setNow(Date.now()/1000)
     tick();const timer=setInterval(tick,1000)
@@ -63,7 +63,7 @@ export default function PocketPredictionMarketChart({asset,open,close,target,get
     return()=>{if(animationFrame.current!==null)cancelAnimationFrame(animationFrame.current)}
   },[last?.time,last?.price])
 
-  const match=String(target??'').match(/\$([\d,]+(?:\.\d+)?)/),parsedStrike=match?Number(match[1].replace(/,/g,'')):NaN,strike=Number.isFinite(parsedStrike)&&parsedStrike>0?parsedStrike:null
+  const match=target.match(/\$([\d,]+(?:\.\d+)?)/),strike=match?Number(match[1].replace(/,/g,'')):null
   const shown=animatedLast||last,age=shown?Math.max(0,now-shown.time):Infinity,live=Boolean(shown&&age<=15),delayed=Boolean(shown&&age<=90&&!live)
   const visiblePrice=shown&&(live||delayed)?shown:null
   const comparison=visiblePrice&&strike!==null?visiblePrice.price-strike:null

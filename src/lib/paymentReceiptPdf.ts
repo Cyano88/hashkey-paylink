@@ -789,3 +789,8 @@ export function paymentReceiptOutcome(receipt: Pick<PaylinkReceipt, 'status'> & 
   if (['completed', 'confirmed', 'delivered', 'paid', 'settled', 'successful', 'test complete', 'validated'].includes(status)) return { state: 'successful' as const, label: status === 'test complete' ? 'Test complete' : 'Successful', color: '#16a34a' }
   return { state: 'pending' as const, label: 'Processing', color: '#d97706' }
 }
+
+export function bankCashPaidAmount(receipt: PaylinkReceipt, label: string, value: string) {
+  if (paymentReceiptBrand(receipt).kind !== 'pocket' || receipt.source !== 'bank-withdraw' || receipt.asset !== 'USDC' || !/^(Paid with|Payment amount)$/i.test(label)) return null
+  return /^USDC\s+(<?[0-9,.]+)$/.exec(value)?.[1] ?? null
+}

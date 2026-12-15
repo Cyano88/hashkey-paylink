@@ -1,0 +1,14 @@
+.pocket-stock-tape {
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, black 8px, black calc(100% - 14px), transparent);
+}
+@keyframes pocket-tape {
+  to { transform: translate3d(-50%,0,0); }
+}
+.pocket-stock-tape:has(:focus-visible) { overflow-x:auto; }
+.pocket-stock-tape:has(:focus-visible) > div { animation:none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .pocket-stock-tape { overflow-x:auto; scrollbar-width:none; }
+  .pocket-stock-tape > div { animation:none !important; }
+  .pocket-stock-tape [aria-hidden="true"] { display:none; }
+}

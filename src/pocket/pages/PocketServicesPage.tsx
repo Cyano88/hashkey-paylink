@@ -15,7 +15,7 @@ export default function PocketServicesPage() {
     { title: 'XPay', Icon: QrCode, path: POCKET_ROUTES.xpay, locked:true },
     { title: 'Bills', Icon: Receipt, path: POCKET_ROUTES.bills, locked:false },
     { title: 'Travel eSIM', Icon: Globe, path: POCKET_ROUTES.esim, locked:true },
-    { title: 'Stocks', Icon: TrendingUp, path: '/xstocks/home', locked:true },
+    { title: 'Stocks', Icon: TrendingUp, path: '/xstocks/home', locked:false },
     { title: 'Predict the market', Icon: PredictionIcon, path: POCKET_ROUTES.predictions, locked:false },
   ] : [
     { title: 'XPay', Icon: QrCode, path: POCKET_ROUTES.xpay, locked:false },

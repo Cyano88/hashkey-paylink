@@ -1,3 +1,4 @@
+import {yearContract} from '../lib/yearContract'
 import PocketCashIcon from './PocketCashIcon'
 import {isCashFunding} from '../lib/pocketCashConversion'
 import {pocketNativeAsset} from '../lib/pocketNativeAssets'
@@ -21,6 +22,7 @@ function EurcActivityLogo({ className }: { className?: string }) {
   return createElement('img', { src: '/brand/eurc.png', alt: 'EURC', className: (className || '') + ' rounded-full object-contain grayscale contrast-200 dark:invert' })
 }
 export function pocketActivityIcon(row: PocketActivityRow, showFundingAsset=false) {
+  if(row.source==='wallet-bridge'&&row.activityLabel==='Stock Cash funding')return UsdcActivityLogo
   if(row.source==='hosted_checkout'||row.settlementType==='hosted_checkout')return row.paymentMethod==='card'?CreditCard:row.paymentMethod==='bank_transfer'?Landmark:Wallet
   const cash=isCashFunding(row)
   if(cash&&(!showFundingAsset||!row.assetSymbol))return PocketCashIcon
@@ -41,7 +43,7 @@ export function pocketActivityIcon(row: PocketActivityRow, showFundingAsset=fals
   const source = String(row.source || '').toLowerCase().replace(/_/g, '-')
   if (source === 'marketplace-bank') return Landmark
   if (source === 'prediction-order') {
-    const asset = /^(?:WX)?(BTC|ETH|SOL|XRP|HYPE)/i.exec(row.predictionTicker || row.memo || row.contextLabel || '')?.[1]?.toUpperCase() || 'BTC'
+    const asset = yearContract(row.predictionTicker)?.asset || /^(?:WX)?(BTC|ANT|NVDA|ZEC|ETH|SOL|XRP|HYPE)/i.exec(row.predictionTicker || row.memo || row.contextLabel || '')?.[1]?.toUpperCase() || 'BTC'
     return function PredictionActivityIcon({className}:{className?:string}) {
       return createElement(PocketPredictionAssetIcon, {asset, size: 36, className})
     }

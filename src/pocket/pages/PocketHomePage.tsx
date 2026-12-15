@@ -169,7 +169,7 @@ export default function PocketHomePage() {
       {(predictionTestMode?[
         { label: 'Send', icon: <Send className="h-6 w-6" />, path: POCKET_ROUTES.transfer },
         { label: 'Bills', icon: <Receipt className="h-6 w-6" />, path: POCKET_ROUTES.bills },
-        { label: 'Convert', icon: <ArrowLeftRight className="h-6 w-6" />, path: POCKET_ROUTES.swap, locked:true },
+        { label: 'Convert', icon: <ArrowLeftRight className="h-6 w-6" />, path: POCKET_ROUTES.swap, locked:false },
         { label: 'Receive', icon: <Deposit className="h-6 w-6" />, path: POCKET_ROUTES.receive },
       ]:[
         { label: 'Send', icon: <Send className="h-6 w-6" />, path: POCKET_ROUTES.transfer },

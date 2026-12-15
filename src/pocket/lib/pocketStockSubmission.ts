@@ -1,11 +1,12 @@
-import type { Hex } from 'viem'
+import {keccak256,type Hex} from 'viem'
 import {SponsoredTransferNotSubmitted} from './pocketSponsoredRequest'
 
-export type StockTradeStage = 'idle' | 'preparing' | 'processing' | 'confirming' | 'completed' | 'failed'
-export type StockPending = { relay?:'privy'; id?:string; gift?:{id:string;attemptId:string;operation:'approval'|'funding'|'claim'|'refund'}; xpayPaymentId?:string; details?:{recipient:string;amount:string;symbol:string;at:number}; key: string; hash: Hex; kind?: 'approval' | 'trade' | 'send' | 'gift'; status: 'pending' | 'confirmed' | 'failed' }
+export type StockTradeStage = 'idle' | 'preparing' | 'approving' | 'processing' | 'confirming' | 'completed' | 'failed'
+export type StockPending = { signingSession?:string; signed?:{serialized:Hex;expiresAt:number;nextBroadcastAt:number}; relay?:'privy'; id?:string; gift?:{id:string;attemptId:string;operation:'approval'|'funding'|'claim'|'refund'}; xpayPaymentId?:string; details?:{recipient:string;amount:string;symbol:string;at:number}; key: string; hash: Hex; kind?: 'approval' | 'trade' | 'send' | 'gift'; status: 'pending' | 'confirmed' | 'failed' }
 export const signingKey = (key: string) => 'pocket.xstocks.signing:' + key
 const pendingKey = (key: string) => 'pocket.xstocks.pending:' + key
 export const STOCK_ATTEMPTS_UPDATED='pocket:stock-attempts-updated'
+const signingSession=crypto.randomUUID()
 const historyKey=(key:string,id:string)=>'pocket.xstocks.attempt:'+encodeURIComponent(key)+':'+id
 export function readStockAttempts(key:string):StockPending[]{
  const prefix='pocket.xstocks.attempt:'+encodeURIComponent(key)+':'
@@ -63,8 +64,9 @@ export function readStockLast(key: string): StockPending | null {
 }
 export function hasStockSubmission(key: string) { return !!localStorage.getItem(signingKey(key)) || !!localStorage.getItem(pendingKey(key)) }
 export function settleStockPending(pending: StockPending, success: boolean): StockPending {
- const settled: StockPending = { ...pending, status: success ? 'confirmed' : 'failed' }
+ const settled: StockPending = { ...pending, signed:undefined, status: success ? 'confirmed' : 'failed' }
  saveStockAttempt(settled)
+ if(pending.id&&localStorage.getItem(signingKey(pending.key))===pending.id)localStorage.removeItem(signingKey(pending.key))
  const current = readStockPending(pending.key)
  if (current?.hash === pending.hash) {
   localStorage.setItem(lastKey(pending.key), JSON.stringify(settled))
@@ -77,7 +79,8 @@ export async function runStockSubmission(options: {
  attemptId?:string;
  key: string; kind: NonNullable<StockPending['kind']>; xpayPaymentId?:string;
  gift?:StockPending['gift']; details?:StockPending['details'];
- send: (attemptId:string) => Promise<{ hash: Hex }>;
+ prepare?:()=>Promise<{serialized:Hex;expiresAt:number}>;
+ send: (attemptId:string,serialized?:Hex) => Promise<{ hash: Hex }>;
  wait?: (hash: Hex) => Promise<{ status: string }>;
  onPending: (pending: StockPending) => void;
  onUncertain: (uncertain: boolean) => void;
@@ -100,17 +103,33 @@ export async function runStockSubmission(options: {
  const id=options.attemptId||crypto.randomUUID()
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)||readStockAttempts(key).some(r=>r.id===id))throw new SponsoredTransferNotSubmitted('Review the transfer again before sending.')
  const draft:StockPending={key,kind,id,details,xpayPaymentId,gift,...(options.sponsored?{relay:'privy' as const}:{}),hash:'' as Hex,status:'pending'}
- localStorage.setItem(signingKey(key), String(Date.now()))
+ if(options.prepare)draft.signingSession=signingSession
+ localStorage.setItem(signingKey(key), id)
  try{saveStockAttempt(draft)}catch(reason){localStorage.removeItem(signingKey(key));throw reason}
  // Signing in progress is not an uncertain outcome. Only a rejected call with
  // an unknown broadcast outcome sets that warning.
  onUncertain(false)
  let hash: Hex | undefined
  try {
-  const result = await send(id)
+  onPending(draft)
+  let prepared:StockPending|undefined
+  if(options.prepare){
+   const signed=await options.prepare()
+   if(!/^0x(?:[0-9a-f]{2}){65,100000}$/i.test(signed.serialized)||!Number.isFinite(signed.expiresAt)||signed.expiresAt<=Date.now())throw new SponsoredTransferNotSubmitted('Review the updated amount to continue.')
+   if(readStockAttempts(key).find(r=>r.id===id)?.status!=='pending')throw new SponsoredTransferNotSubmitted('Review the trade again.')
+   const plannedHash=keccak256(signed.serialized)
+   prepared={...draft,hash:plannedHash,signed:{...signed,nextBroadcastAt:Date.now()+60000}}
+   // Persist signed bytes and their deterministic hash BEFORE any broadcast.
+   saveStockAttempt(prepared)
+   hash=plannedHash
+   localStorage.setItem(pendingKey(key),JSON.stringify(prepared))
+   onPending(prepared)
+  }
+  const result = await send(id,prepared?.signed?.serialized)
   if (!/^0x[0-9a-f]{64}$/i.test(result.hash)) throw Error('The wallet returned an invalid transaction reference.')
+  if(hash&&result.hash.toLowerCase()!==hash.toLowerCase())throw Error('Transaction confirmation is being checked.')
   hash = result.hash
-  const pending: StockPending = { ...draft, hash, status: 'pending' }
+  const pending: StockPending = { ...(prepared||draft), hash, status: 'pending' }
   saveStockAttempt(pending)
   localStorage.setItem(pendingKey(key), JSON.stringify(pending))
   localStorage.removeItem(signingKey(key))
@@ -123,8 +142,8 @@ export async function runStockSubmission(options: {
   return hash
  } catch (reason) {
   if (!hash) {
-   const definitelyNotSent = reason instanceof SponsoredTransferNotSubmitted || (reason as { code?: number })?.code === 4001 || isPrivyAuthorizationLoadError(reason)
-   if (definitelyNotSent) {localStorage.removeItem(signingKey(key));saveStockAttempt({...draft,status:'failed'})}
+   const definitelyNotSent = !!options.prepare || reason instanceof SponsoredTransferNotSubmitted || (reason as { code?: number })?.code === 4001 || isPrivyAuthorizationLoadError(reason)
+   if (definitelyNotSent) {localStorage.removeItem(signingKey(key));saveStockAttempt({...draft,status:'failed'});onPending({...draft,status:'failed'})}
    onUncertain(!definitelyNotSent)
   }
   const error = stockSubmissionError(reason)
@@ -132,6 +151,25 @@ export async function runStockSubmission(options: {
   if (hash && readStockAttempts(key).some(r=>r.hash===hash&&r.status==='pending')) Object.assign(error, {transactionPending:true})
   throw error
  }
+}
+
+// Sign-only drafts from a prior app session cannot have reached broadcast.
+// Legacy send-and-sign drafts have no session marker and remain unknown.
+export function recoverStockSigningDrafts(key:string){
+ for(const record of readStockAttempts(key)){
+  if(record.status!=='pending'||!record.signingSession)continue
+  if(!record.hash&&record.signingSession!==signingSession){saveStockAttempt({...record,status:'failed'});if(localStorage.getItem(signingKey(key))===record.id)localStorage.removeItem(signingKey(key))}
+ }
+}
+export function acknowledgeStockBroadcast(record:StockPending,hash:Hex){
+ if(hash.toLowerCase()===record.hash.toLowerCase()&&record.id&&localStorage.getItem(signingKey(record.key))===record.id)localStorage.removeItem(signingKey(record.key))
+}
+export function takeStockSignedRebroadcast(record:StockPending,now=Date.now()):Hex|undefined{
+ const current=readStockAttempts(record.key).find(r=>r.id===record.id)
+ if(!current||current.status!=='pending'||current.hash!==record.hash||!current.signed||current.signed.expiresAt<=now||current.signed.nextBroadcastAt>now)return
+ if(keccak256(current.signed.serialized)!==current.hash)return
+ saveStockAttempt({...current,signed:{...current.signed,nextBroadcastAt:now+60000}})
+ return current.signed.serialized
 }
 
 // Only authenticated relay status may attach a missing hash or mark not submitted.

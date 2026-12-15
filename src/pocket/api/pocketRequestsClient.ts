@@ -1,7 +1,8 @@
+import type {RequestAsset,RequestNetwork} from '../lib/pocketRequestAssets'
 import type { PocketPaymentLiquidityCheckpoint } from '../controllers/usePocketPaymentLiquidityController'
 import { POCKET_API } from '../lib/pocketSchemas'
 
-export type PocketRequestItem = { linkUrl?:string; id: string; eventId: string; direction: 'incoming' | 'outgoing'; senderPocketId: string; senderName: string; recipientPocketId: string; recipientName: string; title: string; amount: string; flexibleAmount: boolean; network: 'base' | 'arbitrum' | 'arc' | 'solana' | 'ethereum' | 'polygon' | 'multi'; paymentPath: string; recipientAddress?: string; status: 'pending' | 'accepted' | 'declined' | 'paid' | 'cancelled'; transactionHash: string; createdAt: number; updatedAt: number }
+export type PocketRequestItem = { submittedHash?:string;asset?:RequestAsset; linkUrl?:string; id: string; eventId: string; direction: 'incoming' | 'outgoing'; senderPocketId: string; senderName: string; recipientPocketId: string; recipientName: string; title: string; amount: string; flexibleAmount: boolean; network: RequestNetwork | 'multi'; paymentPath: string; recipientAddress?: string; status: 'pending' | 'accepted' | 'declined' | 'paid' | 'cancelled'; transactionHash: string; createdAt: number; updatedAt: number }
 export const POCKET_REQUESTS_UPDATED_EVENT = 'pocket:requests-updated'
 function announcePocketRequestsUpdated() { window.dispatchEvent(new Event(POCKET_REQUESTS_UPDATED_EVENT)) }
 const message = (data: unknown, fallback: string) => {
@@ -24,7 +25,7 @@ function inboxState(token: string) {
   return state
 }
 async function call(accessToken: string, body?: Record<string, unknown>) {
-  const response = await fetch(POCKET_API.requests, { signal: AbortSignal.timeout(12_000), cache: 'no-store', method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + accessToken, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
+  const response = await fetch(POCKET_API.requests, { signal: AbortSignal.timeout(12_000), cache: 'no-store', method: body ? 'POST' : 'GET', headers: { 'x-pocket-request-assets':'1', authorization: 'Bearer ' + accessToken, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
   const data = await response.json().catch(() => undefined) as { ok?: boolean; request?: PocketRequestItem; requests?: PocketRequestItem[]; unreadCount?: number; route?: PocketPaymentLiquidityCheckpoint } | undefined
   if (!response.ok || !data?.ok) {
     const error = new Error(message(data, 'Requests are temporarily unavailable. Try again shortly.'))
@@ -41,7 +42,7 @@ async function call(accessToken: string, body?: Record<string, unknown>) {
   if (body) inboxState(accessToken).readAt = 0
   return data
 }
-export async function createPocketUserRequest(input: { accessToken: string; recipientPocketId: string; eventId: string; title: string; amount: string; network: Exclude<PocketRequestItem['network'], 'multi'> }) { const data = await call(input.accessToken, { action: 'create', recipientPocketId: input.recipientPocketId, eventId: input.eventId, title: input.title, amount: input.amount, network: input.network }); if (!data.request) throw new Error('Pocket request response was invalid.'); announcePocketRequestsUpdated(); return data.request }
+export async function createPocketUserRequest(input: { asset?:RequestAsset; accessToken: string; recipientPocketId: string; eventId: string; title: string; amount: string; network: Exclude<PocketRequestItem['network'], 'multi'> }) { const data = await call(input.accessToken, { action: 'create', asset:input.asset, recipientPocketId: input.recipientPocketId, eventId: input.eventId, title: input.title, amount: input.amount, network: input.network }); if (!data.request) throw new Error('Pocket request response was invalid.'); announcePocketRequestsUpdated(); return data.request }
 async function readInbox(accessToken: string) {
   const state = inboxState(accessToken)
   if (state.pending) return state.pending
@@ -84,5 +85,7 @@ export async function cancelPocketRequest(accessToken: string, id: string) { con
 
 export async function preparePocketRequestPayment(accessToken:string,id:string){const data=await call(accessToken,{action:'prepare-payment',id});if(!data.request?.recipientAddress)throw Error('The requested wallet is unavailable.');return data.request}
 
-export async function createPocketLinkRequest(input:{accessToken:string;eventId:string;title:string;amount:string;network:Exclude<PocketRequestItem['network'],'multi'>}){const {accessToken,...body}=input;const data=await call(accessToken,{action:'create-link',...body});if(!data.request?.linkUrl||!/^https:\/\/pocket\.hashpaylink\.com\/request\/[A-Za-z0-9_-]{32}$/.test(data.request.linkUrl))throw Error('Request link is unavailable.');announcePocketRequestsUpdated();return data.request}
+export async function createPocketLinkRequest(input:{asset?:RequestAsset;accessToken:string;eventId:string;title:string;amount:string;network:Exclude<PocketRequestItem['network'],'multi'>}){const {accessToken,...body}=input;const data=await call(accessToken,{action:'create-link',...body});if(!data.request?.linkUrl||!/^https:\/\/pocket\.hashpaylink\.com\/request\/[A-Za-z0-9_-]{32}$/.test(data.request.linkUrl))throw Error('Request link is unavailable.');announcePocketRequestsUpdated();return data.request}
 export async function claimPocketLinkRequest(accessToken:string,code:string){const data=await call(accessToken,{action:'claim-link',code});if(!data.request)throw Error('Request is unavailable.');announcePocketRequestsUpdated();return data.request}
+
+export async function readPocketRequestAssets(){const response=await fetch(POCKET_API.requests+'?capabilities=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});const data=await response.json();if(!response.ok||!data.ok||!Array.isArray(data.assets))throw Error('Could not update available assets.');return data.assets as {asset:RequestAsset;networks:RequestNetwork[]}[]}

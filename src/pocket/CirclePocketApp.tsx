@@ -334,7 +334,8 @@ function PocketAccountApp({ account }: { account: string }) {
     navigate(`${POCKET_BASE_PATH}${POCKET_ROUTES.home}`, { replace: true })
   }, [landing, navigate, route])
 
-  const testRouteAllowed = route?.section === 'home' && (route.view === 'overview' || route.view === 'deposit' || route.view === 'transfer' || route.view === 'receive' || route.view === 'send')
+  const testRouteAllowed = route?.section === 'home' && (route.view === 'overview' || route.view === 'deposit' || route.view === 'transfer' || route.view === 'receive' || route.view === 'send' || route.view === 'swap')
+    || route?.section === 'xstocks' && ['home','detail','market','activity','portfolio','send','receive','trade','swap','notifications'].includes(route.view)
     || route?.section === 'services' && (route.view === 'overview' || route.view === 'predictions' || route.view === 'predictionFunds')
     || route?.section === 'profile'
     || route?.section === 'cards'

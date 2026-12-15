@@ -1,5 +1,5 @@
 import {formatUnits,parseUnits} from 'viem'
-import type {StockBalanceSnapshot} from './pocketXStocksWallet'
+import {stockUsde,stockUsdg,type StockBalanceSnapshot} from './pocketXStocksWallet'
 
 export type StockBasis = {wallet:string;positions:Record<string,{quantity:string;costUsd:string|null;knownQuantity?:string;knownCostUsd?:string}>}
 export type BasisNotice = {id:string;at:number;hash?:string;trade?:{input:{symbol:string;amount:string};output:{symbol:string;amount:string}};transfer?:{token:string;symbol:string;amount:string;direction:'in'|'out'}}
@@ -32,7 +32,7 @@ export function buildStockBasis(notices:BasisNotice[],assets:{symbol:string;addr
 export function stockUnrealizedPnl(snapshot:StockBalanceSnapshot|null|undefined,basis:StockBasis|null,quotes:Record<string,{usd:number}>,address?:string){
  if(!snapshot?.complete||!basis)return null
  let value=0,cost=0,partial=false
- const holdings=snapshot.holdings.filter(h=>h.units>0n&&(!address||h.asset.address.toLowerCase()===address.toLowerCase()))
+ const holdings=snapshot.holdings.filter(h=>h.units>0n&&![stockUsde,stockUsdg].some(a=>a.address.toLowerCase()===h.asset.address.toLowerCase())&&(!address||h.asset.address.toLowerCase()===address.toLowerCase()))
  if(!holdings.length)return null
  for(const h of holdings){const key=h.asset.address.toLowerCase(),p=basis.positions[key],q=quotes[key]
   if(!p||!q||!Number.isFinite(q.usd)||q.usd<=0)return null

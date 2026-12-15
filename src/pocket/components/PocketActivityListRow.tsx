@@ -1,3 +1,4 @@
+import {stockCashCredit,isStockFundingRow} from '../lib/pocketActivityPresentation'
 import {activityEstimates,activityEstimateKey,rememberActivityEstimate} from '../lib/pocketActivityEstimates'
 import PocketAmountShimmer from './PocketAmountShimmer'
 import {MoneyText} from '../../components/MoneyText'
@@ -17,7 +18,7 @@ import {formatPocketDollarAmount} from '../lib/pocketMoney'
 
 type HomeRate = {currency:string;rate?:number;loading?:boolean}
 function PocketActivityDisplayAmount({row,priceUsd,homeRate,pricing}:{homeRate?:HomeRate;row:PocketActivityRow;priceUsd?:number;pricing:boolean}) {
-  const credit=settledCashCredit(row)
+  const credit=stockCashCredit(row)||settledCashCredit(row)
   if(credit)row={...row,amount:credit,assetSymbol:'USDC'}
   const displayCurrency=usePocketDisplayCurrency()
   const asset=(row.assetSymbol||'USDC').toUpperCase()
@@ -79,11 +80,11 @@ export default function PocketActivityListRow({row,onClick,title,priceUsd,pricin
   const Icon=pocketActivityIcon(row,true),status=pocketActivityVisibleStatus(row)
   const cash=isCashFunding(row)
   const predictionOrder=row.source==='prediction-order'
-  const stock = !cash && row.chain.toLowerCase() === 'xlayer' ? catalogue.assets.find(asset=>asset.symbol.toLowerCase()===row.assetSymbol?.toLowerCase()) : undefined
+  const stock = !isStockFundingRow(row) && !cash && row.chain.toLowerCase() === 'xlayer' ? catalogue.assets.find(asset=>asset.symbol.toLowerCase()===row.assetSymbol?.toLowerCase()) : undefined
   const [failedLogo,setFailedLogo]=useState<string|null>(null)
   const webPayment=row.source==='hosted_checkout'||row.settlementType==='hosted_checkout'
   const category = webPayment ? 'Web payment' : pocketActivityAction(row)
-  const label = webPayment ? row.merchantName?.trim() || title || pocketActivityTitle(row) : cash ? pocketActivityTitle(row) : title || pocketActivityTitle(row)
+  const label = webPayment ? row.merchantName?.trim() || title || pocketActivityTitle(row) : (cash||isStockFundingRow(row)) ? pocketActivityTitle(row) : title || pocketActivityTitle(row)
   return <button type="button" onClick={onClick} data-pocket-transaction-row className="flex min-h-20 w-full items-center gap-3 py-4 text-left">
     {predictionOrder?<span className="flex h-10 w-10 shrink-0 items-center justify-center"><Icon className="h-9 w-9" /></span>:<span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-200 text-gray-900 dark:bg-white/[0.07] dark:text-white">{webPayment?<PocketWebPaymentIdentity name={row.merchantName||row.recipient} imageUrl={row.merchantImageUrl}/>:stock?.icon && failedLogo!==stock.icon ? <img src={stock.icon} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailedLogo(stock.icon)} className="h-full w-full object-contain" /> : <Icon className="h-5 w-5" />}</span>}
     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-gray-900 dark:text-white">{label}</span><span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">{category ? category + ' \u00b7 ' : ''}{pocketActivityShortDate(row.ts)}</span></span>
