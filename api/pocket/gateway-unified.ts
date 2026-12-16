@@ -103,7 +103,7 @@ export async function prepareUnified(input:{sources:Source[];total:string;fundin
 }
 // Unsigned preview only. The actual review and dispatch both reprice the selected credit.
 export async function baseSendMax(source:Source,recipient:string,request:typeof fetch){
- check(source.domain===6&&isAddress(recipient)&&recipient!==zeroAddress)
+ check((source.domain===6||source.domain===26)&&isAddress(recipient)&&recipient!==zeroAddress)
  const signal=AbortSignal.timeout(8500)
  const snapshot=await holdings([source],request,signal)
  if(snapshot.pending)return {state:'pending'} as const
@@ -119,13 +119,13 @@ export async function baseSendMax(source:Source,recipient:string,request:typeof 
  return {state:'unavailable'} as const
 }
 export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch){
- check(source.domain===6&&isAddress(recipient)&&recipient!==zeroAddress)
+ check((source.domain===6||source.domain===26)&&isAddress(recipient)&&recipient!==zeroAddress)
  return plan({sources:[source],total,funding:'gateway-send'},{request},recipient)
 }
 async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string){
  const {sources,total,funding}=input,request=deps.request??fetch
  const base=sources.find(s=>s.domain===6)?.depositor
- check(base&&isAddress(base)&&base!==zeroAddress&&/^[1-9]\d{0,17}$/.test(total))
+ check(((funding==='gateway-send'&&recipient&&sources.length===1&&isAddress(sources[0].depositor)&&sources[0].depositor!==zeroAddress)||(base&&isAddress(base)&&base!==zeroAddress))&&/^[1-9]\d{0,17}$/.test(total))
  const target=BigInt(total)
  if(target>limit)return {state:'cap'} as const
  const signal=AbortSignal.timeout(6500)
@@ -152,7 +152,7 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
    for(let i=0;i<values.length&&left;i++)if(values[i]<capacities[i]){values[i]++;left--}
    check(left===0n)
    if(++calls>6)return {state:'unavailable'} as const
-   const {fees,cost,maximum,intents}=await price(group,values,recipient??base,request,signal)
+   const {fees,cost,maximum,intents}=await price(group,values,recipient??base!,request,signal)
    if(target+maximum>limit){overCap=true;break}
    if(values.every((v,i)=>v+fees[i]<=group[i].cash)){
     return {state:'estimate',intents,funding,total,credit:total,estimatedFee:String(cost),maxDebit:String(target+maximum),

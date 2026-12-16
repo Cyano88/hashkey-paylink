@@ -46,3 +46,28 @@ test('each authenticated owner is scoped to their own requests and recovery gate
  assert.equal((await run('send-status')).state,'u2')
  owner='';assert.equal((await run('send-balance')).code,'auth')
 })
+
+test('Arc review charges gas in USDC and never queries the ETH rate',async()=>{
+ const simulate=async input=>{assert.equal(input.chain,'arc');assert.equal(input.walletAddress,wallet);return '0.000123'}
+ const arc={...deps,simulate,read:async key=>{assert.equal(key,'me:arc-mainnet');return {...link,chain:'arc',circleBlockchain:'ARC'}},rate:async()=>{throw Error('ETH rate called')}}
+ const result=await directDepositReview('me','500000','test-token',arc,'arc')
+ assert.deepEqual(result,{ok:true,reviewOnly:true,route:'arc-direct',credit:'500000',debit:'500123',fee:'123',validMs:30000})
+ assert.equal((await directDepositReview('me','999999','test-token',arc,'arc')).code,'insufficient')
+})
+
+test('pausing Arc hides new routes and leaves status checks and Base available',async()=>{
+ const previous=process.env.POCKET_GATEWAY_ARC_DEPOSIT
+ try{
+  delete process.env.POCKET_GATEWAY_ARC_DEPOSIT
+  const handler=gatewayReviewHandler({identity:async()=>({userId:'me'}),ready:()=>true,canDeposit:async()=>true,
+   deposit:async()=>({state:'checking'}),send:async()=>({state:'ready',arcAvailable:true})})
+  const run=async(action,sourceChain='arc')=>{let out;await handler({method:'POST',body:{action,sourceChain}},{status(){return this},setHeader(){},json(x){out=x}});return out}
+  for(const a of ['arc-deposit-review','arc-deposit-confirm','send-review','send-confirm','send-max'])assert.equal((await run(a)).code,'unavailable')
+  assert.equal((await run('send-balance','base')).arcAvailable,false)
+  assert.equal((await run('send-status')).state,'ready')
+  assert.equal((await run('arc-deposit-status')).state,'checking')
+  process.env.POCKET_GATEWAY_ARC_DEPOSIT='true'
+  assert.equal((await run('send-balance','base')).arcAvailable,true)
+  assert.equal((await run('arc-deposit-review')).state,'checking')
+ }finally{if(previous===undefined)delete process.env.POCKET_GATEWAY_ARC_DEPOSIT;else process.env.POCKET_GATEWAY_ARC_DEPOSIT=previous}
+})

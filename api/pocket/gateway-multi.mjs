@@ -26,8 +26,8 @@ function verifySol(intent,signature){
 }
 
 export function multiAuthorization({pilotOwner,secret,readPayment,
- sendOnly=true,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
- check(sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
+ sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
+ check((sourceDomain===6||sourceDomain===26)&&sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
  const mac=body=>createHmac('sha256',secret).update((sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
  async function context(owner,payment){
   check(owner===pilotOwner&&typeof payment==='string'&&payment)
@@ -40,9 +40,11 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   check(base&&quote.owner===owner&&quote.payment===payment&&quote.state==='review'&&quote.payer===base.depositor&&
    (sendOnly?quote.kind==='send'&&payment.startsWith('cash-send:'):['bank','bill'].includes(quote.kind))&&typeof quote.revision==='string'&&quote.revision&&
    Number.isSafeInteger(quote.expiresAt)&&quote.expiresAt>now())
-  const sources=sendOnly?all.filter(s=>s.domain===6):all
+  const sources=all.filter(s=>s.domain===6||s.domain===sourceDomain)
+  const selected=sources.find(s=>s.domain===sourceDomain)
+  check(selected)
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
-  const estimate=sendOnly?await prepareBaseSend(sources[0],quote.recipient,quote.total,request):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
   return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}

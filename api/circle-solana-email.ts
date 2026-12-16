@@ -416,7 +416,8 @@ async function verifiedPayoutExemption(params: Record<string, string>, checkOnly
 }
 
 
-export async function gatewayBaseUsdcBalance(wallet:string){
+export async function gatewayBaseUsdcBalance(wallet:string,chain:'base'|'arc'='base'){
+ if(chain==='arc')return bridgeSourceBalance(chain,'0x3600000000000000000000000000000000000000',wallet)
  return bridgeSourceBalance('base','0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',wallet)
 }
 async function bridgeSourceBalance(chain:keyof typeof EVM_CHAINS,token:string,wallet:string){

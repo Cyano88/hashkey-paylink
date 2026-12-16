@@ -10,6 +10,8 @@ import {linkedSources,unifiedAccount} from './gateway-unified.js'
 const journal=multiJournal(queryDurablePostgres)
 const rpc=process.env.PRIVATE_RPC_URL?.trim()
 const client=rpc?.startsWith('https://')?createPublicClient({transport:http(rpc,{retryCount:0,timeout:6000})}):null
+const arcClient=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL_ARC_MAINNET?.trim()||'https://rpc.mainnet.arc.io',{retryCount:0,timeout:5000})})
+const arcEnabled=()=>process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'
 let lastRun=0,running=false
 export async function drainGatewayRecovery(){
  if(!client||running)return
@@ -27,13 +29,15 @@ export async function drainGatewayRecovery(){
 const ready=()=>Boolean(client&&Date.now()-lastRun<120000&&process.env.POCKET_GATEWAY_BASE_SEND!=='false')
 export function gatewayReady(_req:Request,res:Response){
  res.setHeader('Cache-Control','no-store')
- return res.json({ready:ready(),network:'base',asset:'USDC'})
+ return res.json({ready:ready(),network:'base',asset:'USDC',arcDeposit:ready()&&arcEnabled()})
 }
 const defaults={identity:verifiedPrivyUser,deposit:baseDeposits.handle,send:cashSend,ready,
- async canDeposit(owner:string){
-  const link=await readCircleLink(circleLinkKey(owner,'base','payment'))
-  if(!client||!link||link.privyUserId!==owner||link.chain!=='base'||link.purpose!=='payment'||link.circleBlockchain!=='BASE')return false
-  const code=await client.getCode({address:link.circleWalletAddress as `0x${string}`})
+ async canDeposit(owner:string,chain:'base'|'arc'='base'){
+  const link=await readCircleLink(circleLinkKey(owner,chain,'payment'))
+  if(!client||!link||link.privyUserId!==owner||link.chain!==chain||link.purpose!=='payment'||link.circleBlockchain!==chain.toUpperCase())return false
+  const rpc=chain==='arc'?arcClient:client
+  if(chain==='arc'&&await rpc.getChainId()!==5042)return false
+  const code=await rpc.getCode({address:link.circleWalletAddress as `0x${string}`})
   return !!code&&code!=='0x'
  }}
 export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
@@ -44,7 +48,9 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
   if(req.method!=='POST')return reject(405,'unsupported')
   let owner:string
   try{owner=(await d.identity(req)).userId;if(!owner)return reject(401,'auth')}catch{return reject(401,'auth')}
-  const b=req.body,action=b?.action
+  const arc=typeof req.body?.action==='string'&&req.body.action.startsWith('arc-deposit-')
+  const b=arc?{...req.body,action:req.body.action.slice(4)}:req.body,action=b?.action
+  if(arc&&!arcEnabled()&&!['deposit-status','deposit-active'].includes(action))return reject(503,'unavailable')
   if(typeof action!=='string'||Array.isArray(b))return reject(400,'invalid')
   try{
    if(action==='cash-balance'){
@@ -53,12 +59,14 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    }
    const deposit=['deposit-active','deposit-status','deposit-review','deposit-confirm'].includes(action)
    if(!deposit&&!['send-status','send-balance','send-review','send-max','send-confirm'].includes(action))return reject(400,'unsupported')
+   if(!deposit&&b.sourceChain==='arc'&&action!=='send-status'&&!arcEnabled())return reject(503,'unavailable')
    if(!['deposit-active','deposit-status','send-status','send-balance'].includes(action)){
     if(!d.ready())return reject(503,'unavailable')
-    if(deposit&&(process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false'||!await d.canDeposit(owner)))return reject(409,'wallet')
+    if(deposit&&((!arc&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')||!await d.canDeposit(owner,arc?'arc':'base')))return reject(409,'wallet')
    }
-   const result=deposit?await d.deposit(owner,b):await d.send(owner,b)
-   return res.json({ok:true,route:deposit?'base-deposit':'cash-send',...result})
+   const result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
+   if(action==='send-balance'&&!arcEnabled())return res.json({ok:true,route:'cash-send',...result,arcAvailable:false})
+   return res.json({ok:true,route:deposit?(arc?'arc-deposit':'base-deposit'):'cash-send',...result})
   }catch{return reject(503,'unavailable')}
  }
 }

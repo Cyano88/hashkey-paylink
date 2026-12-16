@@ -22,12 +22,13 @@ export async function cashReviewKey(){
  if(key){check(Buffer.byteLength(key)>=32);return Buffer.from(key)}
  return storedKey??=createKey().catch(e=>{storedKey=undefined;throw e})
 }
+const defaultArcClient=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL_ARC_MAINNET||'https://rpc.mainnet.arc.io',{retryCount:0,timeout:6000})})
 const journal=multiJournal(queryDurablePostgres)
 function check(v:unknown):asserts v{if(!v)throw Error('Review transfer again')}
 const defaults={read:readCircleLink,profile:(id:string)=>localCurrencyProfileRepository.getByPocketId(id),request:fetch,
  journal,authorize:consumePocketPaymentApproval,
- wallet:async(token:string,id:string)=>(await import('../circle-solana-email.js')).readCircleUserWallet(token,'base',id)}
-export async function cashSend(owner:string,b:Record<string,string>,d=defaults,client=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL,{retryCount:0,timeout:6000})})){
+ wallet:async(token:string,id:string,chain:'base'|'arc')=>(await import('../circle-solana-email.js')).readCircleUserWallet(token,chain,id)}
+export async function cashSend(owner:string,b:Record<string,string>,d=defaults,client=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL,{retryCount:0,timeout:6000})}),arcClient=defaultArcClient){
  check(typeof owner==='string'&&owner.length>0)
  const status=(r:{state:string}|null)=>({state:r?.state==='funded'?'sent':r?.state??'unknown'})
  if(b.action==='send-status'){
@@ -35,16 +36,27 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
   const checkedAt=Date.now()
   return {...status(await d.journal.lookup(owner,b.payment)),checkedAt}
  }
- async function account(user:string){
-  const l=await d.read(circleLinkKey(user,'base','payment'))
-  check(l&&l.privyUserId===user&&l.chain==='base'&&l.circleBlockchain==='BASE'&&l.purpose==='payment'&&l.circleWalletId&&isAddress(l.circleWalletAddress)&&l.circleWalletAddress!==zeroAddress)
+ const from=b.sourceChain??'base'
+ check(from==='base'||from==='arc')
+ const domain=from==='arc'?26:6
+ async function account(user:string,chain:'arc'|'base'='base'){
+  const l=await d.read(circleLinkKey(user,chain,'payment'))
+  check(l&&l.privyUserId===user&&l.chain===chain&&l.circleBlockchain===chain.toUpperCase()&&l.purpose==='payment'&&l.circleWalletId&&isAddress(l.circleWalletAddress)&&l.circleWalletAddress!==zeroAddress)
   return l.circleWalletAddress.toLowerCase()
  }
  const maximum=b.action==='send-max'
  if(maximum||b.action==='send-balance'||b.action==='send-review'){
   const payment=await d.journal.activeSend(owner)
   if(payment)return {state:'checking',payment}
-  if(b.action==='send-balance')return unifiedAccount([{domain:6,depositor:await account(owner)}],d.request)
+  if(b.action==='send-balance'){
+   const depositor=await account(owner,from)
+   const [balance,arc]=await Promise.all([
+    unifiedAccount([{domain,depositor}],d.request),
+    from==='base'?d.read(circleLinkKey(owner,'arc','payment')).catch(()=>null):null
+   ])
+   const arcAvailable=!!arc&&arc.privyUserId===owner&&arc.chain==='arc'&&arc.purpose==='payment'&&arc.circleBlockchain==='ARC'&&!!arc.circleWalletId&&isAddress(arc.circleWalletAddress)&&arc.circleWalletAddress!==zeroAddress
+   return {...balance,sourceChain:from,arcAvailable}
+  }
  }
  const preview=b.action==='send-review'
  check(maximum||preview||b.action==='send-confirm')
@@ -69,24 +81,25 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
    revision:JSON.stringify([target,pocketId,destination,credit])}
  }
  if(maximum){
-  const payer=await account(owner)
-  return baseSendMax({domain:6,depositor:payer},destination,d.request)
+  const payer=await account(owner,from)
+  const maximum=await baseSendMax({domain,depositor:payer},destination,d.request)
+  return from==='arc'?{...maximum,sourceChain:from}:maximum
  }
  const secret=await cashReviewKey()
- const service=multiAuthorization({pilotOwner:owner,secret,sendOnly:true,readPayment,readLink:d.read,journal:d.journal,
-  clients:{base:client},request:d.request,readWallet:(_:string,id:string)=>d.wallet(b.userToken,id),
+ const service=multiAuthorization({pilotOwner:owner,secret,sendOnly:true,sourceDomain:domain,readPayment,readLink:d.read,journal:d.journal,
+  clients:{base:client,arc:from==='arc'?arcClient:undefined},request:d.request,readWallet:(_:string,id:string)=>d.wallet(b.userToken,id,from),
   authorize:()=>d.authorize(b.approval,owner)})
  if(preview){
   try{
    const r=await service.prepare(owner,payment)
-   check(r.legs.length===1&&r.legs[0].domain===6&&r.expiresAt===expiresAt)
+   check(r.legs.length===1&&r.legs[0].domain===domain&&r.expiresAt===expiresAt)
    const {digest,data}=r.legs[0]
-   return {state:'review',payment,recipient:destination,pocketId,credit,expiresAt,estimatedFee:r.estimatedFee,maxDebit:r.maxDebit,token:r.token,digest,data}
+   return {state:'review',sourceChain:from,payment,recipient:destination,pocketId,credit,expiresAt,estimatedFee:r.estimatedFee,maxDebit:r.maxDebit,token:r.token,digest,data}
   }catch(e){
    if(e instanceof Error&&['cash-cap','cash-insufficient','cash-pending'].includes(e.message))return {state:e.message.slice(5)}
    throw e
   }
  }
  check(typeof b.userToken==='string'&&b.userToken&&typeof b.approval==='string'&&b.approval)
- return status(await service.confirm(owner,payment,b.token,[{domain:6,signature:b.signature}]))
+ return status(await service.confirm(owner,payment,b.token,[{domain,signature:b.signature}]))
 }
