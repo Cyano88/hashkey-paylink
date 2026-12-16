@@ -234,7 +234,7 @@ export async function listCircleUserWallets(userToken: string, chain: string): P
   return data.wallets ?? []
 }
 
-async function readCircleUserWallet(userToken: string, chain: string, walletId: string) {
+export async function readCircleUserWallet(userToken: string, chain: string, walletId: string) {
   const data = await circleJson<{ wallet?: CircleUserWallet }>(
     `/v1/w3s/wallets/${encodeURIComponent(walletId)}`,
     {
@@ -416,6 +416,9 @@ async function verifiedPayoutExemption(params: Record<string, string>, checkOnly
 }
 
 
+export async function gatewayBaseUsdcBalance(wallet:string){
+ return bridgeSourceBalance('base','0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',wallet)
+}
 async function bridgeSourceBalance(chain:keyof typeof EVM_CHAINS,token:string,wallet:string){
  const raw=await readEvmRpc(chain,'eth_call',[{to:token,data:'0x70a08231'+wallet.slice(2).padStart(64,'0')},'latest'])
  if(typeof raw!=='string'||!/^0x[0-9a-f]{64}$/i.test(raw))throw Object.assign(Error('Balance could not be verified. Please try again.'),{status:503})

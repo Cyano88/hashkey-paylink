@@ -1,0 +1,120 @@
+// Bind each Base cash authorization to the authenticated sender and the reviewed transfer.
+import {createHmac,createPublicKey,verify,timingSafeEqual} from 'node:crypto'
+import {isDeepStrictEqual} from 'node:util'
+import {encodePacked} from 'viem'
+import {linkedSources,prepareUnified,prepareBaseSend} from './gateway-unified.js'
+
+import {address,encodeTransferSpec,transferHash} from './gateway-delivery.mjs'
+import {gatewayTypedData} from './gateway-arc-spend.mjs'
+import {checkGatewaySignature} from './gateway-arc-signature.mjs'
+
+function check(ok){if(!ok)throw Error('Review this payment again')}
+const chains={26:'arc',6:'base',5:'solana'}
+function signing(intent){
+ const domain=intent.spec.sourceDomain
+ if(domain!==5)return {domain,...gatewayTypedData(intent)}
+ const spec=encodeTransferSpec(intent.spec)
+ check(spec.length===682)
+ const message=encodePacked(['bytes16','bytes4','uint256','uint256','uint32','bytes'],
+  ['0xff'+'00'.repeat(15),'0x070afbc2',BigInt(intent.maxBlockHeight),BigInt(intent.maxFee),340,spec])
+ return {domain,message}
+}
+function verifySol(intent,signature){
+ check(typeof signature==='string'&&/^0x[0-9a-f]{128}$/i.test(signature))
+ const key=createPublicKey({type:'spki',format:'der',key:Buffer.from('302a300506032b6570032100'+intent.spec.sourceSigner.slice(2),'hex')})
+ check(verify(null,Buffer.from(signing(intent).message.slice(2),'hex'),key,Buffer.from(signature.slice(2),'hex')))
+}
+
+export function multiAuthorization({pilotOwner,secret,readPayment,
+ sendOnly=true,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
+ check(sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
+ const mac=body=>createHmac('sha256',secret).update((sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
+ async function context(owner,payment){
+  check(owner===pilotOwner&&typeof payment==='string'&&payment)
+  const links={}
+  const [quote,{sources:all,base}]=await Promise.all([readPayment(owner,payment),linkedSources(owner,async key=>{
+   const link=await readLink(key)
+   if(link)links[link.chain]=link
+   return link
+  })])
+  check(base&&quote.owner===owner&&quote.payment===payment&&quote.state==='review'&&quote.payer===base.depositor&&
+   (sendOnly?quote.kind==='send'&&payment.startsWith('cash-send:'):['bank','bill'].includes(quote.kind))&&typeof quote.revision==='string'&&quote.revision&&
+   Number.isSafeInteger(quote.expiresAt)&&quote.expiresAt>now())
+  const sources=sendOnly?all.filter(s=>s.domain===6):all
+  const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
+  const estimate=sendOnly?await prepareBaseSend(sources[0],quote.recipient,quote.total,request):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
+  check(estimate.state==='estimate')
+  return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
+ }
+ async function prepare(owner,payment){
+  const {binding,estimate}=await context(owner,payment)
+  const {intents,estimatedFee,maxDebit,credit}=estimate
+  const expiresAt=Math.min(binding.expires,now()+60000)
+  check(expiresAt>now())
+  const body=Buffer.from(JSON.stringify({binding,intents,estimatedFee,expiresAt})).toString('base64url')
+  const digest=mac(body)
+  return {payment,credit,estimatedFee,maxDebit,expiresAt,legs:intents.map(signing),
+   digest:'0x'+digest.toString('hex'),token:body+'.'+digest.toString('base64url')}
+ }
+ async function confirm(owner,payment,token,signatures){
+  check(owner===pilotOwner&&typeof token==='string'&&token.length<=16384)
+  const [body,tag,...rest]=token.split('.')
+  const digest=mac(body)
+  check(!rest.length&&tag&&/^[A-Za-z0-9_-]{43}$/.test(tag)&&timingSafeEqual(Buffer.from(tag),Buffer.from(digest.toString('base64url'))))
+  const {binding,intents,estimatedFee,expiresAt}=JSON.parse(Buffer.from(body,'base64url').toString())
+  check(binding.owner===owner&&binding.payment===payment)
+  const known=await journal.lookup(owner,payment)
+  if(known)return known
+  check(expiresAt>now()&&Array.isArray(signatures)&&signatures.length===intents.length)
+  const batch=intents.map((burnIntent,i)=>{
+   const domain=burnIntent.spec.sourceDomain
+   const {domain:d,signature}=signatures[i]
+   check(d===domain&&typeof signature==='string')
+   return {burnIntent,signature,...(domain===5?{}:{contractSigner:true})}
+  })
+  return journal.start({owner,payment,sources:binding.sources,review:async()=>{
+   const {binding:fresh,estimate,links}=await context(owner,payment)
+   check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length&&BigInt(estimate.estimatedFee)<=BigInt(estimatedFee))
+   check(await clients.base.getChainId()===8453)
+   const cursor=await clients.base.getBlockNumber({cacheTime:0})
+   check(typeof cursor==='bigint'&&cursor>0n)
+   const proofs=await Promise.all(batch.map(async({burnIntent:intent,signature},i)=>{
+    const {spec:s}=intent,domain=s.sourceDomain,chain=chains[domain],link=links[chain]
+    const current=estimate.intents[i]
+    // Re-price the exact allocation. A changed fee, source or amount needs a new review.
+    check(isDeepStrictEqual({...current.spec,salt:s.salt},s)&&current.maxFee===intent.maxFee)
+    const wallet=await readWallet(owner,link.circleWalletId)
+    const client=clients[chain]
+    let height
+    if(domain===5){
+     check(wallet.id===link.circleWalletId&&wallet.address===link.circleWalletAddress&&wallet.custodyType==='ENDUSER'&&
+      wallet.state==='LIVE'&&wallet.blockchain==='SOL'&&await client.getGenesisHash()==='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')
+     verifySol(intent,signature)
+     height=await client.getBlockHeight('confirmed')
+     check(Number.isSafeInteger(height))
+    }else{
+     check(await checkGatewaySignature({owner,link,wallet,digest:signing(intent).digest,signature},client,chain))
+     height=await client.getBlockNumber({cacheTime:0})
+     check(typeof height==='bigint')
+    }
+    check(height>0&&BigInt(height)<BigInt(intent.maxBlockHeight))
+    return {domain,source:s.sourceDepositor,units:s.value,hash:transferHash(s),cursor:String(cursor),
+     minter:address(s.destinationContract),token:address(s.destinationToken),recipient:address(s.destinationRecipient)}
+   }))
+   const final=await readPayment(owner,payment)
+   check(final.owner===owner&&final.payment===payment&&final.state==='review'&&final.revision===binding.revision&&
+    final.total===binding.total&&final.kind===binding.kind&&final.expiresAt===binding.expires&&(sendOnly?final.payer===binding.payer&&final.recipient===binding.recipient&&final.recipient===address(intents[0].spec.destinationRecipient):final.payer===address(intents[0].spec.destinationRecipient)))
+   check(now()<expiresAt&&await authorize({owner,payment,digest:'0x'+digest.toString('hex'),revision:binding.revision,expiresAt})===true&&now()<expiresAt)
+   return {proofs,total:binding.total,expiresAt}
+  },submit:async()=>{
+   check(now()<expiresAt)
+   const response=await request('https://gateway-api.circle.com/v1/transfer?enableForwarder=true',{
+    method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
+    headers:{'content-type':'application/json'},body:JSON.stringify(batch)})
+   await response.body?.cancel()
+   check(response.ok)
+  }})
+ }
+ return {prepare,confirm}
+}

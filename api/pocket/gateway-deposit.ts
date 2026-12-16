@@ -1,0 +1,61 @@
+import {encodeFunctionData,isAddress,parseAbi,zeroAddress,type Hex} from 'viem'
+import {nativeFeeToUsdcUnits,readEthUsdcRate} from '../payment-network-fees.js'
+import {evmGasRecipient} from '../../src/lib/platformFees.js'
+import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
+
+const usdc='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+const gateway='0x77777777dcc4d5a8b6e418fd04d8997ef11000ee'
+const abi=parseAbi([
+ 'function executeBatch((address target,uint256 value,bytes data)[] calls)',
+ 'function approve(address spender,uint256 amount) returns (bool)',
+ 'function deposit(address token,uint256 amount)',
+ 'function transfer(address to,uint256 amount) returns (bool)'
+])
+function check(value:unknown):asserts value{if(!value)throw Error('Recheck Base deposit')}
+export function depositBatch(amount:bigint,fee:bigint){
+ const recipient=evmGasRecipient({feeRoutingVersion:2})
+ check(isAddress(recipient)&&recipient!==zeroAddress)
+ const approve=(value:bigint)=>({target:usdc as Hex,value:0n,data:encodeFunctionData({abi,functionName:'approve',args:[gateway,value]})})
+ return encodeFunctionData({abi,functionName:'executeBatch',args:[[
+  approve(0n),approve(amount),
+  {target:gateway,value:0n,data:encodeFunctionData({abi,functionName:'deposit',args:[usdc,amount]})},
+  approve(0n),
+  {target:usdc,value:0n,data:encodeFunctionData({abi,functionName:'transfer',args:[recipient,fee]})}
+ ]]})
+}
+
+const defaults={
+ read:readCircleLink,rate:()=>readEthUsdcRate(),now:Date.now,
+ available:async(wallet:string)=>(await import('../circle-solana-email.js')).gatewayBaseUsdcBalance(wallet),
+ simulate:async(params:{userToken:string;walletId:string;walletAddress:string;callData:Hex})=>
+  (await import('../circle-solana-email.js')).estimateCircleOwnedEvmBatch({...params,chain:'base'})
+}
+
+// The client supplies no recipient or contract data. Simulate only, never request a challenge.
+export async function directDepositReview(owner:string,credit:string,userToken:string,deps:Partial<typeof defaults>={}){
+ const d={...defaults,...deps}
+ check(owner&&typeof credit==='string'&&/^[1-9][0-9]{0,15}$/.test(credit)&&BigInt(credit)<=BigInt(Number.MAX_SAFE_INTEGER)&&
+  typeof userToken==='string'&&userToken.trim()&&userToken.length<=8000)
+ const link=await d.read(circleLinkKey(owner,'base','payment'))
+ check(link&&link.privyUserId===owner&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'&&
+  link.circleWalletId&&isAddress(link.circleWalletAddress)&&link.circleWalletAddress!==zeroAddress)
+ const walletAddress=link.circleWalletAddress,walletId=link.circleWalletId
+ const amount=BigInt(credit),expires=d.now()+30000
+ const [available,rate]=await Promise.all([d.available(walletAddress),d.rate()])
+ check(typeof available==='bigint'&&available>=0n&&typeof rate==='bigint'&&rate>0n)
+ let fee=1n
+ for(let pass=0;pass<4;pass++){
+  if(amount+fee>BigInt(Number.MAX_SAFE_INTEGER))return {code:'cap'} as const
+  if(amount+fee>available)return {code:'insufficient'} as const
+  check(d.now()<expires)
+  const callData=depositBatch(amount,fee)
+  const next=nativeFeeToUsdcUnits(await d.simulate({userToken,walletId,walletAddress,callData}),rate)
+  const validMs=expires-d.now()
+  check(validMs>1000)
+  if(next===fee){
+   return {ok:true,reviewOnly:true,route:'base-direct',credit,debit:String(amount+fee),fee:String(fee),validMs} as const
+  }
+  fee=next
+ }
+ throw Error('Estimate changed')
+}

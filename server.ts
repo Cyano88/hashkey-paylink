@@ -147,6 +147,7 @@ import pocketMarketplaceHandler from './api/pocket/marketplace.js'
 import pocketAgentAskHandler from './api/pocket/agent-ask.js'
 import pocketSupportCasesHandler, { startPocketSupportLifecycle } from './api/pocket/support-cases.js'
 import { readPocketOperationsHealth } from './api/pocket/operations-health.js'
+import {gatewayReviewHandler,drainGatewayRecovery,gatewayReady} from './api/pocket/gateway-review.js'
 import { drainPocketReconciliation, pocketReconciliationHandler } from './api/pocket/reconciliation-worker.js'
 import { drainPocketMoneyPushWorker } from './api/pocket/money-push-worker.js'
 import pocketTransactionOperationsHandler from './api/pocket/transaction-operations.js'
@@ -392,6 +393,8 @@ app.all('/api/pocket/transfers/submit',   strictLimiter, pocketSolanaTransferSub
 app.all('/api/pocket/bridge/solana/prepare', relayLimiter, pocketSolanaCctpPrepareHandler)
 app.all('/api/pocket/bridge/solana/submit', relayLimiter, pocketSolanaCctpSubmitHandler)
 app.all('/api/pocket/wallets',           readLimiter, pocketWalletsHandler)
+app.get('/api/pocket/gateway-ready',readLimiter,gatewayReady)
+app.post('/api/pocket/gateway-review',exchangeLimiter,gatewayReviewHandler())
 app.all('/api/pocket/balances',          readLimiter, pocketBalancesHandler)
 app.all('/api/pocket/native-solana-send', strictLimiter, pocketNativeSolanaSendHandler)
 app.all('/api/pocket/native-send', strictLimiter, pocketNativeSendHandler)
@@ -669,12 +672,14 @@ const pocketEsimTimer = setInterval(() => { void drainPocketEsimOrders().catch((
 pocketEsimTimer.unref()
 const pocketReconciliationTimer = setInterval(() => {
   void drainCrossBridges().catch(() => console.warn('[cross-bridge] recovery deferred'))
+  void drainGatewayRecovery()
   void drainPocketReconciliation().catch(error => {
     console.error('[pocket-reconciliation] scheduled run failed:', error instanceof Error ? error.message : String(error))
   })
 }, Math.max(30_000, Number(process.env.POCKET_RECONCILIATION_INTERVAL_MS ?? 60_000)))
 pocketReconciliationTimer.unref()
 void drainCrossBridges().catch(() => console.warn('[cross-bridge] startup recovery deferred'))
+void drainGatewayRecovery()
 void drainPocketReconciliation().catch(error => {
   console.error('[pocket-reconciliation] startup run failed:', error instanceof Error ? error.message : String(error))
 })

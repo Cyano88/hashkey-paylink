@@ -1,0 +1,80 @@
+import {randomUUID} from 'node:crypto'
+import {scanUnifiedDelivery} from './gateway-delivery.mjs'
+
+// Auto-commit pool only. Never store signatures, PIN tokens or replayable requests.
+export function multiJournal(query){
+ let ready
+ async function sql(text,args=[]){
+  ready??=query(`CREATE TABLE IF NOT EXISTS pocket_gateway_multi_v1 (
+   payment text PRIMARY KEY, owner text NOT NULL, claim uuid UNIQUE NOT NULL,
+   active_owner text UNIQUE, base_lock text UNIQUE, arc_lock text UNIQUE, sol_lock text UNIQUE,
+   expires timestamptz, dispatched timestamptz, proofs jsonb, total bigint,
+   due timestamptz, attempts integer NOT NULL DEFAULT 0, transactions jsonb,
+   CHECK ((transactions IS NULL AND active_owner IS NOT NULL AND active_owner=owner AND base_lock IS NOT NULL)
+      OR (transactions IS NOT NULL AND active_owner IS NULL AND dispatched IS NOT NULL)),
+   CHECK ((dispatched IS NULL AND expires IS NOT NULL AND proofs IS NULL) OR
+      (dispatched IS NOT NULL AND expires IS NULL AND proofs IS NOT NULL AND total IS NOT NULL AND total BETWEEN 1 AND 9007199254740991))
+  )`).catch(e=>{ready=undefined;throw e})
+  await ready
+  return (await query(text,args)).rows
+ }
+ async function lookup(owner,payment){
+  const [row]=await sql('SELECT owner,transactions FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>now())',[payment])
+  if(!row)return null
+  if(row.owner!==owner)throw Error('Payment mismatch')
+  return row.transactions?{state:'funded',transactions:row.transactions,next:'refresh-payment-review'}:{state:'checking'}
+ }
+ async function start({owner,payment,sources,review,submit}){
+  const key=d=>sources.find(s=>s.domain===d)?.depositor??null
+  const claim=randomUUID()
+  await sql('DELETE FROM pocket_gateway_multi_v1 WHERE dispatched IS NULL AND expires<=now()')
+  const inserted=await sql(`INSERT INTO pocket_gateway_multi_v1
+   (payment,owner,claim,active_owner,base_lock,arc_lock,sol_lock,expires)
+   VALUES ($1,$2,$3,$2,$4,$5,$6,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING claim`,
+   [payment,owner,claim,key(6),key(26),key(5)])
+  if(!inserted.length)return await lookup(owner,payment)??{state:'busy'}
+  try{
+   const {proofs,total,expiresAt}=await review()
+   const marked=await sql(`UPDATE pocket_gateway_multi_v1 SET dispatched=now(),due=now(),expires=NULL,proofs=$2,total=$3
+    WHERE claim=$1 AND dispatched IS NULL AND expires>now() AND to_timestamp($4::double precision/1000)>clock_timestamp() RETURNING claim`,
+    [claim,JSON.stringify(proofs),total,expiresAt])
+   if(!marked.length)throw Error('Review expired')
+  }catch(error){
+   await sql('DELETE FROM pocket_gateway_multi_v1 WHERE claim=$1 AND dispatched IS NULL',[claim])
+   throw error
+  }
+  // Even an interrupted or ambiguous dispatch must never be automatically replayed.
+  try{await submit()}catch{return {state:'checking',needsReview:true}}
+  return {state:'checking'}
+ }
+ async function drain(base){
+  const jobs=await sql(`UPDATE pocket_gateway_multi_v1 SET attempts=attempts+1,due=now()+interval '90 seconds'
+   WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1 WHERE due<=now() AND transactions IS NULL
+    ORDER BY due LIMIT 3 FOR UPDATE SKIP LOCKED)
+   RETURNING claim,proofs,total,attempts,dispatched<now()-interval '15 minutes' AS overdue`)
+  const counts={funded:0,deferred:0,overdue:0}
+  for(const job of jobs){
+   try{
+    const result=await scanUnifiedDelivery(job.proofs,String(job.total),base)
+    if(result.state==='funded'){
+     const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET transactions=$3,due=NULL,
+      active_owner=NULL,base_lock=NULL,arc_lock=NULL,sol_lock=NULL
+      WHERE claim=$1 AND attempts=$2 AND transactions IS NULL RETURNING claim`,
+      [job.claim,job.attempts,JSON.stringify(result.transactions)])
+     counts.funded+=changed.length
+     continue
+    }
+    const proofs=job.proofs.map(p=>({...p,cursor:result.cursors[p.hash]??p.cursor}))
+    await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=$3,due=now()+interval '30 seconds'
+     WHERE claim=$1 AND attempts=$2 AND transactions IS NULL`,[job.claim,job.attempts,JSON.stringify(proofs)])
+   }catch{counts.deferred++}
+   if(job.overdue)counts.overdue++
+  }
+  return counts
+ }
+ async function activeSend(owner){
+  const [row]=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE active_owner=$1 AND payment LIKE 'cash-send:%' AND (dispatched IS NOT NULL OR expires>now())",[owner])
+  return row?.payment
+ }
+ return {lookup,start,drain,activeSend}
+}

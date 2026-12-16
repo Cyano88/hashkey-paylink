@@ -1,0 +1,72 @@
+import {encodePacked,keccak256,parseAbiItem,decodeEventLog} from 'viem'
+const event=parseAbiItem('event AttestationUsed(address indexed token,address indexed recipient,bytes32 indexed transferSpecHash,uint32 sourceDomain,bytes32 sourceDepositor,bytes32 sourceSigner,uint256 value)')
+export const address=word=>'0x'+word.slice(-40)
+const same=(x,y)=>typeof x==='string'&&x.toLowerCase()===y
+function check(v){if(!v)throw Error('Gateway review required')}
+
+// Circle TransferSpecLib.getHash uses the packed wire format, including hook length.
+export function transferHash(s){return keccak256(encodeTransferSpec(s))}
+export function encodeTransferSpec(s){
+  check(s.hookData==='0x'&&s.version===1)
+  return encodePacked(['bytes4','uint32','uint32','uint32',...Array(8).fill('bytes32'),'uint256','bytes32','uint32'],
+    ['0xca85def7',s.version,s.sourceDomain,s.destinationDomain,s.sourceContract,s.destinationContract,
+      s.sourceToken,s.destinationToken,s.sourceDepositor,s.destinationRecipient,s.sourceSigner,s.destinationCaller,s.value,s.salt,0])
+}
+
+function matches(log,row){
+  if(log.removed||!same(log.address,row.minter))return false
+  try{
+    const {args:a}=decodeEventLog({abi:[event],topics:log.topics,data:log.data,strict:true})
+    return a.transferSpecHash===row.hash&&same(a.token,row.token)&&same(a.recipient,row.recipient)&&
+      a.sourceDomain===(row.domain??26)&&a.sourceDepositor===row.source&&a.sourceSigner===row.source&&a.value===BigInt(row.units)
+  }catch{return false}
+}
+
+export async function scanDelivery(row,base){
+  check(await base.getChainId()===8453)
+  const {number}=await base.getBlock({blockTag:'finalized'})
+  const fromBlock=BigInt(row.cursor)
+  if(typeof number!=='bigint'||number<fromBlock)return {}
+  const toBlock=number<fromBlock+499n?number:fromBlock+499n
+  const logs=await base.getLogs({address:row.minter,event,args:{transferSpecHash:row.hash},fromBlock,toBlock})
+  check(Array.isArray(logs))
+  if(!logs.length){
+    return {cursor:toBlock+1n}
+  }else{
+    const [log]=logs
+    check(logs.length===1&&matches(log,row)&&log.blockNumber>=fromBlock&&log.blockNumber<=toBlock&&
+      /^0x[0-9a-f]{64}$/.test(log.transactionHash)&&/^0x[0-9a-f]{64}$/.test(log.blockHash))
+    const r=await base.getTransactionReceipt({hash:log.transactionHash})
+    check(r.status==='success'&&r.transactionHash===log.transactionHash&&r.blockNumber===log.blockNumber&&
+      r.blockHash===log.blockHash&&r.logs.some(l=>matches(l,row)&&l.logIndex===log.logIndex))
+    check((await base.getBlock({blockNumber:r.blockNumber})).hash===r.blockHash)
+    return {tx:r.transactionHash}
+  }
+}
+
+
+// Input must come from the server's original transfer plan, never an HTTP body.
+// Partial delivery cannot release a funding lock or trigger the provider payout.
+export async function scanUnifiedDelivery(rows,total,base){
+  check(Array.isArray(rows)&&rows.length>=1&&rows.length<=3&&typeof total==='string'&&/^[1-9]\d{0,17}$/.test(total))
+  const seen=new Set(),domains=new Set()
+  let sum=0n
+  for(const row of rows){
+    check([5,6,26].includes(row.domain)&&!domains.has(row.domain)&&!seen.has(row.hash)&&
+      /^0x[0-9a-f]{64}$/.test(row.hash)&&/^0x[0-9a-f]{64}$/.test(row.source)&&
+      row.minter==='0x2222222d7164433c4c09b0b0d809a9b52c04c205'&&
+      row.token==='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'&&
+      row.recipient===rows[0].recipient&&/^0x[0-9a-f]{40}$/.test(row.recipient)&&
+      typeof row.units==='string'&&/^[1-9]\d{0,17}$/.test(row.units))
+    seen.add(row.hash);domains.add(row.domain);sum+=BigInt(row.units)
+  }
+  check(sum===BigInt(total))
+  const transactions=[],cursors={}
+  for(const row of rows){
+    const result=await scanDelivery(row,base)
+    if(result.tx)transactions.push(result.tx)
+    else if(result.cursor!==undefined)cursors[row.hash]=String(result.cursor)
+  }
+  if(transactions.length!==rows.length)return {state:'checking',cursors}
+  return {state:'funded',transactions:[...new Set(transactions)]}
+}

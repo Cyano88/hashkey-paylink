@@ -1,0 +1,127 @@
+import {randomUUID} from 'node:crypto'
+import {createPublicClient,http,type Hex} from 'viem'
+import {queryDurablePostgres} from '../render-durable-store.js'
+import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
+import {consumePocketPaymentApproval} from './payment-security.js'
+import {directDepositReview,depositBatch} from './gateway-deposit.js'
+import {verifyBaseDeposit} from './gateway-deposit-proof.js'
+import {evmGasRecipient} from '../../src/lib/platformFees.js'
+
+type Wallet={chain:'base';userToken:string;walletId:string;walletAddress:string}
+const defaults={
+ query:queryDurablePostgres,read:readCircleLink,quote:directDepositReview,authorize:consumePocketPaymentApproval,
+ create:async(p:Wallet&{idempotencyKey:string;refId:string;callData:string})=>
+  (await import('../circle-solana-email.js')).createCircleGasStationEvmChallenge(p),
+ inspect:async(p:Wallet&{challengeId:string})=>(await import('../circle-solana-email.js')).readCircleEvmChallenge(p),
+ verify:async(p:Parameters<typeof verifyBaseDeposit>[0])=>{
+  const url=process.env.PRIVATE_RPC_URL?.trim()
+  if(!url?.startsWith('https://'))throw Error('Base RPC unavailable')
+  return verifyBaseDeposit(p,createPublicClient({transport:http(url,{retryCount:0,timeout:4500})}))
+ }
+}
+function check(v:unknown):asserts v{if(!v)throw Error('Recheck deposit')}
+const validId=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v)
+const recipient=()=>evmGasRecipient({feeRoutingVersion:2}).toLowerCase()
+export function depositService(overrides:Partial<typeof defaults>={}){
+ const d={...defaults,...overrides}
+ let init:Promise<unknown>|undefined
+ async function sql(text:string,args:unknown[]=[]){
+  init??=d.query(`CREATE TABLE IF NOT EXISTS pocket_gateway_deposit_v1(
+   id uuid PRIMARY KEY, owner text NOT NULL, wallet text NOT NULL, wallet_id text NOT NULL,
+   credit text NOT NULL,fee text NOT NULL,recipient text NOT NULL,expires timestamptz NOT NULL,
+   state text NOT NULL, active_wallet text UNIQUE,active_owner text UNIQUE,challenge text UNIQUE,hash text UNIQUE,
+   due timestamptz, created timestamptz NOT NULL DEFAULT now(),
+   CHECK ((state IN ('creating','approval','settling') AND active_owner IS NOT NULL AND active_owner=owner AND active_wallet IS NOT NULL AND active_wallet=wallet)
+    OR (state IN ('review','completed','cancelled','expired','failed') AND active_owner IS NULL AND active_wallet IS NULL))
+  )`).catch(e=>{init=undefined;throw e})
+  await init
+  return (await d.query(text,args)).rows
+ }
+ async function current(owner:string){
+  const [row]=await sql('SELECT id,state FROM pocket_gateway_deposit_v1 WHERE active_owner=$1',[owner])
+  return row?{id:row.id,state:row.state}:null
+ }
+ async function settle(id:string){
+  const [row]=await sql(`UPDATE pocket_gateway_deposit_v1 SET due=now()+interval '45 seconds'
+   WHERE id=$1 AND state='settling' AND due<=now() RETURNING *`,[id])
+  if(!row)return
+  if(await d.verify({wallet:row.wallet,credit:row.credit,fee:row.fee,recipient:row.recipient,hash:row.hash as Hex})){
+   await sql(`UPDATE pocket_gateway_deposit_v1 SET state='completed',active_owner=NULL,active_wallet=NULL,due=NULL
+    WHERE id=$1 AND state='settling' AND hash=$2`,[id,row.hash])
+  }
+ }
+ async function drain(){
+  await sql("DELETE FROM pocket_gateway_deposit_v1 WHERE state='review' AND expires<now()-interval '1 day'")
+  const rows=await sql("SELECT id FROM pocket_gateway_deposit_v1 WHERE state='settling' AND due<=now() ORDER BY due LIMIT 3")
+  const results=await Promise.allSettled(rows.map(r=>settle(r.id)))
+  if(results.some(r=>r.status==='rejected'))throw Error('Deposit reconciliation deferred')
+ }
+ async function handle(owner:string,b:Record<string,unknown>){
+  if(owner&&b?.action==='deposit-active'&&Object.keys(b).length===1)return await current(owner)??{state:'idle'}
+  check(owner&&b&&typeof b.userToken==='string'&&b.userToken.trim()&&b.userToken.length<=8000)
+  const {action,userToken}=b
+  const link=await d.read(circleLinkKey(owner,'base','payment'))
+  check(link&&link.privyUserId===owner&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'&&link.circleWalletId)
+  const wallet=link.circleWalletAddress.toLowerCase()
+  const input:Wallet={chain:'base',walletId:link.circleWalletId,walletAddress:wallet,userToken}
+  const read=async()=>link
+  if(action==='deposit-review'){
+   check(typeof b.credit==='string'&&Object.keys(b).length===3)
+   const pending=await current(owner)
+   if(pending)return pending
+   const start=Date.now()
+   const q=await d.quote(owner,b.credit,userToken,{read})
+   if(q.code)return {state:q.code}
+   const expires=start+q.validMs
+   check(expires>Date.now())
+   const id=randomUUID()
+   await sql(`INSERT INTO pocket_gateway_deposit_v1(id,owner,wallet,wallet_id,credit,fee,recipient,expires,state)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,to_timestamp($8::double precision/1000),'review')`,
+    [id,owner,wallet,input.walletId,q.credit,q.fee,recipient(),expires])
+   return {state:'review',id,credit:q.credit,fee:q.fee,debit:q.debit,validMs:expires-Date.now()}
+  }
+  const id=b.id
+  check(validId(id)&&['deposit-confirm','deposit-status'].includes(String(action)))
+  const get=async()=>{
+   const [row]=await sql('SELECT * FROM pocket_gateway_deposit_v1 WHERE id=$1 AND owner=$2 AND wallet=$3 AND wallet_id=$4',[id,owner,wallet,input.walletId])
+   check(row)
+   return row
+  }
+  const row=await get()
+  if(action==='deposit-confirm'&&row.state==='review'){
+   check(typeof b.approval==='string'&&Object.keys(b).length===4)
+   if(new Date(row.expires).getTime()<=Date.now())return {state:'expired',id}
+   const q=await d.quote(owner,row.credit,userToken,{read:d.read})
+   const latest=await d.read(circleLinkKey(owner,'base','payment'))
+   if(q.code||q.fee!==row.fee||q.credit!==row.credit||recipient()!==row.recipient||
+    latest?.circleWalletId!==input.walletId||latest?.circleWalletAddress.toLowerCase()!==wallet)return {state:'expired',id}
+   const callData=depositBatch(BigInt(row.credit),BigInt(row.fee))
+   if(!await d.authorize(b.approval,owner))return {state:'unauthorized',id}
+   // Commit the exclusive marker before requesting a Circle challenge. Never retry an ambiguous dispatch.
+   const [lock]=await sql(`UPDATE pocket_gateway_deposit_v1 SET state='creating',active_wallet=wallet,active_owner=owner
+    WHERE id=$1 AND state='review' AND expires>clock_timestamp() RETURNING id`,[id])
+   if(!lock){
+    const latestState=(await get()).state
+    return {state:latestState==='review'?'expired':latestState,id}
+   }
+   const challenge=await d.create({...input,callData,refId:'gateway:'+id,idempotencyKey:id})
+   check(typeof challenge.challengeId==='string'&&/^[a-zA-Z0-9_-]{1,256}$/.test(challenge.challengeId))
+   await sql("UPDATE pocket_gateway_deposit_v1 SET state='approval',challenge=$2 WHERE id=$1 AND state='creating'",[id,challenge.challengeId])
+   return {id,state:'approval',challengeId:challenge.challengeId}
+  }
+  if(action==='deposit-status'&&row.state==='approval'){
+   const observed=await d.inspect({...input,challengeId:row.challenge})
+   if(observed.status==='failed'&&'notSubmitted' in observed&&observed.notSubmitted){
+    const outcome=observed.approvalOutcome==='cancelled'?'cancelled':observed.approvalOutcome==='expired'?'expired':'failed'
+    await sql("UPDATE pocket_gateway_deposit_v1 SET state=$2,active_owner=NULL,active_wallet=NULL WHERE id=$1 AND state='approval'",[id,outcome])
+   }else if('txHash' in observed&&typeof observed.txHash==='string'&&/^0x[a-f0-9]{64}$/i.test(observed.txHash)){
+    await sql("UPDATE pocket_gateway_deposit_v1 SET state='settling',hash=$2,due=now() WHERE id=$1 AND state='approval'",[id,observed.txHash.toLowerCase()])
+   }
+  }
+  if(action==='deposit-status')await settle(id)
+  const final=(await get()).state
+  return {id,state:final==='review'?'expired':final}
+ }
+ return {handle,drain}
+}
+export const baseDeposits=depositService()
