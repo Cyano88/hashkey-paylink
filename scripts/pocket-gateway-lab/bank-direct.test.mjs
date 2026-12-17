@@ -30,6 +30,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  const {PGlite}=await import(process.env.POCKET_PGLITE)
  const db=new PGlite()
  try{
+ let fee=70576,signedFee
  let permit=false,pin=false,posts=0,digest,spec
  const journal=multiJournal((q,a)=>db.query(q,a))
  const state=structuredClone({execution,order})
@@ -44,9 +45,9 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   request:async(url,o)=>{
     const b=JSON.parse(o.body)
     if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'1'}))})
-    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:'0.07',perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
-      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:'70000'}}))})
-    posts++;spec=b[0].burnIntent.spec;throw Error('lost reply')
+    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:(fee/1e6).toFixed(6),perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
+      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:String(fee)}}))})
+    posts++;signedFee=b[0].burnIntent.maxFee;spec=b[0].burnIntent.spec;throw Error('lost reply')
   }})
  await assert.rejects(svc.review())
  permit=true
@@ -57,7 +58,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   const mobile={...q,...q.legs[0]}
   const chain=domain===6?'base':'arc',address=domain===6?payer:arc
   const session={chain,wallet:{address,accountType:'SCA',blockchain:chain.toUpperCase()}}
-  const terms={source:chain,payment:q.payment,arc:address,base:recipient,credit:400000n,maxDebit:470000n,estimatedFee:70000n}
+  const terms={source:chain,payment:q.payment,arc:address,base:recipient,credit:400000n,maxDebit:471000n,estimatedFee:70576n}
   let signed=0
   const run=t=>approveGatewayFunding(mobile,t,session,async id=>id,async({memo})=>{
    assert.match(memo,/Bank payment from Pocket Cash/)
@@ -69,10 +70,13 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   assert.equal(await run(terms),q.payment)
   assert.equal(signed,1)
  }
- assert.equal(q.maxDebit,'470000')
+ assert.equal(q.maxDebit,'471000')
  const submit=()=>svc.confirm(q.token,'0xab')
  await assert.rejects(submit())
  pin=true
+ fee=71001
+ await assert.rejects(submit())
+ fee=domain===26?70579:70573
  state.execution.metadata.beneficiaryFingerprint='other'
  await assert.rejects(submit())
  state.execution.metadata.beneficiaryFingerprint='f'
@@ -80,6 +84,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  await Promise.all([submit(),submit()])
  await submit()
  assert.equal(posts,1)
+ assert.equal(signedFee,'71000')
  assert.equal(spec.destinationRecipient,padHex(recipient))
  assert.equal(String(spec.value),'400000')
  assert.equal((await svc.status()).state,'checking')

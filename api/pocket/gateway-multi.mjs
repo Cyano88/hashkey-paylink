@@ -10,9 +10,10 @@ import {checkGatewaySignature} from './gateway-arc-signature.mjs'
 
 function check(ok){if(!ok)throw Error('Review this payment again')}
 // Six-decimal USDC units. The fee is added to the full Paycrest deposit.
+const bankDebitLimit=1050000n
 export function withinBankPilotLimits(quote){
  const credit=BigInt(quote.credit),debit=BigInt(quote.maxDebit)
- return credit>0n&&credit<=1000000n&&debit>=credit&&debit<=1050000n&&debit-credit<=70000n
+ return credit>0n&&credit<=1000000n&&debit>=credit&&debit<=bankDebitLimit
 }
 const chains={26:'arc',6:'base',5:'solana'}
 function signing(intent){
@@ -34,7 +35,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
  bankPayment=false,sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
  check((sourceDomain===6||sourceDomain===26)&&sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
  const mac=body=>createHmac('sha256',secret).update((bankPayment?'pocket-bank-direct-v1.':sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
- async function context(owner,payment){
+ async function context(owner,payment,review=false){
   check(owner===pilotOwner&&typeof payment==='string'&&payment)
   const links={}
   const [quote,{sources:all,base}]=await Promise.all([readPayment(owner,payment),linkedSources(owner,async key=>{
@@ -49,13 +50,13 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   const selected=sources.find(s=>s.domain===sourceDomain)
   check(selected)
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
-  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,bankPayment&&review?bankDebitLimit:undefined):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
   return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
  }
  async function prepare(owner,payment){
-  const {binding,estimate}=await context(owner,payment)
+  const {binding,estimate}=await context(owner,payment,true)
   const {intents,estimatedFee,maxDebit,credit}=estimate
   const expiresAt=Math.min(binding.expires,now()+60000)
   check(expiresAt>now())
@@ -83,15 +84,15 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   return journal.start({owner,payment,sources:binding.sources,review:async()=>{
    const {binding:fresh,estimate,links}=await context(owner,payment)
    if(bankPayment)check(withinBankPilotLimits(estimate))
-   check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length&&BigInt(estimate.estimatedFee)<=BigInt(estimatedFee))
+   check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length&&(bankPayment||BigInt(estimate.estimatedFee)<=BigInt(estimatedFee)))
    check(await clients.base.getChainId()===8453)
    const cursor=await clients.base.getBlockNumber({cacheTime:0})
    check(typeof cursor==='bigint'&&cursor>0n)
    const proofs=await Promise.all(batch.map(async({burnIntent:intent,signature},i)=>{
     const {spec:s}=intent,domain=s.sourceDomain,chain=chains[domain],link=links[chain]
     const current=estimate.intents[i]
-    // Re-price the exact allocation. A changed fee, source or amount needs a new review.
-    check(isDeepStrictEqual({...current.spec,salt:s.salt},s)&&current.maxFee===intent.maxFee)
+    // A bank quote may move within the signed ceiling. Submit the original signed intent.
+    check(isDeepStrictEqual({...current.spec,salt:s.salt},s)&&(bankPayment?BigInt(current.maxFee)<=BigInt(intent.maxFee):current.maxFee===intent.maxFee))
     const wallet=await readWallet(owner,link.circleWalletId)
     const client=clients[chain]
     let height
