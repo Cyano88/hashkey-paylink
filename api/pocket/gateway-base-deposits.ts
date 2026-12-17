@@ -103,7 +103,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    return row
   }
   const row=await get()
-  if(action==='deposit-confirm'&&row.state==='review'){
+  if(action==='deposit-confirm'&&b.resume!==true&&row.state==='review'){
    check(typeof b.approval==='string'&&Object.keys(b).length===4)
    if(new Date(row.expires).getTime()<=Date.now())return {state:'expired',id}
    if(row.fixed_debit){
@@ -130,8 +130,17 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    await sql("UPDATE pocket_gateway_deposit_v1 SET state='approval',challenge=$2 WHERE id=$1 AND state='creating'",[id,challenge.challengeId])
    return {id,state:'approval',challengeId:challenge.challengeId}
   }
-  if(action==='deposit-status'&&row.state==='approval'){
+  const resume=action==='deposit-confirm'&&b.resume===true
+  if((action==='deposit-status'||resume)&&row.state==='approval'){
    const observed=await d.inspect({...input,challengeId:row.challenge})
+   if(observed.status==='awaiting_approval'&&chain==='arc'&&row.fixed_debit){
+    const latest=await get()
+    if(latest.state==='approval'&&latest.challenge===row.challenge){
+     if(!resume)return {id,state:'approval',unsigned:{credit:row.credit,fee:row.fee}}
+     check(typeof b.approval==='string'&&await d.authorize(b.approval,owner))
+     return {id,state:'approval',challengeId:row.challenge}
+    }
+   }
    if(observed.status==='failed'&&'notSubmitted' in observed&&observed.notSubmitted){
     const outcome=observed.approvalOutcome==='cancelled'?'cancelled':observed.approvalOutcome==='expired'?'expired':'failed'
     await sql("UPDATE pocket_gateway_deposit_v1 SET state=$2,active_owner=NULL,active_wallet=NULL WHERE id=$1 AND state='approval'",[id,outcome])

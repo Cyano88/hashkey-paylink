@@ -52,6 +52,13 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
   assert.equal((await submit()).state,'expired')
   available=502000n
   assert.equal((await submit()).state,'approval')
+  state={status:'awaiting_approval'}
+  assert.deepEqual((await run('status',{id:q.id})).unsigned,{credit:'500000',fee:'2000'})
+  await assert.rejects(run('confirm',{id:q.id,approval:'invalid',resume:true}))
+  assert.equal((await run('confirm',{id:q.id,approval:'valid',resume:true})).challengeId,'fixed-challenge')
+  state={status:'pending'}
+  assert.equal((await run('status',{id:q.id})).unsigned,undefined)
+  assert.equal((await run('confirm',{id:q.id,approval:'valid',resume:true})).challengeId,undefined)
   assert.equal(estimates,2);assert.equal(sends,1)
   state={status:'failed',notSubmitted:true,approvalOutcome:'cancelled'}
   assert.equal((await run('status',{id:q.id})).state,'cancelled')
