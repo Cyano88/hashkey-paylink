@@ -44,8 +44,8 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   request:async(url,o)=>{
     const b=JSON.parse(o.body)
     if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'1'}))})
-    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:'0.001',perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
-      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:'1000'}}))})
+    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:'0.07',perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
+      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:'70000'}}))})
     posts++;spec=b[0].burnIntent.spec;throw Error('lost reply')
   }})
  await assert.rejects(svc.review())
@@ -57,7 +57,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   const mobile={...q,...q.legs[0]}
   const chain=domain===6?'base':'arc',address=domain===6?payer:arc
   const session={chain,wallet:{address,accountType:'SCA',blockchain:chain.toUpperCase()}}
-  const terms={source:chain,payment:q.payment,arc:address,base:recipient,credit:400000n,maxDebit:401000n,estimatedFee:1000n}
+  const terms={source:chain,payment:q.payment,arc:address,base:recipient,credit:400000n,maxDebit:470000n,estimatedFee:70000n}
   let signed=0
   const run=t=>approveGatewayFunding(mobile,t,session,async id=>id,async({memo})=>{
    assert.match(memo,/Bank payment from Pocket Cash/)
@@ -69,7 +69,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   assert.equal(await run(terms),q.payment)
   assert.equal(signed,1)
  }
- assert.equal(q.maxDebit,'401000')
+ assert.equal(q.maxDebit,'470000')
  const submit=()=>svc.confirm(q.token,'0xab')
  await assert.rejects(submit())
  pin=true

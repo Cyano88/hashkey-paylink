@@ -27,6 +27,15 @@ test('Pixel review uses the same lower-case recipient as the signed Gateway dest
  assert.throws(()=>review(refund))
  assert.equal(orderWithChecksum.receive_address,mixed)
 })
+test('bank review caps the network fee independently of the total debit',()=>{
+ const review=(credit,maximum)=>bankReviewResponse(order,{metadata:{bankPrincipal:'500000'}},'arc',{
+  credit,maxDebit:maximum,legs:[{data:{message:{spec:{destinationRecipient:padHex(receive,{size:32})}}}}]
+ })
+ for(const maximum of ['749556','756056','764347'])assert.equal(review('694347',maximum).maxDebit,maximum)
+ assert.throws(()=>review('694347','764348'))
+ assert.doesNotThrow(()=>review('980000','1050000'))
+ assert.throws(()=>review('980001','1050001'))
+})
 test('ordinary accounts cannot create or sign pilot orders',async()=>{
  process.env.POCKET_BANK_GATEWAY_PILOT_OWNER='pilot-fixture'
  assert(!pilotOwner('pilot-fixture'))

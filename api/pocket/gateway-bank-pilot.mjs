@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {parseUnits,isAddress,padHex} from 'viem'
 import {directBankGateway} from './gateway-bank-direct.mjs'
+import {withinBankPilotLimits} from './gateway-multi.mjs'
 import {cashReviewKey} from './gateway-send.js'
 import {readCircleLink} from '../privy-circle-link.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
@@ -57,7 +58,7 @@ async function service(owner,id,chain,body){
  })
 }
 export function bankReviewResponse(order,execution,chain,q){
-  check(q.legs.length===1&&BigInt(q.maxDebit)<=1050000n&&BigInt(q.maxDebit)-BigInt(q.credit)<=50000n)
+  check(q.legs.length===1&&withinBankPilotLimits(q))
   const {data,digest}=q.legs[0]
   check(isAddress(order.receive_address))
   const recipient=order.receive_address.toLowerCase()
