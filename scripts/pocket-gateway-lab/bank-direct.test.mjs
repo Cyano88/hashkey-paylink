@@ -94,6 +94,29 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  data:encodeAbiParameters(['uint32','bytes32','bytes32','uint256'].map(type=>({type})),[domain,spec.sourceDepositor,spec.sourceSigner,400000n])}
  const mint={...log,address:'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',logIndex:0,
   topics:[keccak256(toHex('Transfer(address,address,uint256)')),padHex('0x00'),spec.destinationRecipient],data:toHex(400000n,{size:32})}
+ let detail={id:'p',status:'pending'},mintLogs=[mint,log],head=120n
+ const quick=directBankGateway('u','bank',domain,{journal,secret:randomBytes(32),request:async()=>{throw Error('no send')},
+  readOwned:async()=>state,readProviderDetail:async()=>detail,
+  clients:{base:{...client,getBlock:async p=>({number:head,hash:blockHash}),getLogs:async p=>p.toBlock>=110n?[log]:[],
+    getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:mintLogs})}}})
+ assert.equal(await quick.paidBeforeFinality(),null)
+ detail={id:'other',status:'settled'}
+ assert.equal(await quick.paidBeforeFinality(),null)
+ detail={id:'p',status:'settled'}
+ head=111n
+ assert.equal(await quick.paidBeforeFinality(),null)
+ head=112n
+ mintLogs=[log]
+ await assert.rejects(quick.paidBeforeFinality())
+ mintLogs=[{...mint,data:toHex(399999n,{size:32})},log]
+ await assert.rejects(quick.paidBeforeFinality())
+ mintLogs=[mint,log]
+ state.execution.metadata.beneficiaryFingerprint='changed'
+ await assert.rejects(quick.paidBeforeFinality())
+ state.execution.metadata.beneficiaryFingerprint='f'
+ assert.equal((await quick.paidBeforeFinality()).tx,hash)
+ assert.equal((await svc.status()).state,'checking')
+ assert.equal(posts,1)
  const result=await journal.drain({...client,getBlock:async()=>({number:120n,hash:blockHash}),getLogs:async()=>[log],
   getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:[mint,log]})})
  assert.equal(result.funded,1)

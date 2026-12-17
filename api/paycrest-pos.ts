@@ -674,6 +674,15 @@ export async function readPaycrestOrderSnapshot(providerOrderId:string):Promise<
   return data
 }
 
+// Persist provider settlement for Activity. Gateway finality separately owns funding_tx_hash.
+export async function recordGatewayBankSettlement(id:string,detail:{id:string;status:string},tx:string) {
+  const order=await getPaycrestPosOrder(id)
+  if(!order||order.source!=='bank-withdraw'||order.paycrest_order_id!==detail.id||detail.status!=='settled'||
+    !/^0x[a-f0-9]{64}$/.test(tx)||(order.funding_tx_hash&&order.funding_tx_hash!==tx))throw Error('Bank settlement mismatch')
+  const saved=order.status==='settled'&&order.tx_hash===tx?order:await persistPaycrestOrder({...order,status:'settled',tx_hash:tx,updated_at:new Date().toISOString()})
+  if(saved.paycrest_order_id!==detail.id||saved.tx_hash!==tx||saved.status!=='settled')throw Error('Bank settlement changed')
+}
+
 export async function refreshPaycrestOrderStatus(id: string) {
   const record = await getPaycrestPosOrder(id)
   if (!record) return null

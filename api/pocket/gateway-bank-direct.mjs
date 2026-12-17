@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {isAddress,parseUnits,zeroAddress} from 'viem'
 import {verifyBankReturn} from './gateway-bank-refund.mjs'
+import {observedBankMint} from './gateway-delivery.mjs'
 import {multiAuthorization} from './gateway-multi.mjs'
 
 function check(value){if(!value)throw Error('Bank transfer needs a new review')}
@@ -74,6 +75,24 @@ export function directBankGateway(owner,id,domain,deps){
    const result=await service.confirm(owner,payment,token,[{domain,signature}])
    check(result.state==='checking'||result.state==='funded')
    return {state:'checking'}
+  },
+  async paidBeforeFinality(){
+   const proof=await gateway.journal.bankProof(owner,payment)
+   if(!proof)return null
+   const {execution,order}=await readOwned(owner,id)
+   const a=order.raw?.providerAccount
+   const deadline=Math.min(Date.parse(order.valid_until),Date.parse(a?.validUntil))-120000
+   const recipient=wallet(order.receive_address)
+   check(execution.ownerId===owner&&execution.resourceId===id&&execution.metadata.funding==='gateway-direct'&&
+    execution.providerReference===order.paycrest_order_id&&order.intent_id===id&&order.source_network==='base'&&
+    order.source_token==='USDC'&&proof.recipient===recipient&&proof.units===units(order.amount_usdc)&&
+    proof.bankRevision===orderRevision(owner,id,execution,order,recipient,wallet(order.refund_address),proof.units,deadline))
+   const detail=await readProviderDetail(order.paycrest_order_id)
+   if(detail?.id!==order.paycrest_order_id||detail.status!=='settled')return null
+   const {tx}=await observedBankMint(proof,gateway.clients.base)
+   if(!tx)return null
+   check(!order.funding_tx_hash||order.funding_tx_hash===tx)
+   return {tx,detail}
   },
   async status(){
    const row=await gateway.journal.lookup(owner,payment)

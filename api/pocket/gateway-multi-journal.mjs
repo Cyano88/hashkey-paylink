@@ -24,6 +24,12 @@ export function multiJournal(query){
   if(row.owner!==owner)throw Error('Payment mismatch')
   return row.transactions?{state:'funded',transactions:row.transactions,...(row.revision?{revision:row.revision}:{}),next:'refresh-payment-review'}:{state:'checking'}
  }
+ // Only expose a dispatched bank proof to the internal settlement reader.
+ async function bankProof(owner,payment){
+  if(!payment.startsWith('bank-direct:'))throw Error('Invalid payment')
+  const [row]=await sql("SELECT proofs FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment=$2 AND dispatched IS NOT NULL AND transactions IS NULL",[owner,payment])
+  return row?.proofs?.length===1?row.proofs[0]:null
+ }
  async function start({owner,payment,sources,review,submit}){
   // One dispatch per pilot owner, even after settlement or a lost HTTP response.
   if(payment.startsWith('bank-direct:'))await sql("CREATE UNIQUE INDEX IF NOT EXISTS pocket_bank_gateway_pilot_once ON pocket_gateway_multi_v1(owner) WHERE payment LIKE 'bank-direct:%'")
@@ -82,5 +88,5 @@ export function multiJournal(query){
   const rows=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment LIKE 'bank-direct:%' AND (dispatched IS NOT NULL OR expires>now()) LIMIT 1",[owner])
   return !!rows.length
  }
- return {lookup,start,drain,activeSend,bankUsed}
+ return {lookup,start,drain,activeSend,bankUsed,bankProof}
 }

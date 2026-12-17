@@ -7,7 +7,7 @@ import {readCircleLink} from '../privy-circle-link.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 import {readCircleUserWallet} from '../circle-solana-email.js'
 import {reservePocketBankAllowance} from './transfer-allowance.js'
-import {getPaycrestPosOrder,readPaycrestOrderSnapshot,markPaycrestPosPayment} from '../paycrest-pos.js'
+import {getPaycrestPosOrder,readPaycrestOrderSnapshot,recordGatewayBankSettlement,markPaycrestPosPayment} from '../paycrest-pos.js'
 import {paymentExecutionRepository as executions} from './payment-execution-intents.js'
 import {bankGatewayRuntime} from './gateway-review.js'
 
@@ -80,9 +80,28 @@ export async function directAction(owner,body){
  check(body.action==='cashConfirm'&&body.userToken&&body.approval&&body.signature&&body.token)
  return svc.confirm(body.token,body.signature)
 }
-export async function reconcileDirect(owner,id){
- const svc=await service(owner,id,'base',{})
- const {execution,order}=await owned(owner,id)
+function paidReceipt(id,execution,order,txHash){
+  return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
+   txHash,amount:order.amount_usdc,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
+   accountName:order.bank_account_name,providerReference:id,ts:execution.createdAt}}
+}
+
+// Coalesce simultaneous app and worker polls. No cached response can sign or submit.
+const checks=new Map()
+export function reconcileDirect(owner,id){
+ const key=JSON.stringify([owner,id])
+ if(checks.has(key))return checks.get(key)
+ const pending=readStatus(owner,id).finally(()=>setTimeout(()=>checks.delete(key),2000).unref())
+ checks.set(key,pending)
+ return pending
+}
+async function readStatus(owner,id){
+ const snapshot=await owned(owner,id)
+ const {execution,order}=snapshot
+ const svc=directBankGateway(owner,id,6,{
+  ...bankGatewayRuntime(),secret:await cashReviewKey(),request:fetch,
+  readOwned:async()=>snapshot,readProviderDetail:readPaycrestOrderSnapshot
+ })
  const r=await svc.status()
  if(r.state==='unsubmitted'){
   if(Date.parse(order.valid_until)<=Date.now()&&execution.state==='authorized')await executions.update({ownerId:owner,intentId:execution.id,state:'expired',expectedState:'authorized'})
@@ -91,7 +110,12 @@ export async function reconcileDirect(owner,id){
  if(r.mintHash&&!order.funding_tx_hash){
   await markPaycrestPosPayment({id,txHash:r.mintHash,payerWallet:order.payer_wallet})
  }
- if(r.state==='checking')return {state:'checking'}
+ if(r.state==='checking'){
+  const paid=await svc.paidBeforeFinality()
+  if(!paid)return {state:'checking'}
+  await recordGatewayBankSettlement(id,paid.detail,paid.tx)
+  return paidReceipt(id,execution,order,paid.tx)
+ }
  const current=await readPaycrestOrderSnapshot(order.paycrest_order_id)
  if(!current?.status)return {state:'checking'}
  const result=await directBankGateway(owner,id,6,{
@@ -102,12 +126,13 @@ export async function reconcileDirect(owner,id){
  let e=execution
  const update=async(state,extra={})=>{e=await executions.update({ownerId:owner,intentId:e.id,expectedState:e.state,state,...extra})}
  if(e.state==='authorized'&&(r.mintHash||order.funding_tx_hash))await update('submitted',{transactionHash:r.mintHash||order.funding_tx_hash})
- if(result.state==='settled'&&e.state==='submitted')await update('completed')
+ if(result.state==='settled'&&['submitted','completed'].includes(e.state)){
+  await recordGatewayBankSettlement(id,current,e.transactionHash)
+  if(e.state==='submitted')await update('completed')
+ }
  if(result.state==='refunded'&&['authorized','submitted','processing'].includes(e.state))await update('failed',{failureCode:'PROVIDER_REFUNDED',metadata:{bankReturn:result.transaction}})
  if(result.state==='settled'&&e.state==='completed'){
-  return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
-   txHash:e.transactionHash,amount:order.amount_usdc,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
-   accountName:order.bank_account_name,providerReference:id,ts:execution.createdAt}}
+  return paidReceipt(id,execution,order,e.transactionHash)
  }
  return {state:result.state==='settled'?'checking':result.state,amountReturned:result.amountReturned}
 }

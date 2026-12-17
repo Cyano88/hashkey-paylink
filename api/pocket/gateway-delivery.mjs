@@ -23,8 +23,19 @@ function matches(log,row){
 }
 
 export async function scanDelivery(row,base){
+  return scanAt(row,base,'finalized')
+}
+
+// For an independently settled bank payout only. Never use this to unlock Gateway funds.
+export async function observedBankMint(row,base){
+  check(row.bankRevision&&[6,26].includes(row.domain)&&row.minter==='0x2222222d7164433c4c09b0b0d809a9b52c04c205'&&
+    row.token==='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'&&/^0x[a-f0-9]{64}$/.test(row.hash))
+  return scanAt(row,base,'latest')
+}
+async function scanAt(row,base,blockTag){
   check(await base.getChainId()===8453)
-  const {number}=await base.getBlock({blockTag:'finalized'})
+  const head=await base.getBlock({blockTag})
+  const number=blockTag==='latest'?head.number-2n:head.number
   const fromBlock=BigInt(row.cursor)
   if(typeof number!=='bigint'||number<fromBlock)return {}
   const toBlock=number<fromBlock+499n?number:fromBlock+499n
