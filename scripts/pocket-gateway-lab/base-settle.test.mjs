@@ -91,6 +91,14 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  const restart=depositService(deps)
  await query("UPDATE pocket_gateway_deposit_v1 SET due=now() WHERE state='settling'")
  verified=true;await restart.drain()
+ const history=await restart.cashHistory('me')
+ assert.equal(history.length,chain==='arc'?1:0)
+ assert.deepEqual(await restart.cashHistory('other'),[])
+ if(chain==='arc'){
+  assert.equal(history[0].cashReceivedAmount,'0.5');assert.equal(history[0].amount,'0.502')
+  assert.equal(history[0].feeAmount,'0.002');assert.equal(history[0].txHash,hash)
+  assert.ok((await import('../../src/pocket/lib/pocketSchemas.ts')).isPocketActivityRow(history[0]))
+ }
  const events=await restart.cashEvents('me')
  assert.equal(events.length,chain==='arc'?1:0)
  if(chain==='arc'){assert.equal(events[0].credit,'500000');assert.ok(Number(events[0].credited_ms)>0)}

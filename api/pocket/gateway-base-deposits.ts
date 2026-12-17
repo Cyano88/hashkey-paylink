@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {createPublicClient,http,type Hex} from 'viem'
+import {createPublicClient,formatUnits,http,type Hex} from 'viem'
 import {queryDurablePostgres} from '../render-durable-store.js'
 import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
@@ -34,7 +34,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    due timestamptz, created timestamptz NOT NULL DEFAULT now(),
    CHECK ((state IN ('creating','approval','settling') AND active_owner IS NOT NULL AND active_owner=owner AND active_wallet IS NOT NULL AND active_wallet=wallet)
     OR (state IN ('review','completed','cancelled','expired','failed') AND active_owner IS NULL AND active_wallet IS NULL))
-  )`).then(()=>d.query("ALTER TABLE pocket_gateway_deposit_v1 ADD COLUMN IF NOT EXISTS source_chain text NOT NULL DEFAULT 'base' CHECK(source_chain IN ('base','arc')), ADD COLUMN IF NOT EXISTS settlement_checks integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS credited_at timestamptz, ADD COLUMN IF NOT EXISTS fixed_debit boolean NOT NULL DEFAULT false")).catch(e=>{init=undefined;throw e})
+  )`).then(()=>d.query("ALTER TABLE pocket_gateway_deposit_v1 ADD COLUMN IF NOT EXISTS source_chain text NOT NULL DEFAULT 'base' CHECK(source_chain IN ('base','arc')), ADD COLUMN IF NOT EXISTS settlement_checks integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS credited_at timestamptz, ADD COLUMN IF NOT EXISTS fixed_debit boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS funding_ref text")).catch(e=>{init=undefined;throw e})
   await init
   return (await d.query(text,args)).rows
  }
@@ -80,7 +80,9 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   if(action==='deposit-review'){
    const fixed=chain==='arc'&&typeof b.budget==='string'
    const units=fixed?b.budget:b.credit
-   check(typeof units==='string'&&/^[1-9][0-9]{0,15}$/.test(units)&&BigInt(units)<=BigInt(Number.MAX_SAFE_INTEGER)&&Object.keys(b).length===3)
+   const ref=b.fundingRef
+   if(ref!==undefined)check(fixed&&typeof ref==='string'&&/^(?:0x[0-9a-fA-F]{64}|[a-zA-Z0-9_-]{1,128})$/.test(ref))
+   check(typeof units==='string'&&/^[1-9][0-9]{0,15}$/.test(units)&&BigInt(units)<=BigInt(Number.MAX_SAFE_INTEGER)&&Object.keys(b).length===(ref===undefined?3:4))
    const pending=await current(owner)
    if(pending){check((pending.chain??'base')===chain);return pending}
    const start=Date.now()
@@ -90,9 +92,9 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    const expires=fixed?Math.min(start+30000,Date.now()+q.validMs):start+q.validMs
    check(expires>Date.now())
    const id=randomUUID()
-   await sql(`INSERT INTO pocket_gateway_deposit_v1(id,owner,wallet,wallet_id,credit,fee,recipient,expires,state,source_chain,fixed_debit)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,to_timestamp($8::double precision/1000),'review',$9,$10)`,
-    [id,owner,wallet,input.walletId,q.credit,q.fee,recipient(),expires,chain,fixed])
+   await sql(`INSERT INTO pocket_gateway_deposit_v1(id,owner,wallet,wallet_id,credit,fee,recipient,expires,state,source_chain,fixed_debit,funding_ref)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,to_timestamp($8::double precision/1000),'review',$9,$10,$11)`,
+    [id,owner,wallet,input.walletId,q.credit,q.fee,recipient(),expires,chain,fixed,ref??null])
    return {state:'review',id,credit:q.credit,fee:q.fee,debit:q.debit,validMs:expires-(fixed?start:Date.now())}
   }
   const id=b.id
@@ -160,6 +162,17 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    FROM pocket_gateway_deposit_v1 WHERE owner=$1 AND source_chain='arc' AND hash IS NOT NULL
    AND (state='settling' OR (state='completed' AND credited_at>=now()-interval '24 hours'))`,[owner])
  }
- return {handle,drain,cashEvents}
+ async function cashHistory(owner:string){
+  const rows=await sql("SELECT id,hash,credit,fee,funding_ref,extract(epoch FROM coalesce(credited_at,created))*1000 AS ts FROM pocket_gateway_deposit_v1 WHERE owner=$1 AND source_chain='arc' AND state='completed' AND hash IS NOT NULL ORDER BY coalesce(credited_at,created) DESC LIMIT 500",[owner])
+  return rows.flatMap(r=>{
+   if(typeof r.id!=='string'||typeof r.hash!=='string'||!/^0x[a-f0-9]{64}$/i.test(r.hash)||typeof r.credit!=='string'||typeof r.fee!=='string'||!/^\d+$/.test(r.credit)||!/^\d+$/.test(r.fee)||!Number.isFinite(Number(r.ts)))return []
+   const credit=formatUnits(BigInt(r.credit),6)
+   return [{eventId:'gateway:'+r.id,providerReference:r.id,txHash:r.hash,ts:Math.floor(Number(r.ts)),chain:'arc',source:'gateway-deposit',direction:'in' as const,
+    payer:'Pocket wallet',memo:'Added to cash balance',activityLabel:'Pocket Cash',paycrestStatus:'completed',destination:'arc',
+    assetSymbol:'USDC',destinationAsset:'USDC',amount:formatUnits(BigInt(r.credit)+BigInt(r.fee),6),cashFunding:true,cashReceivedAmount:credit,
+    receivedAmount:credit,feeAmount:formatUnits(BigInt(r.fee),6),feeAsset:'USDC',...(typeof r.funding_ref==='string'?{cashSourceRef:r.funding_ref}:{})}]
+  })
+ }
+ return {handle,drain,cashEvents,cashHistory}
 }
 export const baseDeposits=depositService()
