@@ -140,11 +140,14 @@ assert.equal(calls.filter(call => call.kind === 'create').length, 1)
 const unavailableHandler = createPocketBankWithdrawHandler({
   executions,
   verifyUser: async () => ({ userId: 'privy-user-1', email: 'ada@example.com' }),
-  authorizeBankAccount: async () => undefined,
+  authorizeBankAccount: async () => ({verification:{bank_code:'001',account_name:'ADA LOVELACE'}}),
   createBankReceive: async () => {
     throw Object.assign(new Error('no provider available for USDC to NGN conversion with amount 1 on base'), { status: 503 })
   },
 })
+const changedRecipient = await request(unavailableHandler, {...prepareBody,account_name:'OLD NAME'}, {authorization:'Bearer privy-token','idempotency-key':'pocket:bank-withdraw:changed-recipient'})
+assert.equal(changedRecipient.statusCode,409)
+assert.equal(changedRecipient.body.code,'recipient-changed')
 const unavailablePayout = await request(unavailableHandler, prepareBody, { authorization: 'Bearer privy-token', 'idempotency-key': 'pocket:bank-withdraw:test-request-0002' })
 assert.equal(unavailablePayout.statusCode, 503)
 assert.equal(unavailablePayout.body.error, 'This Naira amount is unavailable right now. Try another amount.')
@@ -152,7 +155,7 @@ assert.equal(unavailablePayout.body.error, 'This Naira amount is unavailable rig
 const disconnected = createPocketBankWithdrawHandler({
   executions,
   verifyUser: async () => ({ userId: 'privy-user-1', email: 'ada@example.com' }),
-  authorizeBankAccount: async () => undefined,
+  authorizeBankAccount: async () => ({verification:{bank_code:'001',account_name:'ADA LOVELACE'}}),
   createBankReceive: async () => { throw new Error('Connection terminated unexpectedly') },
 })
 const interrupted = await request(disconnected, prepareBody, { authorization: 'Bearer privy-token', 'idempotency-key': 'pocket:bank-withdraw:test-request-0003' })

@@ -331,7 +331,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) return res.status(400).json({ ok: false, error: 'Open your Base Circle wallet before withdrawing.' })
         if (!accountNumber || !text(req.body?.account_name) || !text(req.body?.bank_code)) return res.status(400).json({ ok: false, error: 'Enter a valid destination bank account.' })
         const review: BankReviewContext = { identity: { userId: identity.userId, email: identity.email ?? '' }, mark }
-        const [, replay] = await Promise.all([
+        const [beneficiary, replay] = await Promise.all([
           dependencies.authorizeBankAccount(req, {...req.body, currency, account_number: accountNumber}, undefined, review.identity),
           dependencies.executions.findByIdempotency(identity.userId, 'bank_payout', idempotencyKey)
         ])
@@ -358,6 +358,12 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
           return res.json({ ok: true, data: publicOrder(order, execution, route) })
         }
 
+        const fresh = beneficiary.verification
+        const nameKey = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase()
+        if ((fresh.bank_code && fresh.bank_code !== text(req.body.bank_code, 90)) ||
+            (!fresh.name_required && nameKey(fresh.account_name) !== nameKey(req.body.account_name))) {
+          return res.status(409).json({ ok: false, code: 'recipient-changed', error: 'Recipient changed. Verify again.' })
+        }
         const forwardedRequest = {
           ...req,
           headers: req.headers,

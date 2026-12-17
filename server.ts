@@ -382,7 +382,12 @@ app.all('/api/pocket/kyc', (req, res, next) => (['start', 'resume'].includes(req
 app.all('/api/pocket/pos',               strictLimiter, pocketPosHandler)
 app.all('/api/pocket/bank-receive',      strictLimiter, pocketBankReceiveHandler)
 app.all('/api/pocket/bank-receive/institutions', readLimiter, pocketBankInstitutionsHandler)
-app.all('/api/pocket/bank-receive/verify', strictLimiter, pocketBankVerifyHandler)
+const pocketBankLookupLimiter = rateLimit({ name: 'pocket-bank-lookup-ip', windowMs: 60_000, max: 60 })
+app.all('/api/pocket/bank-receive/verify', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.append('Access-Control-Expose-Headers', 'Retry-After')
+  next()
+}, pocketBankLookupLimiter, pocketBankVerifyHandler)
 app.all('/api/pocket/bank-send',          strictLimiter, pocketBankSendHandler)
 const pocketBankReadLimiter = rateLimit({ name: 'pocket-bank-read', windowMs: 60_000, max: 90 })
 const pocketBankWriteLimiter = rateLimit({ name: 'pocket-bank-write', windowMs: 60_000, max: 20 })

@@ -11,6 +11,7 @@ import {
 function responseRecorder() {
   return {
     statusCode: 200,
+    setHeader() {},
     body: undefined,
     status(code) { this.statusCode = code; return this },
     json(body) { this.body = body; return this },
