@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto'
+import {bankPilotAccount} from './gateway-bank-history.js'
 import {parseUnits,isAddress,padHex} from 'viem'
 import {directBankGateway} from './gateway-bank-direct.mjs'
 import {withinBankPilotLimits} from './gateway-multi.mjs'
@@ -15,7 +15,7 @@ function check(v){if(!v)throw Object.assign(Error('Pocket Cash bank transfer una
 // One account, for one day. Recovery remains available after the window closes.
 export function pilotOwner(owner){
  if(typeof owner!=='string'||!owner||Date.now()>=Date.parse('2026-12-18T11:30:00Z')||process.env.POCKET_BANK_GATEWAY_PILOT==='false')return false
- return createHash('sha256').update('pocket-bank-20261217-v1:'+owner).digest('hex')==='52c21a461f9f042fc98981cadb586dc3c2f4d63705709293b63d64637a0fb0a0'
+ return bankPilotAccount(owner)
 }
 export async function bankPilotAllowed(owner){
  if(!pilotOwner(owner))return false
@@ -82,7 +82,7 @@ export async function directAction(owner,body){
 }
 function paidReceipt(id,execution,order,txHash){
   return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
-   txHash,amount:order.amount_usdc,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
+   txHash,amount:order.amount_usdc,fiatCurrency:order.fiat_currency,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
    accountName:order.bank_account_name,providerReference:id,ts:execution.createdAt}}
 }
 

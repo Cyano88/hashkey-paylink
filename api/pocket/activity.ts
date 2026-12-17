@@ -32,6 +32,7 @@ import { createPocketBillsStore, PocketBillsStoreError, type PocketBillsIntent }
 import { readVtpassPhase0Config } from '../vtpass-config.js'
 import { listRegisteredPaymentsForEventIds, listRegisteredPosPurchases, paymentReceiptId } from '../event-registry.js'
 import { pocketPaylinkRepository, type PocketCollectionLink } from './paylink-store.js'
+import {bankPilotAccount,withBankFundingSource} from './gateway-bank-history.js'
 import { paymentExecutionRepository, type PaymentExecutionIntent } from './payment-execution-intents.js'
 import { listCirclePocketActions, type CirclePocketActionRecord } from '../circle-pocket-action-journal.js'
 
@@ -450,9 +451,17 @@ export function createPocketActivityHandler(dependencies: PocketActivityHandlerD
   }
 }
 
+// A Gateway mint funds the bank order. Its value excludes the source-side fee.
+async function pocketBankHistory(owner:string) {
+  const history=await listNgPosHistoryForOwner(owner,{repair:false})
+  if(!bankPilotAccount(owner) || !history.payments.some(row=>'source' in row && row.source==='bank-withdraw'))return history
+  const intents=await paymentExecutionRepository.listOwned(owner,['bank_payout']).catch(()=>[])
+  return {...history,payments:withBankFundingSource(owner,history.payments,intents)}
+}
+
 const activityDependencies: PocketActivityHandlerDependencies = {
   verifyUser: verifiedPrivyUser,
-  readHistory: owner => listNgPosHistoryForOwner(owner, { repair: false }),
+  readHistory: pocketBankHistory,
   readCollections: ownerId => pocketPaylinkRepository.listOwned(ownerId),
   readCollectionPayments: listRegisteredPaymentsForEventIds,
   readWalletHistory: (ownerId, options) => readPocketWalletChainActivity(ownerId, {
@@ -508,7 +517,7 @@ const sourceGroups: Record<string, Partial<PocketActivityHandlerDependencies>> =
 export async function transformPocketActivitySnapshot(owner:string, snapshot:import('../../src/pocket/lib/pocketSchemas.js').PocketActivityReadData) {
     // Read persisted bank context before publishing wallet logs. This does not
     // poll Paycrest or wait for bank settlement; the workers own that work.
-    const [hashes, history, bankRoutes, assetActions, marketplaceRows, cashRows] = await Promise.all([readXPayConversionHashes(owner), listNgPosHistoryForOwner(owner, { repair: false }), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner),process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'?import('./gateway-base-deposits.js').then(m=>m.baseDeposits.cashHistory(owner)).catch(()=>[]):[]])
+    const [hashes, history, bankRoutes, assetActions, marketplaceRows, cashRows] = await Promise.all([readXPayConversionHashes(owner), pocketBankHistory(owner), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner),process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'?import('./gateway-base-deposits.js').then(m=>m.baseDeposits.cashHistory(owner)).catch(()=>[]):[]])
     const bankRows = history.payments.map(sanitizedActivityRow)
     const assetRows = assetActions.flatMap(record => { const row = bridgeActivityRow(record); return row ? [row] : [] })
     const closedRecords=assetActions.filter(record=>['cancelled','not_submitted'].includes(record.status)&&!record.metadata?.txHash)

@@ -6,10 +6,10 @@ import {multiAuthorization} from './gateway-multi.mjs'
 
 function check(value){if(!value)throw Error('Bank transfer needs a new review')}
 const hash=values=>createHash('sha256').update(JSON.stringify(values)).digest('hex')
-function kobo(value){
+function fiatUnits(value,currency){
  check(typeof value==='string'&&/^\d{1,28}(?:\.\d{1,2})?$/.test(value))
  const n=parseUnits(value,2)
- check(n>0n)
+ check(n>0n&&(currency!=='UGX'||n%100n===0n))
  return n
 }
 function units(value){
@@ -37,7 +37,8 @@ export function bankTerms(owner,id,execution,order,now){
   execution.resourceId===id&&order.intent_id===id&&order.paycrest_order_id&&execution.providerReference===order.paycrest_order_id&&
   execution.state==='authorized'&&!execution.transactionHash&&!order.tx_hash&&!order.funding_tx_hash&&
   ['initiated','pending'].includes(order.status)&&order.source_token==='USDC'&&order.source_network==='base'&&
-  m.asset==='USDC'&&m.fiatCurrency===order.fiat_currency&&m.fiatCurrency==='NGN'&&kobo(m.amountNgn)===kobo(order.amount_ngn)&&
+  m.asset==='USDC'&&m.fiatCurrency===order.fiat_currency&&['NGN','UGX','KES','TZS'].includes(m.fiatCurrency)&&
+  fiatUnits(m.amountNgn,m.fiatCurrency)===fiatUnits(order.amount_ngn,order.fiat_currency)&&
   m.bankLast4===order.bank_last4&&m.accountName===order.bank_account_name&&m.beneficiaryFingerprint&&m.bankCode)
  const a=order.raw?.providerAccount??order.raw?.provider_account
  check(a&&a.network==='base'&&a.currency==='USDC'&&!a.memo)

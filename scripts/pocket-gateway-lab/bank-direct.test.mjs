@@ -26,6 +26,13 @@ test('reject mismatched orders before signing',()=>{
  for(const x of [{memo:'required'},{network:'ethereum'},{currency:'USDT'},{amountToTransfer:'0.41'}])
   assert.throws(()=>terms(execution,{...order,raw:{providerAccount:{...order.raw.providerAccount,...x}}}))
 })
+for(const [currency,amount] of [['NGN','600.50'],['KES','83.35'],['UGX','2010'],['TZS','1700.25']])test('verify bank amount and currency '+currency,()=>{
+ const check=(input,output,fx=currency)=>bankTerms('u','bank',{...execution,metadata:{...execution.metadata,fiatCurrency:currency,amountNgn:input}},{...order,fiat_currency:fx,amount_ngn:output},Date.now())
+ assert.doesNotThrow(()=>check(amount,amount))
+ assert.throws(()=>check(amount,amount,currency==='NGN'?'KES':'NGN'))
+ assert.throws(()=>check(amount,'1'))
+ if(currency==='UGX')assert.throws(()=>check('2010.25','2010.25'))
+})
 for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  const {PGlite}=await import(process.env.POCKET_PGLITE)
  const db=new PGlite()

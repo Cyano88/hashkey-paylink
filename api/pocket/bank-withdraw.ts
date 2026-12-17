@@ -3,7 +3,7 @@ import {baseStablecoin} from '../../src/lib/baseStablecoins.js'
 import {usdtPayoutAllowed} from './usdt-payout-gate.js'
 import { forwardPocketRequest } from './forward-request.js'
 import {reservePocketBankAllowance} from './transfer-allowance.js'
-import { normalizePayoutAccount, pocketFiatCurrency } from '../../src/pocket/lib/pocketFiatCorridors.js'
+import { normalizePayoutAccount, pocketFiatCurrency, validPayoutCountry } from '../../src/pocket/lib/pocketFiatCorridors.js'
 import type { Request, Response } from 'express'
 import { createHash } from 'node:crypto'
 import { parseUnits } from 'viem'
@@ -315,7 +315,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         const idempotencyKey = text(req.headers['idempotency-key'], 128)
         if (!isPocketIdempotencyKey(idempotencyKey)) return res.status(400).json({ ok: false, error: 'A valid idempotency key is required.' })
         const pilot=req.body?.funding==='gateway-direct'?await import('./gateway-bank-pilot.mjs'):null
-        if(pilot&&(!(await pilot.bankPilotAllowed(identity.userId))||req.body?.source_asset!=='USDC'||req.body?.country!=='NG'))return res.status(403).json({ok:false,error:'Pocket Cash is unavailable for this transfer.'})
+        if(pilot&&(!(await pilot.bankPilotAllowed(identity.userId))||req.body?.source_asset!=='USDC'||!validPayoutCountry(req.body?.country)))return res.status(403).json({ok:false,error:'Pocket Cash is unavailable for this transfer.'})
         const asset = baseStablecoin(req.body?.source_asset)
         if (asset === 'USDT' && !usdtPayoutAllowed({wallet:req.body?.wallet_address,account:req.body?.account_number,bankCode:req.body?.bank_code,amount:req.body?.amount_ngn})) return res.status(503).json({ok:false,error:'USDT bank payouts are not available yet.'})
         const amount = text(req.body?.amount_ngn, 30)
@@ -324,7 +324,8 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         const country = req.body?.country === 'TZ' ? 'TZ' : req.body?.country === 'KE' ? 'KE' : req.body?.country === 'UG' ? 'UG' : 'NG'
         if (asset === 'USDT' && country !== 'NG') return res.status(400).json({ok:false,error:'USDT bank payouts currently support Nigeria only.'})
         const currency = pocketFiatCurrency(country)
-        if (req.body?.currency && req.body.currency !== currency) return res.status(400).json({ok:false,error:'Payout currency does not match country.'})
+        if ((pilot || req.body?.currency) && req.body.currency !== currency) return res.status(400).json({ok:false,error:'Payout currency does not match country.'})
+        if (pilot && currency==='UGX' && !/^\d+(?:\.0{1,2})?$/.test(amount))return res.status(400).json({ok:false,error:'Enter a whole amount in Uganda shillings.'})
         const accountNumber = normalizePayoutAccount(req.body?.account_number, currency, req.body?.bank_code)
         if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) return res.status(400).json({ ok: false, error: 'Enter a valid payout amount.' })
         if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) return res.status(400).json({ ok: false, error: 'Open your Base Circle wallet before withdrawing.' })
