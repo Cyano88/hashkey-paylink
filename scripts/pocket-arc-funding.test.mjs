@@ -37,3 +37,23 @@ test('Arc cash requests reach the quote provider with the exact asset and source
   assert.equal(res.code,503)
  }
 })
+
+test('funding availability does not require opening any archived operation',async()=>{
+ let reads=0
+ const api=createCrossBridgeHandler({identity:async()=>({userId:'owner'}),enabled:id=>id==='owner',durable:()=>true,list:async()=>{reads++;throw Error('historical route')}})
+ const res={setHeader(){},status(n){this.code=n;return this},json(data){this.data=data}}
+ await api({method:'GET',query:{capabilities:'1'}},res)
+ assert.equal(reads,0)
+ assert.equal(res.data.enabled,true)
+ assert.ok(res.data.networks.includes('arc'))
+ assert.ok(!res.data.networks.includes('celo'))
+ assert.equal(res.data.pending,undefined)
+})
+test('read historical route keys without allowing new quotes on paused networks',async()=>{
+ const {crossBridgePreview}=await import('../api/pocket/cross-bridge-runtime.ts')
+ const review={quote:{input:{source:'celo',from:'USDC',destination:'base',to:'USDC',amountUnits:'1000000'},wallets:{source:{provider:'privy'}},reimbursementUnits:'1000',totalUnits:'1001000'},route:{tokenIn:{decimals:6},tokenOut:{decimals:6},receiveUnits:'999000',minimumUnits:'990000',provider:'relay'}}
+ assert.throws(()=>crossBridgePreview(review),/unavailable/)
+ assert.equal(crossBridgePreview(review,true).selectionKey,'celo:USDC:base:USDC')
+ review.quote.input.from='UNKNOWN'
+ assert.throws(()=>crossBridgePreview(review,true))
+})

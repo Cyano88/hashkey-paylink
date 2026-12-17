@@ -26,6 +26,7 @@ export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
    if(!['GET','POST'].includes(req.method))return res.status(405).json({ok:false,error:'Method not allowed.'})
    const {userId:owner}=await d.identity(req)
    if(!d.durable())return res.status(503).json({ok:false,error:'Bridge recovery storage is unavailable.'})
+   if(req.method==='GET'&&req.query?.capabilities==='1')return res.json({ok:true,enabled:d.enabled(owner),networks:CROSS_BRIDGE_ROLLOUT_NETWORKS})
    if(req.method==='GET')return res.json({ok:true,enabled:d.enabled(owner),networks:CROSS_BRIDGE_ROLLOUT_NETWORKS,pending:await Promise.all((await d.list(owner)).filter(r=>!['prepared','cancelled','not_submitted'].includes(r.state)).slice(0,50).map(d.response))})
    const b=req.body||{},action=b.action
    if(!['preview','quote','prepare','submit','signed','status','cancel'].includes(action))return res.status(400).json({ok:false,error:'Unsupported bridge action.'})
