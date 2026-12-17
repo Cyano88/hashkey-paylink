@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {parseUnits,isAddress} from 'viem'
+import {parseUnits,isAddress,padHex} from 'viem'
 import {directBankGateway} from './gateway-bank-direct.mjs'
 import {cashReviewKey} from './gateway-send.js'
 import {readCircleLink} from '../privy-circle-link.js'
@@ -56,6 +56,15 @@ async function service(owner,id,chain,body){
   }
  })
 }
+export function bankReviewResponse(order,execution,chain,q){
+  check(q.legs.length===1&&BigInt(q.maxDebit)<=1050000n&&BigInt(q.maxDebit)-BigInt(q.credit)<=50000n)
+  const {data,digest}=q.legs[0]
+  check(isAddress(order.receive_address))
+  const recipient=order.receive_address.toLowerCase()
+  check(data.message.spec.destinationRecipient===padHex(recipient,{size:32}))
+  return {payment:q.payment,recipient,credit:q.credit,principal:execution.metadata.bankPrincipal,
+   sourceChain:chain,maxDebit:q.maxDebit,estimatedFee:q.estimatedFee,expiresAt:q.expiresAt,token:q.token,data,digest}
+}
 export async function directAction(owner,body){
  const id=body.intent_id,chain=body.sourceChain
  check(typeof id==='string'&&id.length>0&&id.length<160)
@@ -65,10 +74,7 @@ export async function directAction(owner,body){
  if(body.action==='cashReview'){
   const {order,execution}=await owned(owner,id)
   const q=await svc.review()
-  check(q.legs.length===1&&BigInt(q.maxDebit)<=1050000n&&BigInt(q.maxDebit)-BigInt(q.credit)<=50000n)
-  const {data,digest}=q.legs[0]
-  return {payment:q.payment,recipient:order.receive_address,credit:q.credit,principal:execution.metadata.bankPrincipal,
-   sourceChain:chain,maxDebit:q.maxDebit,estimatedFee:q.estimatedFee,expiresAt:q.expiresAt,token:q.token,data,digest}
+  return bankReviewResponse(order,execution,chain,q)
  }
  check(body.action==='cashConfirm'&&body.userToken&&body.approval&&body.signature&&body.token)
  return svc.confirm(body.token,body.signature)

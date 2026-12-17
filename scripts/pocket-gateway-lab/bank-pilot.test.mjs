@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bankSnapshot,pilotOwner} from '../../api/pocket/gateway-bank-pilot.mjs'
+import {getAddress,padHex} from 'viem'
+import {bankReviewResponse,bankSnapshot,pilotOwner} from '../../api/pocket/gateway-bank-pilot.mjs'
 import {createPocketBankWithdrawHandler} from '../../api/pocket/bank-withdraw.ts'
 const receive='0x'+'a'.repeat(40),refund='0x'+'b'.repeat(40)
 const providerAccount={amountToTransfer:'0.52',network:'base',currency:'USDC',validUntil:new Date(Date.now()+300000).toISOString(),receiveAddress:receive}
@@ -14,6 +15,17 @@ test('retain exact provider terms separately from mutable provider status',()=>{
  for(const bad of [{currency:'USDT'},{network:'ethereum'},{amountToTransfer:'0.51'},{memo:'required'},{receiveAddress:refund}])
   assert.throws(()=>bankSnapshot({...order,raw:{...order.raw,providerAccount:{...providerAccount,...bad}}}))
  assert.throws(()=>bankSnapshot({...order,amount_usdc:'1.01',raw:{...order.raw,providerAccount:{...providerAccount,amountToTransfer:'1.01'}}}))
+})
+test('Pixel review uses the same lower-case recipient as the signed Gateway destination',()=>{
+ const mixed=getAddress(receive)
+ assert.notEqual(mixed,receive)
+ const orderWithChecksum={...order,receive_address:mixed}
+ const execution={metadata:{bankPrincipal:'500000'}}
+ const quote=to=>({credit:'520000',maxDebit:'521000',legs:[{data:{message:{spec:{destinationRecipient:padHex(to,{size:32})}}}}]})
+ const review=to=>bankReviewResponse(orderWithChecksum,execution,'arc',quote(to))
+ assert.equal(review(receive).recipient,mixed.toLowerCase())
+ assert.throws(()=>review(refund))
+ assert.equal(orderWithChecksum.receive_address,mixed)
 })
 test('ordinary accounts cannot create or sign pilot orders',async()=>{
  process.env.POCKET_BANK_GATEWAY_PILOT_OWNER='pilot-fixture'
