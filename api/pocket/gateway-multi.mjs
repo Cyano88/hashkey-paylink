@@ -10,10 +10,9 @@ import {checkGatewaySignature} from './gateway-arc-signature.mjs'
 
 function check(ok){if(!ok)throw Error('Review this payment again')}
 // Six-decimal USDC units. The fee is added to the full Paycrest deposit.
-const bankDebitLimit=1050000n
-export function withinBankPilotLimits(quote){
+export function validBankQuote(quote){
  const credit=BigInt(quote.credit),debit=BigInt(quote.maxDebit)
- return credit>0n&&credit<=1000000n&&debit>=credit&&debit<=bankDebitLimit
+ return credit>0n&&debit>=credit&&debit<=BigInt(Number.MAX_SAFE_INTEGER)
 }
 const chains={26:'arc',6:'base',5:'solana'}
 function signing(intent){
@@ -50,7 +49,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   const selected=sources.find(s=>s.domain===sourceDomain)
   check(selected)
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
-  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,bankPayment&&review?bankDebitLimit:undefined):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,bankPayment&&review):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
   return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
@@ -83,7 +82,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   })
   return journal.start({owner,payment,sources:binding.sources,review:async()=>{
    const {binding:fresh,estimate,links}=await context(owner,payment)
-   if(bankPayment)check(withinBankPilotLimits(estimate))
+   if(bankPayment)check(validBankQuote(estimate))
    check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length&&(bankPayment||BigInt(estimate.estimatedFee)<=BigInt(estimatedFee)))
    check(await clients.base.getChainId()===8453)
    const cursor=await clients.base.getBlockNumber({cacheTime:0})

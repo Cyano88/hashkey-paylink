@@ -118,11 +118,11 @@ export async function baseSendMax(source:Source,recipient:string,request:typeof 
  }
  return {state:'unavailable'} as const
 }
-export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReviewLimit?:bigint){
+export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview=false){
  check((source.domain===6||source.domain===26)&&isAddress(recipient)&&recipient!==zeroAddress)
- return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReviewLimit)
+ return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview)
 }
-async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReviewLimit?:bigint){
+async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview=false){
  const {sources,total,funding}=input,request=deps.request??fetch
  const base=sources.find(s=>s.domain===6)?.depositor
  check(((funding==='gateway-send'&&recipient&&sources.length===1&&isAddress(sources[0].depositor)&&sources[0].depositor!==zeroAddress)||(base&&isAddress(base)&&base!==zeroAddress))&&/^[1-9]\d{0,17}$/.test(total))
@@ -156,11 +156,11 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
    if(target+maximum>limit){overCap=true;break}
    if(values.every((v,i)=>v+fees[i]<=group[i].cash)){
     let reviewed=maximum
-    if(bankReviewLimit!==undefined){
+    if(bankReview){
      check(funding==='gateway-send'&&intents.length===1&&group.length===1)
      // Round only the displayed and signed ceiling. Never change the exact Paycrest deposit.
      const rounded=(maximum+999n)/1000n*1000n
-     const available=group[0].cash<bankReviewLimit?group[0].cash:bankReviewLimit
+     const available=group[0].cash<limit?group[0].cash:limit
      if(target+maximum>available)return {state:'cap'} as const
      reviewed=target+rounded<=available?rounded:available-target
      intents[0].maxFee=String(reviewed)

@@ -14,7 +14,7 @@ test('retain exact provider terms separately from mutable provider status',()=>{
  assert.equal(snap.bankExpiry,providerAccount.validUntil)
  for(const bad of [{currency:'USDT'},{network:'ethereum'},{amountToTransfer:'0.51'},{memo:'required'},{receiveAddress:refund}])
   assert.throws(()=>bankSnapshot({...order,raw:{...order.raw,providerAccount:{...providerAccount,...bad}}}))
- assert.throws(()=>bankSnapshot({...order,amount_usdc:'1.01',raw:{...order.raw,providerAccount:{...providerAccount,amountToTransfer:'1.01'}}}))
+ assert.doesNotThrow(()=>bankSnapshot({...order,amount_usdc:'1.01',raw:{...order.raw,providerAccount:{...providerAccount,amountToTransfer:'1.01'}}}))
 })
 test('Pixel review uses the same lower-case recipient as the signed Gateway destination',()=>{
  const mixed=getAddress(receive)
@@ -27,7 +27,7 @@ test('Pixel review uses the same lower-case recipient as the signed Gateway dest
  assert.throws(()=>review(refund))
  assert.equal(orderWithChecksum.receive_address,mixed)
 })
-test('bank pilot permits network fees above seven cents within the total debit',()=>{
+test('bank quotes support amounts above pilot bounds and reject unsafe debits',()=>{
  const review=(credit,maximum)=>bankReviewResponse(order,{metadata:{bankPrincipal:'500000'}},'arc',{
   credit,maxDebit:maximum,legs:[{data:{message:{spec:{destinationRecipient:padHex(receive,{size:32})}}}}]
  })
@@ -35,7 +35,10 @@ test('bank pilot permits network fees above seven cents within the total debit',
  assert.doesNotThrow(()=>review('694347','764348'))
  assert.throws(()=>review('694347','694346'))
  assert.doesNotThrow(()=>review('980000','1050000'))
- assert.throws(()=>review('980001','1050001'))
+ assert.doesNotThrow(()=>review('980001','1050001'))
+ assert.doesNotThrow(()=>review('1000250000','1000305000'))
+ assert.throws(()=>review('1000250000','9007199254740992'))
+ assert.throws(()=>review('0','1'))
 })
 test('cash availability is scoped to active payments, never to an account list',async()=>{
  const runtime=()=>({ready:true,journal:{bankUsed:async owner=>owner==='active'}})

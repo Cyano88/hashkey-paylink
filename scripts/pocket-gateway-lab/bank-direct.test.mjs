@@ -7,11 +7,11 @@ import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
 import {keccak256,toHex,padHex,encodeAbiParameters} from 'viem'
 const payer='0x'+'1'.repeat(40),recipient='0x'+'2'.repeat(40),arc='0x'+'4'.repeat(40)
 const expiry=new Date(Date.now()+300000).toISOString()
-const execution={id:'e',ownerId:'u',kind:'bank_payout',resourceId:'bank',providerReference:'p',state:'authorized',amount:'0.4',
+const execution={id:'e',ownerId:'u',kind:'bank_payout',resourceId:'bank',providerReference:'p',state:'authorized',amount:'10.4',
  metadata:{funding:'gateway-direct',asset:'USDC',bankCode:'b',beneficiaryFingerprint:'f',bankLast4:'1234',accountName:'Test',amountNgn:'600',fiatCurrency:'NGN'}}
-const order={intent_id:'bank',paycrest_order_id:'p',status:'pending',source_network:'base',source_token:'USDC',amount_usdc:'0.4',
+const order={intent_id:'bank',paycrest_order_id:'p',status:'pending',source_network:'base',source_token:'USDC',amount_usdc:'10.4',
  amount_ngn:'600',fiat_currency:'NGN',bank_last4:'1234',bank_account_name:'Test',refund_address:payer,payer_wallet:payer,
- valid_until:expiry,receive_address:recipient,raw:{providerAccount:{amountToTransfer:'0.400000',network:'base',currency:'USDC',validUntil:expiry,receiveAddress:recipient}}}
+ valid_until:expiry,receive_address:recipient,raw:{providerAccount:{amountToTransfer:'10.400000',network:'base',currency:'USDC',validUntil:expiry,receiveAddress:recipient}}}
 test('reject mismatched orders before signing',()=>{
   const terms=(e,o)=>bankTerms('u','bank',e,o,Date.now())
   const compare=(input,stored)=>terms({...execution,metadata:{...execution.metadata,amountNgn:input}},{...order,amount_ngn:stored})
@@ -53,7 +53,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   readWallet:async(_,id)=>({id,address:id==='arc'?arc:payer,blockchain:id.toUpperCase(),state:'LIVE',custodyType:'ENDUSER',accountType:'SCA'}),
   request:async(url,o)=>{
     const b=JSON.parse(o.body)
-    if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'1'}))})
+    if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'11'}))})
     if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:(fee/1e6).toFixed(6),perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
       body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:String(fee)}}))})
     posts++;signedFee=b[0].burnIntent.maxFee;spec=b[0].burnIntent.spec;throw Error('lost reply')
@@ -67,7 +67,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   const mobile={...q,...q.legs[0]}
   const chain=domain===6?'base':'arc',address=domain===6?payer:arc
   const session={chain,wallet:{address,accountType:'SCA',blockchain:chain.toUpperCase()}}
-  const terms={source:chain,payment:q.payment,arc:address,base:recipient,credit:400000n,maxDebit:471000n,estimatedFee:70576n}
+  const terms={source:chain,payment:q.payment,arc:address,base:recipient,credit:10400000n,maxDebit:10471000n,estimatedFee:70576n}
   let signed=0
   const run=t=>approveGatewayFunding(mobile,t,session,async id=>id,async({memo})=>{
    assert.match(memo,/Bank payment from Pocket Cash/)
@@ -79,7 +79,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   assert.equal(await run(terms),q.payment)
   assert.equal(signed,1)
  }
- assert.equal(q.maxDebit,'471000')
+ assert.equal(q.maxDebit,'10471000')
  const submit=()=>svc.confirm(q.token,'0xab')
  await assert.rejects(submit())
  pin=true
@@ -95,14 +95,14 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  assert.equal(posts,1)
  assert.equal(signedFee,'71000')
  assert.equal(spec.destinationRecipient,padHex(recipient))
- assert.equal(String(spec.value),'400000')
+ assert.equal(String(spec.value),'10400000')
  assert.equal((await svc.status()).state,'checking')
  const hash='0x'+'a'.repeat(64),blockHash='0x'+'b'.repeat(64)
  const log={address:'0x2222222d7164433c4c09b0b0d809a9b52c04c205',blockNumber:110n,blockHash,transactionHash:hash,logIndex:1,
  topics:[keccak256(toHex('AttestationUsed(address,address,bytes32,uint32,bytes32,bytes32,uint256)')),spec.destinationToken,spec.destinationRecipient,transferHash(spec)],
- data:encodeAbiParameters(['uint32','bytes32','bytes32','uint256'].map(type=>({type})),[domain,spec.sourceDepositor,spec.sourceSigner,400000n])}
+ data:encodeAbiParameters(['uint32','bytes32','bytes32','uint256'].map(type=>({type})),[domain,spec.sourceDepositor,spec.sourceSigner,10400000n])}
  const mint={...log,address:'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',logIndex:0,
-  topics:[keccak256(toHex('Transfer(address,address,uint256)')),padHex('0x00'),spec.destinationRecipient],data:toHex(400000n,{size:32})}
+  topics:[keccak256(toHex('Transfer(address,address,uint256)')),padHex('0x00'),spec.destinationRecipient],data:toHex(10400000n,{size:32})}
  let detail={id:'p',status:'pending'},mintLogs=[mint,log],head=120n
  const quick=directBankGateway('u','bank',domain,{journal,secret:randomBytes(32),request:async()=>{throw Error('no send')},
   readOwned:async()=>state,readProviderDetail:async()=>detail,

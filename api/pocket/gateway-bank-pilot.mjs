@@ -1,7 +1,7 @@
 
 import {parseUnits,isAddress,padHex} from 'viem'
 import {directBankGateway} from './gateway-bank-direct.mjs'
-import {withinBankPilotLimits} from './gateway-multi.mjs'
+import {validBankQuote} from './gateway-multi.mjs'
 import {cashReviewKey} from './gateway-send.js'
 import {readCircleLink} from '../privy-circle-link.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
@@ -34,7 +34,7 @@ export function bankSnapshot(order){
   (a.receiveAddress??a.receive_address)?.toLowerCase()===order.receive_address.toLowerCase())
  const credit=parseUnits(order.amount_usdc,6)
  const principal=parseUnits(order.raw.amount,6)
- check(credit>0n&&credit<=1000000n&&principal>0n&&principal<=credit&&credit===parseUnits(a.amountToTransfer??a.amount_to_transfer,6))
+ check(credit>0n&&credit<=BigInt(Number.MAX_SAFE_INTEGER)&&principal>0n&&principal<=credit&&credit===parseUnits(a.amountToTransfer??a.amount_to_transfer,6))
  const until=a.validUntil??a.valid_until
  check(Number.isFinite(Date.parse(until)))
  return {funding:'gateway-direct',bankReceive:order.receive_address,bankRefund:order.refund_address,bankExpiry:until,bankPrincipal:String(principal)}
@@ -54,7 +54,7 @@ async function service(owner,id,chain,body){
  return directBankGateway(owner,id,domain,{
   ...rt,secret:await cashReviewKey(),request:fetch,readOwned:owned,readLink:readCircleLink,
   readProviderDetail:readPaycrestOrderSnapshot,
-  canAcceptMint:()=>rt.ready&&bankTransfersEnabled(owner)&&(domain===6||rt.arcEnabled)&&parseUnits(execution.amount,6)<=1000000n,
+  canAcceptMint:()=>rt.ready&&bankTransfersEnabled(owner)&&(domain===6||rt.arcEnabled)&&parseUnits(execution.amount,6)>0n,
   readWallet:(_,walletId)=>readCircleUserWallet(body.userToken,chain,walletId),
   authorize:async()=>{
    check(await consumePocketPaymentApproval(body.approval,owner))
@@ -64,7 +64,7 @@ async function service(owner,id,chain,body){
  })
 }
 export function bankReviewResponse(order,execution,chain,q){
-  check(q.legs.length===1&&withinBankPilotLimits(q))
+  check(q.legs.length===1&&validBankQuote(q))
   const {data,digest}=q.legs[0]
   check(isAddress(order.receive_address))
   const recipient=order.receive_address.toLowerCase()
