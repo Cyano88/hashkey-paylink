@@ -1,11 +1,4 @@
-import {createHash} from 'node:crypto'
 import type {PaymentExecutionIntent} from './payment-execution-intents.js'
-
-// Historical receipts remain readable after the pilot closes. This checks identity
-// only. Dispatch still requires the time window, enabled flag and unused journal.
-export function bankPilotAccount(owner:string){
- return createHash('sha256').update('pocket-bank-20261217-v1:'+owner).digest('hex')==='52c21a461f9f042fc98981cadb586dc3c2f4d63705709293b63d64637a0fb0a0'
-}
 
 export function withBankFundingSource<T extends object>(owner:string, rows:T[], intents:PaymentExecutionIntent[]):T[]{
   const direct=new Map<string,string>()

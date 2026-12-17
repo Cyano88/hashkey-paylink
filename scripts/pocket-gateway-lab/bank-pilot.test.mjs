@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {getAddress,padHex} from 'viem'
-import {bankReviewResponse,bankSnapshot,pilotOwner} from '../../api/pocket/gateway-bank-pilot.mjs'
+import {bankReviewResponse,bankSnapshot,bankTransfersEnabled,bankCashAvailability} from '../../api/pocket/gateway-bank-pilot.mjs'
 import {createPocketBankWithdrawHandler} from '../../api/pocket/bank-withdraw.ts'
 const receive='0x'+'a'.repeat(40),refund='0x'+'b'.repeat(40)
 const providerAccount={amountToTransfer:'0.52',network:'base',currency:'USDC',validUntil:new Date(Date.now()+300000).toISOString(),receiveAddress:receive}
@@ -37,10 +37,17 @@ test('bank pilot permits network fees above seven cents within the total debit',
  assert.doesNotThrow(()=>review('980000','1050000'))
  assert.throws(()=>review('980001','1050001'))
 })
-test('ordinary accounts cannot create or sign pilot orders',async()=>{
- process.env.POCKET_BANK_GATEWAY_PILOT_OWNER='pilot-fixture'
- assert(!pilotOwner('pilot-fixture'))
- assert(!pilotOwner('other-fixture'))
+test('cash availability is scoped to active payments, never to an account list',async()=>{
+ const runtime=()=>({ready:true,journal:{bankUsed:async owner=>owner==='active'}})
+ for(const user of ['first','second'])assert.deepEqual(await bankCashAvailability(user,runtime),{enabled:true})
+ assert.equal((await bankCashAvailability('active',runtime)).reason,'pending')
+ assert.equal((await bankCashAvailability('first',()=>({ready:false}))).enabled,false)
+ assert.equal(bankTransfersEnabled(' '),false)
+})
+test('operations switch still prevents orders and signatures',async()=>{
+ const prior=process.env.POCKET_BANK_GATEWAY_PILOT
+ process.env.POCKET_BANK_GATEWAY_PILOT='false'
+ try{
  let calls=0
  const handler=createPocketBankWithdrawHandler({verifyUser:async()=>({userId:'other-fixture'}),createBankReceive:async()=>{calls++;throw Error()}})
  for(const action of ['cashAvailable','prepare','cashReview','cashConfirm']){
@@ -51,4 +58,5 @@ test('ordinary accounts cannot create or sign pilot orders',async()=>{
   else assert(status>=400)
  }
  assert.equal(calls,0)
+ }finally{if(prior===undefined)delete process.env.POCKET_BANK_GATEWAY_PILOT;else process.env.POCKET_BANK_GATEWAY_PILOT=prior}
 })

@@ -273,7 +273,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
       const action = text(req.body?.action, 30)
       if(action==='cashAvailable'||action==='cashReview'||action==='cashConfirm'||action==='cashStatus'){
         const pilot=await import('./gateway-bank-pilot.mjs')
-        if(action==='cashAvailable')return res.json({ok:true,data:{enabled:await pilot.bankPilotAllowed(identity.userId)}})
+        if(action==='cashAvailable')return res.json({ok:true,data:await pilot.bankCashAvailability(identity.userId)})
         try{return res.json({ok:true,data:await pilot.directAction(identity.userId,req.body)})}
         catch(e){
           const low=e instanceof Error&&e.message==='cash-insufficient'
@@ -315,7 +315,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         const idempotencyKey = text(req.headers['idempotency-key'], 128)
         if (!isPocketIdempotencyKey(idempotencyKey)) return res.status(400).json({ ok: false, error: 'A valid idempotency key is required.' })
         const pilot=req.body?.funding==='gateway-direct'?await import('./gateway-bank-pilot.mjs'):null
-        if(pilot&&(!(await pilot.bankPilotAllowed(identity.userId))||req.body?.source_asset!=='USDC'||!validPayoutCountry(req.body?.country)))return res.status(403).json({ok:false,error:'Pocket Cash is unavailable for this transfer.'})
+        if(pilot&&(!(await pilot.bankCashAvailable(identity.userId))||req.body?.source_asset!=='USDC'||!validPayoutCountry(req.body?.country)))return res.status(403).json({ok:false,error:'Pocket Cash is unavailable for this transfer.'})
         const asset = baseStablecoin(req.body?.source_asset)
         if (asset === 'USDT' && !usdtPayoutAllowed({wallet:req.body?.wallet_address,account:req.body?.account_number,bankCode:req.body?.bank_code,amount:req.body?.amount_ngn})) return res.status(503).json({ok:false,error:'USDT bank payouts are not available yet.'})
         const amount = text(req.body?.amount_ngn, 30)

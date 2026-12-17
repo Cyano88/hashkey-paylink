@@ -1,4 +1,4 @@
-import {bankPilotAccount} from './gateway-bank-history.js'
+
 import {parseUnits,isAddress,padHex} from 'viem'
 import {directBankGateway} from './gateway-bank-direct.mjs'
 import {withinBankPilotLimits} from './gateway-multi.mjs'
@@ -12,16 +12,22 @@ import {paymentExecutionRepository as executions} from './payment-execution-inte
 import {bankGatewayRuntime} from './gateway-review.js'
 
 function check(v){if(!v)throw Object.assign(Error('Pocket Cash bank transfer unavailable.'),{status:409})}
-// One account, for one day. Recovery remains available after the window closes.
-export function pilotOwner(owner){
- if(typeof owner!=='string'||!owner||Date.now()>=Date.parse('2026-12-18T11:30:00Z')||process.env.POCKET_BANK_GATEWAY_PILOT==='false')return false
- return bankPilotAccount(owner)
+// The caller supplies the verified Privy subject. Order ownership and payment
+// approval are checked separately at review and dispatch.
+export function bankTransfersEnabled(owner){
+ return typeof owner==='string'&&owner.trim().length>0&&process.env.POCKET_BANK_GATEWAY_PILOT!=='false'
 }
-export async function bankPilotAllowed(owner){
- if(!pilotOwner(owner))return false
- const rt=bankGatewayRuntime()
- return !!rt.ready&&!await rt.journal.bankUsed(owner)
+export async function bankCashAvailability(owner, runtime=bankGatewayRuntime){
+ if(!bankTransfersEnabled(owner))return {enabled:false,reason:'offline'}
+ const rt=runtime()
+ if(!rt.ready)return {enabled:false,reason:'offline'}
+ if(await rt.journal.bankUsed(owner))return {enabled:false,reason:'pending'}
+ return {enabled:true}
 }
+export async function bankCashAvailable(owner){
+ return (await bankCashAvailability(owner)).enabled
+}
+
 export function bankSnapshot(order){
  const a=order.raw?.providerAccount??order.raw?.provider_account
  check(order.source==='bank-withdraw'&&a?.currency==='USDC'&&a.network==='base'&&!a.memo&&isAddress(order.receive_address)&&
@@ -48,7 +54,7 @@ async function service(owner,id,chain,body){
  return directBankGateway(owner,id,domain,{
   ...rt,secret:await cashReviewKey(),request:fetch,readOwned:owned,readLink:readCircleLink,
   readProviderDetail:readPaycrestOrderSnapshot,
-  canAcceptMint:()=>rt.ready&&pilotOwner(owner)&&(domain===6||rt.arcEnabled)&&parseUnits(execution.amount,6)<=1000000n,
+  canAcceptMint:()=>rt.ready&&bankTransfersEnabled(owner)&&(domain===6||rt.arcEnabled)&&parseUnits(execution.amount,6)<=1000000n,
   readWallet:(_,walletId)=>readCircleUserWallet(body.userToken,chain,walletId),
   authorize:async()=>{
    check(await consumePocketPaymentApproval(body.approval,owner))
@@ -70,7 +76,7 @@ export async function directAction(owner,body){
  const id=body.intent_id,chain=body.sourceChain
  check(typeof id==='string'&&id.length>0&&id.length<160)
  if(body.action==='cashStatus')return reconcileDirect(owner,id)
- check(await bankPilotAllowed(owner)&&['base','arc'].includes(chain))
+ check(await bankCashAvailable(owner)&&['base','arc'].includes(chain))
  const svc=await service(owner,id,chain,body)
  if(body.action==='cashReview'){
   const {order,execution}=await owned(owner,id)

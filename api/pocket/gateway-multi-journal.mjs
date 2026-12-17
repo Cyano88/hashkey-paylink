@@ -3,7 +3,7 @@ import {scanUnifiedDelivery} from './gateway-delivery.mjs'
 
 // Auto-commit pool only. Never store signatures, PIN tokens or replayable requests.
 export function multiJournal(query){
- let ready
+ let ready,bankMigration
  async function sql(text,args=[]){
   ready??=query(`CREATE TABLE IF NOT EXISTS pocket_gateway_multi_v1 (
    payment text PRIMARY KEY, owner text NOT NULL, claim uuid UNIQUE NOT NULL,
@@ -31,8 +31,7 @@ export function multiJournal(query){
   return row?.proofs?.length===1?row.proofs[0]:null
  }
  async function start({owner,payment,sources,review,submit}){
-  // One dispatch per pilot owner, even after settlement or a lost HTTP response.
-  if(payment.startsWith('bank-direct:'))await sql("CREATE UNIQUE INDEX IF NOT EXISTS pocket_bank_gateway_pilot_once ON pocket_gateway_multi_v1(owner) WHERE payment LIKE 'bank-direct:%'")
+  if(payment.startsWith('bank-direct:'))await prepareBankJournal()
   const key=d=>sources.find(s=>s.domain===d)?.depositor??null
   const claim=randomUUID()
   await sql('DELETE FROM pocket_gateway_multi_v1 WHERE dispatched IS NULL AND expires<=now()')
@@ -84,8 +83,15 @@ export function multiJournal(query){
   const [row]=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE active_owner=$1 AND payment LIKE 'cash-send:%' AND (dispatched IS NOT NULL OR expires>now())",[owner])
   return row?.payment
  }
+ // The retired pilot index made an owner unique forever. The primary key
+ // and unique active_owner and source locks continue to serialize payments.
+ async function prepareBankJournal(){
+  bankMigration??=sql('DROP INDEX IF EXISTS pocket_bank_gateway_pilot_once').catch(error=>{bankMigration=undefined;throw error})
+  await bankMigration
+ }
  async function bankUsed(owner){
-  const rows=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment LIKE 'bank-direct:%' AND (dispatched IS NOT NULL OR expires>now()) LIMIT 1",[owner])
+  await prepareBankJournal()
+  const rows=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE active_owner=$1 AND payment LIKE 'bank-direct:%' AND (dispatched IS NOT NULL OR expires>now()) LIMIT 1",[owner])
   return !!rows.length
  }
  return {lookup,start,drain,activeSend,bankUsed,bankProof}

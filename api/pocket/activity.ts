@@ -32,7 +32,7 @@ import { createPocketBillsStore, PocketBillsStoreError, type PocketBillsIntent }
 import { readVtpassPhase0Config } from '../vtpass-config.js'
 import { listRegisteredPaymentsForEventIds, listRegisteredPosPurchases, paymentReceiptId } from '../event-registry.js'
 import { pocketPaylinkRepository, type PocketCollectionLink } from './paylink-store.js'
-import {bankPilotAccount,withBankFundingSource} from './gateway-bank-history.js'
+import {withBankFundingSource} from './gateway-bank-history.js'
 import { paymentExecutionRepository, type PaymentExecutionIntent } from './payment-execution-intents.js'
 import { listCirclePocketActions, type CirclePocketActionRecord } from '../circle-pocket-action-journal.js'
 
@@ -454,7 +454,7 @@ export function createPocketActivityHandler(dependencies: PocketActivityHandlerD
 // A Gateway mint funds the bank order. Its value excludes the source-side fee.
 async function pocketBankHistory(owner:string) {
   const history=await listNgPosHistoryForOwner(owner,{repair:false})
-  if(!bankPilotAccount(owner) || !history.payments.some(row=>'source' in row && row.source==='bank-withdraw'))return history
+  if(!history.payments.some(row=>'source' in row && row.source==='bank-withdraw'))return history
   const intents=await paymentExecutionRepository.listOwned(owner,['bank_payout']).catch(()=>[])
   return {...history,payments:withBankFundingSource(owner,history.payments,intents)}
 }

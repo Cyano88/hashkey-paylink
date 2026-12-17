@@ -40,6 +40,8 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  let fee=70576,signedFee
  let permit=false,pin=false,posts=0,digest,spec
  const journal=multiJournal((q,a)=>db.query(q,a))
+ await journal.lookup('u','bank-direct:old')
+ await db.query("CREATE UNIQUE INDEX pocket_bank_gateway_pilot_once ON pocket_gateway_multi_v1(owner) WHERE payment LIKE 'bank-direct:%'")
  const state=structuredClone({execution,order})
  const client={getChainId:async()=>8453,getCode:async()=>'0x1234',getBlockNumber:async()=>100n,
   readContract:async({args})=>args[0]===digest?'0x1626ba7e':'0xffffffff'}
@@ -124,10 +126,15 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  assert.equal((await quick.paidBeforeFinality()).tx,hash)
  assert.equal((await svc.status()).state,'checking')
  assert.equal(posts,1)
+ assert.equal(await journal.bankUsed('u'),true)
+ assert.equal(await journal.bankUsed('other'),false)
+ const second={owner:'u',payment:'bank-direct:second',sources:[{domain:6,depositor:payer}]}
+ assert.equal((await journal.start(second)).state,'busy')
  const result=await journal.drain({...client,getBlock:async()=>({number:120n,hash:blockHash}),getLogs:async()=>[log],
   getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:[mint,log]})})
  assert.equal(result.funded,1)
- assert.equal((await journal.start({owner:'u',payment:'bank-direct:second',sources:[{domain:6,depositor:payer}]})).state,'busy')
+ assert.equal(await journal.bankUsed('u'),false)
+ assert.equal((await journal.lookup('u',q.payment)).state,'funded')
  assert.equal((await svc.status()).state,'awaiting-provider')
  state.order.status='refunded'
  assert.equal((await svc.status()).state,'verify-refund')
@@ -140,5 +147,12 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  await assert.rejects(svc.status())
  state.order.funding_tx_hash=hash
  assert.equal((await svc.status()).state,'settled')
+ let sent=0
+ const retry={...second,review:async()=>({proofs:[],total:'400000',expiresAt:Date.now()+30000}),submit:async()=>{sent++;throw Error('response lost')}}
+ await Promise.all([journal.start(retry),journal.start(retry)])
+ assert.equal(sent,1)
+ assert.equal(await journal.bankUsed('u'),true)
+ assert.equal((await journal.lookup('u',q.payment)).state,'funded')
+ assert.equal((await journal.start({...second,payment:'bank-direct:third'})).state,'busy')
  }finally{await db.close()}
 })
