@@ -77,6 +77,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   })
   return journal.start({owner,payment,sources:binding.sources,review:async()=>{
    const {binding:fresh,estimate,links}=await context(owner,payment)
+   if(bankPayment)check(BigInt(estimate.credit)<=1000000n&&BigInt(estimate.maxDebit)<=1050000n&&BigInt(estimate.maxDebit)-BigInt(estimate.credit)<=50000n)
    check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length&&BigInt(estimate.estimatedFee)<=BigInt(estimatedFee))
    check(await clients.base.getChainId()===8453)
    const cursor=await clients.base.getBlockNumber({cacheTime:0})

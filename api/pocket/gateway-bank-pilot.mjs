@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {parseUnits,isAddress} from 'viem'
 import {directBankGateway} from './gateway-bank-direct.mjs'
 import {cashReviewKey} from './gateway-send.js'
@@ -10,7 +11,11 @@ import {paymentExecutionRepository as executions} from './payment-execution-inte
 import {bankGatewayRuntime} from './gateway-review.js'
 
 function check(v){if(!v)throw Object.assign(Error('Pocket Cash bank transfer unavailable.'),{status:409})}
-export const pilotOwner=owner=>!!owner&&owner===process.env.POCKET_BANK_GATEWAY_PILOT_OWNER?.trim()
+// One account, for one day. Recovery remains available after the window closes.
+export function pilotOwner(owner){
+ if(typeof owner!=='string'||!owner||Date.now()>=Date.parse('2026-12-18T11:30:00Z')||process.env.POCKET_BANK_GATEWAY_PILOT==='false')return false
+ return createHash('sha256').update('pocket-bank-20261217-v1:'+owner).digest('hex')==='52c21a461f9f042fc98981cadb586dc3c2f4d63705709293b63d64637a0fb0a0'
+}
 export async function bankPilotAllowed(owner){
  if(!pilotOwner(owner))return false
  const rt=bankGatewayRuntime()

@@ -17,7 +17,7 @@ test('retain exact provider terms separately from mutable provider status',()=>{
 })
 test('ordinary accounts cannot create or sign pilot orders',async()=>{
  process.env.POCKET_BANK_GATEWAY_PILOT_OWNER='pilot-fixture'
- assert(pilotOwner('pilot-fixture'))
+ assert(!pilotOwner('pilot-fixture'))
  assert(!pilotOwner('other-fixture'))
  let calls=0
  const handler=createPocketBankWithdrawHandler({verifyUser:async()=>({userId:'other-fixture'}),createBankReceive:async()=>{calls++;throw Error()}})
