@@ -19,12 +19,14 @@ export function multiJournal(query){
   return (await query(text,args)).rows
  }
  async function lookup(owner,payment){
-  const [row]=await sql('SELECT owner,transactions FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>now())',[payment])
+  const [row]=await sql('SELECT owner,transactions,proofs->0->>\'bankRevision\' AS revision FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>now())',[payment])
   if(!row)return null
   if(row.owner!==owner)throw Error('Payment mismatch')
-  return row.transactions?{state:'funded',transactions:row.transactions,next:'refresh-payment-review'}:{state:'checking'}
+  return row.transactions?{state:'funded',transactions:row.transactions,...(row.revision?{revision:row.revision}:{}),next:'refresh-payment-review'}:{state:'checking'}
  }
  async function start({owner,payment,sources,review,submit}){
+  // One dispatch per pilot owner, even after settlement or a lost HTTP response.
+  if(payment.startsWith('bank-direct:'))await sql("CREATE UNIQUE INDEX IF NOT EXISTS pocket_bank_gateway_pilot_once ON pocket_gateway_multi_v1(owner) WHERE payment LIKE 'bank-direct:%'")
   const key=d=>sources.find(s=>s.domain===d)?.depositor??null
   const claim=randomUUID()
   await sql('DELETE FROM pocket_gateway_multi_v1 WHERE dispatched IS NULL AND expires<=now()')
@@ -76,5 +78,9 @@ export function multiJournal(query){
   const [row]=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE active_owner=$1 AND payment LIKE 'cash-send:%' AND (dispatched IS NOT NULL OR expires>now())",[owner])
   return row?.payment
  }
- return {lookup,start,drain,activeSend}
+ async function bankUsed(owner){
+  const rows=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment LIKE 'bank-direct:%' AND (dispatched IS NOT NULL OR expires>now()) LIMIT 1",[owner])
+  return !!rows.length
+ }
+ return {lookup,start,drain,activeSend,bankUsed}
 }

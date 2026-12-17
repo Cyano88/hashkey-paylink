@@ -1,0 +1,101 @@
+import {parseUnits,isAddress} from 'viem'
+import {directBankGateway} from './gateway-bank-direct.mjs'
+import {cashReviewKey} from './gateway-send.js'
+import {readCircleLink} from '../privy-circle-link.js'
+import {consumePocketPaymentApproval} from './payment-security.js'
+import {readCircleUserWallet} from '../circle-solana-email.js'
+import {reservePocketBankAllowance} from './transfer-allowance.js'
+import {getPaycrestPosOrder,readPaycrestOrderSnapshot,markPaycrestPosPayment} from '../paycrest-pos.js'
+import {paymentExecutionRepository as executions} from './payment-execution-intents.js'
+import {bankGatewayRuntime} from './gateway-review.js'
+
+function check(v){if(!v)throw Object.assign(Error('Pocket Cash bank transfer unavailable.'),{status:409})}
+export const pilotOwner=owner=>!!owner&&owner===process.env.POCKET_BANK_GATEWAY_PILOT_OWNER?.trim()
+export async function bankPilotAllowed(owner){
+ if(!pilotOwner(owner))return false
+ const rt=bankGatewayRuntime()
+ return !!rt.ready&&!await rt.journal.bankUsed(owner)
+}
+export function bankSnapshot(order){
+ const a=order.raw?.providerAccount??order.raw?.provider_account
+ check(order.source==='bank-withdraw'&&a?.currency==='USDC'&&a.network==='base'&&!a.memo&&isAddress(order.receive_address)&&
+  (a.receiveAddress??a.receive_address)?.toLowerCase()===order.receive_address.toLowerCase())
+ const credit=parseUnits(order.amount_usdc,6)
+ const principal=parseUnits(order.raw.amount,6)
+ check(credit>0n&&credit<=1000000n&&principal>0n&&principal<=credit&&credit===parseUnits(a.amountToTransfer??a.amount_to_transfer,6))
+ const until=a.validUntil??a.valid_until
+ check(Number.isFinite(Date.parse(until)))
+ return {funding:'gateway-direct',bankReceive:order.receive_address,bankRefund:order.refund_address,bankExpiry:until,bankPrincipal:String(principal)}
+}
+
+async function owned(owner,id){
+ const [execution,stored]=await Promise.all([executions.findByResource(owner,id,'bank_payout'),getPaycrestPosOrder(id)])
+ const m=execution?.metadata
+ check(execution?.ownerId===owner&&m?.funding==='gateway-direct'&&stored?.source==='bank-withdraw'&&stored.intent_id===id&&
+  stored.paycrest_order_id===execution.providerReference&&stored.receive_address===m.bankReceive&&stored.refund_address===m.bankRefund)
+ const order={...stored,raw:{providerAccount:{network:'base',currency:'USDC',receiveAddress:m.bankReceive,amountToTransfer:execution.amount,validUntil:m.bankExpiry}}}
+ return {execution,order}
+}
+async function service(owner,id,chain,body){
+ const rt=bankGatewayRuntime(),domain=chain==='arc'?26:6
+ const {execution,order}=await owned(owner,id)
+ return directBankGateway(owner,id,domain,{
+  ...rt,secret:await cashReviewKey(),request:fetch,readOwned:owned,readLink:readCircleLink,
+  readProviderDetail:readPaycrestOrderSnapshot,
+  canAcceptMint:()=>rt.ready&&pilotOwner(owner)&&(domain===6||rt.arcEnabled)&&parseUnits(execution.amount,6)<=1000000n,
+  readWallet:(_,walletId)=>readCircleUserWallet(body.userToken,chain,walletId),
+  authorize:async()=>{
+   check(await consumePocketPaymentApproval(body.approval,owner))
+   await reservePocketBankAllowance(owner,{id,amount:order.amount_ngn,currency:order.fiat_currency,usdc:order.amount_usdc,token:'USDC',providerOrderId:order.paycrest_order_id})
+   return true
+  }
+ })
+}
+export async function directAction(owner,body){
+ const id=body.intent_id,chain=body.sourceChain
+ check(typeof id==='string'&&id.length>0&&id.length<160)
+ if(body.action==='cashStatus')return reconcileDirect(owner,id)
+ check(await bankPilotAllowed(owner)&&['base','arc'].includes(chain))
+ const svc=await service(owner,id,chain,body)
+ if(body.action==='cashReview'){
+  const {order,execution}=await owned(owner,id)
+  const q=await svc.review()
+  check(q.legs.length===1&&BigInt(q.maxDebit)<=1050000n&&BigInt(q.maxDebit)-BigInt(q.credit)<=50000n)
+  const {data,digest}=q.legs[0]
+  return {payment:q.payment,recipient:order.receive_address,credit:q.credit,principal:execution.metadata.bankPrincipal,
+   sourceChain:chain,maxDebit:q.maxDebit,estimatedFee:q.estimatedFee,expiresAt:q.expiresAt,token:q.token,data,digest}
+ }
+ check(body.action==='cashConfirm'&&body.userToken&&body.approval&&body.signature&&body.token)
+ return svc.confirm(body.token,body.signature)
+}
+export async function reconcileDirect(owner,id){
+ const svc=await service(owner,id,'base',{})
+ const {execution,order}=await owned(owner,id)
+ const r=await svc.status()
+ if(r.state==='unsubmitted'){
+  if(Date.parse(order.valid_until)<=Date.now()&&execution.state==='authorized')await executions.update({ownerId:owner,intentId:execution.id,state:'expired',expectedState:'authorized'})
+  return {state:Date.parse(order.valid_until)<=Date.now()?'unsubmitted-final':'unsubmitted'}
+ }
+ if(r.mintHash&&!order.funding_tx_hash){
+  await markPaycrestPosPayment({id,txHash:r.mintHash,payerWallet:order.payer_wallet})
+ }
+ if(r.state==='checking')return {state:'checking'}
+ const current=await readPaycrestOrderSnapshot(order.paycrest_order_id)
+ if(!current?.status)return {state:'checking'}
+ const result=await directBankGateway(owner,id,6,{
+  ...bankGatewayRuntime(),secret:await cashReviewKey(),request:fetch,
+  readOwned:async()=>{const snapshot=await owned(owner,id);snapshot.order.status=current.status;return snapshot},
+  readProviderDetail:async()=>current
+ }).status()
+ let e=execution
+ const update=async(state,extra={})=>{e=await executions.update({ownerId:owner,intentId:e.id,expectedState:e.state,state,...extra})}
+ if(e.state==='authorized'&&(r.mintHash||order.funding_tx_hash))await update('submitted',{transactionHash:r.mintHash||order.funding_tx_hash})
+ if(result.state==='settled'&&e.state==='submitted')await update('completed')
+ if(result.state==='refunded'&&['authorized','submitted','processing'].includes(e.state))await update('failed',{failureCode:'PROVIDER_REFUNDED',metadata:{bankReturn:result.transaction}})
+ if(result.state==='settled'&&e.state==='completed'){
+  return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
+   txHash:e.transactionHash,amount:order.amount_usdc,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
+   accountName:order.bank_account_name,providerReference:id,ts:execution.createdAt}}
+ }
+ return {state:result.state==='settled'?'checking':result.state,amountReturned:result.amountReturned}
+}

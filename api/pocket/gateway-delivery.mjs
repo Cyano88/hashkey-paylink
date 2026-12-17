@@ -1,4 +1,4 @@
-import {encodePacked,keccak256,parseAbiItem,decodeEventLog} from 'viem'
+import {padHex,toHex,encodePacked,keccak256,parseAbiItem,decodeEventLog} from 'viem'
 const event=parseAbiItem('event AttestationUsed(address indexed token,address indexed recipient,bytes32 indexed transferSpecHash,uint32 sourceDomain,bytes32 sourceDepositor,bytes32 sourceSigner,uint256 value)')
 export const address=word=>'0x'+word.slice(-40)
 const same=(x,y)=>typeof x==='string'&&x.toLowerCase()===y
@@ -39,6 +39,12 @@ export async function scanDelivery(row,base){
     const r=await base.getTransactionReceipt({hash:log.transactionHash})
     check(r.status==='success'&&r.transactionHash===log.transactionHash&&r.blockNumber===log.blockNumber&&
       r.blockHash===log.blockHash&&r.logs.some(l=>matches(l,row)&&l.logIndex===log.logIndex))
+    if(row.bankRevision){
+      const transfer=keccak256(toHex('Transfer(address,address,uint256)'))
+      check(r.logs.filter(l=>!l.removed&&same(l.address,row.token)&&l.topics.length===3&&
+        l.topics[0]===transfer&&l.topics[1]===padHex('0x00')&&l.topics[2]===padHex(row.recipient)&&
+        l.blockHash===r.blockHash&&l.transactionHash===r.transactionHash&&l.data===toHex(BigInt(row.units),{size:32})).length===1)
+    }
     check((await base.getBlock({blockNumber:r.blockNumber})).hash===r.blockHash)
     return {tx:r.transactionHash}
   }

@@ -26,9 +26,9 @@ function verifySol(intent,signature){
 }
 
 export function multiAuthorization({pilotOwner,secret,readPayment,
- sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
+ bankPayment=false,sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
  check((sourceDomain===6||sourceDomain===26)&&sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
- const mac=body=>createHmac('sha256',secret).update((sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
+ const mac=body=>createHmac('sha256',secret).update((bankPayment?'pocket-bank-direct-v1.':sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
  async function context(owner,payment){
   check(owner===pilotOwner&&typeof payment==='string'&&payment)
   const links={}
@@ -38,7 +38,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    return link
   })])
   check(base&&quote.owner===owner&&quote.payment===payment&&quote.state==='review'&&quote.payer===base.depositor&&
-   (sendOnly?quote.kind==='send'&&payment.startsWith('cash-send:'):['bank','bill'].includes(quote.kind))&&typeof quote.revision==='string'&&quote.revision&&
+   (bankPayment?quote.kind==='bank'&&payment.startsWith('bank-direct:'):sendOnly?quote.kind==='send'&&payment.startsWith('cash-send:'):['bank','bill'].includes(quote.kind))&&typeof quote.revision==='string'&&quote.revision&&
    Number.isSafeInteger(quote.expiresAt)&&quote.expiresAt>now())
   const sources=all.filter(s=>s.domain===6||s.domain===sourceDomain)
   const selected=sources.find(s=>s.domain===sourceDomain)
@@ -101,7 +101,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
      check(typeof height==='bigint')
     }
     check(height>0&&BigInt(height)<BigInt(intent.maxBlockHeight))
-    return {domain,source:s.sourceDepositor,units:s.value,hash:transferHash(s),cursor:String(cursor),
+    return {...(bankPayment?{bankRevision:binding.revision}:{}),domain,source:s.sourceDepositor,units:s.value,hash:transferHash(s),cursor:String(cursor),
      minter:address(s.destinationContract),token:address(s.destinationToken),recipient:address(s.destinationRecipient)}
    }))
    const final=await readPayment(owner,payment)

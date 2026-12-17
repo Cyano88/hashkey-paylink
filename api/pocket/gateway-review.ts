@@ -27,6 +27,9 @@ export async function drainGatewayRecovery(){
  finally{running=false}
 }
 const ready=()=>Boolean(client&&Date.now()-lastRun<120000&&process.env.POCKET_GATEWAY_BASE_SEND!=='false')
+export function bankGatewayRuntime(){
+ return {journal,clients:{base:client,arc:arcClient},ready:ready(),arcEnabled:arcEnabled()}
+}
 export function gatewayReady(_req:Request,res:Response){
  res.setHeader('Cache-Control','no-store')
  return res.json({ready:ready(),network:'base',asset:'USDC',arcDeposit:ready()&&arcEnabled()})

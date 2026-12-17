@@ -271,6 +271,15 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
       const identity = await dependencies.verifyUser(req)
       mark('auth')
       const action = text(req.body?.action, 30)
+      if(action==='cashAvailable'||action==='cashReview'||action==='cashConfirm'||action==='cashStatus'){
+        const pilot=await import('./gateway-bank-pilot.mjs')
+        if(action==='cashAvailable')return res.json({ok:true,data:{enabled:await pilot.bankPilotAllowed(identity.userId)}})
+        try{return res.json({ok:true,data:await pilot.directAction(identity.userId,req.body)})}
+        catch(e){
+          const low=e instanceof Error&&e.message==='cash-insufficient'
+          return res.status(409).json({ok:false,code:low?'cash-insufficient':'review',error:'Could not verify this Pocket Cash transfer.'})
+        }
+      }
       if (action === 'recipients' || action === 'favouriteRecipient') {
         res.setHeader('Cache-Control', 'no-store')
         const recipients = await dependencies.listRecipients(identity.userId)
@@ -293,6 +302,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         )
         const recovered = []
         for (const intent of unresolved.filter(item => item.resourceId).slice(0, 10)) {
+          if(intent.metadata?.funding==='gateway-direct')continue
           const current = await dependencies.invokeLegacy(req, { action: 'offrampStatus', intent_id: intent.resourceId, refresh: true })
           if (current.status !== 200 || !current.body?.order) continue
           const execution = await syncExecution(identity.userId, current.body.order, dependencies)
@@ -304,6 +314,8 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
       if (action === 'prepare') {
         const idempotencyKey = text(req.headers['idempotency-key'], 128)
         if (!isPocketIdempotencyKey(idempotencyKey)) return res.status(400).json({ ok: false, error: 'A valid idempotency key is required.' })
+        const pilot=req.body?.funding==='gateway-direct'?await import('./gateway-bank-pilot.mjs'):null
+        if(pilot&&(!(await pilot.bankPilotAllowed(identity.userId))||req.body?.source_asset!=='USDC'||req.body?.country!=='NG'))return res.status(403).json({ok:false,error:'Pocket Cash is unavailable for this transfer.'})
         const asset = baseStablecoin(req.body?.source_asset)
         if (asset === 'USDT' && !usdtPayoutAllowed({wallet:req.body?.wallet_address,account:req.body?.account_number,bankCode:req.body?.bank_code,amount:req.body?.amount_ngn})) return res.status(503).json({ok:false,error:'USDT bank payouts are not available yet.'})
         const amount = text(req.body?.amount_ngn, 30)
@@ -325,7 +337,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         mark('beneficiaryAndReplay')
         if (replay) {
           const requestedBeneficiary = beneficiaryFingerprint(text(req.body?.bank_code, 20), accountNumber)
-          const sameRequest = baseStablecoin(replay.metadata.asset) === asset && (replay.metadata.fiatCurrency || 'NGN') === currency && Number(replay.metadata.amountNgn) === Number(amount)
+          const sameRequest = Boolean(pilot)===(replay.metadata.funding==='gateway-direct') && baseStablecoin(replay.metadata.asset) === asset && (replay.metadata.fiatCurrency || 'NGN') === currency && Number(replay.metadata.amountNgn) === Number(amount)
             && replay.metadata.bankCode === text(req.body?.bank_code, 20)
             && replay.metadata.bankName === text(req.body?.bank_name, 160)
             && replay.metadata.bankLast4 === accountNumber.slice(-4)
@@ -339,6 +351,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
             return res.status(409).json({ ok: false, error: 'The earlier payout preparation is still being reconciled. Try again shortly.' })
           }
           const order = await assertOwnedOrder(req, identity, replay.resourceId, dependencies)
+          if(pilot)return res.json({ok:true,data:publicOrder(order,replay)})
           const execution = await syncExecution(identity.userId, order, dependencies)
           const route = routeRecord(await syncOwnedRoute(identity, replay.resourceId, dependencies))
           return res.json({ ok: true, data: publicOrder(order, execution, route) })
@@ -380,6 +393,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
           sourceNetwork: 'base', settlementNetwork: 'base', destinationType: 'verified_bank_account',
           metadata: {
             asset,
+            ...(pilot?pilot.bankSnapshot(prepared.body.order):{}),
             bankCode: text(req.body?.bank_code, 20),
             bankName: text(req.body?.bank_name, 160),
             bankLast4: accountNumber.slice(-4),
@@ -402,6 +416,8 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
       if (!id) return res.status(400).json({ ok: false, error: 'Missing bank payout id.' })
       const ownedOrder = await assertOwnedOrder(req, identity, id, dependencies)
 
+      if((await executionForOrder(identity.userId,ownedOrder,dependencies))?.metadata?.funding==='gateway-direct')
+        return res.status(409).json({ok:false,error:'Check your Pocket Cash payment in Activity.'})
       if (action === 'routeStatus') {
         return res.json({ ok: true, data: routeRecord(await syncOwnedRoute(identity, ownedOrder.intent_id, dependencies)) })
       }

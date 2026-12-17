@@ -1,0 +1,104 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
+import {directBankGateway,bankTerms} from '../../api/pocket/gateway-bank-direct.mjs'
+import {multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
+import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
+import {keccak256,toHex,padHex,encodeAbiParameters} from 'viem'
+const payer='0x'+'1'.repeat(40),recipient='0x'+'2'.repeat(40),arc='0x'+'4'.repeat(40)
+const expiry=new Date(Date.now()+300000).toISOString()
+const execution={id:'e',ownerId:'u',kind:'bank_payout',resourceId:'bank',providerReference:'p',state:'authorized',amount:'0.4',
+ metadata:{funding:'gateway-direct',asset:'USDC',bankCode:'b',beneficiaryFingerprint:'f',bankLast4:'1234',accountName:'Test',amountNgn:'600',fiatCurrency:'NGN'}}
+const order={intent_id:'bank',paycrest_order_id:'p',status:'pending',source_network:'base',source_token:'USDC',amount_usdc:'0.4',
+ amount_ngn:'600',fiat_currency:'NGN',bank_last4:'1234',bank_account_name:'Test',refund_address:payer,payer_wallet:payer,
+ valid_until:expiry,receive_address:recipient,raw:{providerAccount:{amountToTransfer:'0.400000',network:'base',currency:'USDC',validUntil:expiry,receiveAddress:recipient}}}
+test('reject mismatched orders before signing',()=>{
+ const terms=(e,o)=>bankTerms('u','bank',e,o,Date.now())
+ for(const x of [{ownerId:'wrong'},{metadata:{...execution.metadata,funding:'wallet'}},{providerReference:'other'},{state:'submitted'}])
+  assert.throws(()=>terms({...execution,...x},order))
+ for(const x of [{refund_address:recipient},{amount_usdc:'0.5'},{valid_until:new Date().toISOString()},{tx_hash:'existing'},{receive_address:payer},{status:'settled'}])
+  assert.throws(()=>terms(execution,{...order,...x}))
+ for(const x of [{memo:'required'},{network:'ethereum'},{currency:'USDT'},{amountToTransfer:'0.41'}])
+  assert.throws(()=>terms(execution,{...order,raw:{providerAccount:{...order.raw.providerAccount,...x}}}))
+})
+for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
+ const {PGlite}=await import(process.env.POCKET_PGLITE)
+ const db=new PGlite()
+ try{
+ let permit=false,pin=false,posts=0,digest,spec
+ const journal=multiJournal((q,a)=>db.query(q,a))
+ const state=structuredClone({execution,order})
+ const client={getChainId:async()=>8453,getCode:async()=>'0x1234',getBlockNumber:async()=>100n,
+  readContract:async({args})=>args[0]===digest?'0x1626ba7e':'0xffffffff'}
+ const svc=directBankGateway('u','bank',domain,{journal,secret:randomBytes(32),authorize:async()=>pin,
+  clients:{base:client,arc:{...client,getChainId:async()=>5042}},
+  canAcceptMint:async()=>permit,readOwned:async()=>state,
+  readLink:async key=>{const chain=key==='u:base'?'base':key==='u:arc-mainnet'?'arc':''
+   return chain?{privyUserId:'u',chain,purpose:'payment',circleWalletId:chain,circleBlockchain:chain.toUpperCase(),circleWalletAddress:chain==='base'?payer:arc}:null},
+  readWallet:async(_,id)=>({id,address:id==='arc'?arc:payer,blockchain:id.toUpperCase(),state:'LIVE',custodyType:'ENDUSER',accountType:'SCA'}),
+  request:async(url,o)=>{
+    const b=JSON.parse(o.body)
+    if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'1'}))})
+    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:'0.001',perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
+      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:'1000'}}))})
+    posts++;spec=b[0].burnIntent.spec;throw Error('lost reply')
+  }})
+ await assert.rejects(svc.review())
+ permit=true
+ const q=await svc.review()
+ digest=q.legs[0].digest
+ if(process.env.POCKET_APPROVAL_FILE){
+  const {approveGatewayFunding}=await import(process.env.POCKET_APPROVAL_FILE)
+  const mobile={...q,...q.legs[0]}
+  const chain=domain===6?'base':'arc',address=domain===6?payer:arc
+  const session={chain,wallet:{address,accountType:'SCA',blockchain:chain.toUpperCase()}}
+  const terms={source:chain,payment:q.payment,arc:address,base:recipient,credit:400000n,maxDebit:401000n,estimatedFee:1000n}
+  let signed=0
+  const run=t=>approveGatewayFunding(mobile,t,session,async id=>id,async({memo})=>{
+   assert.match(memo,/Bank payment from Pocket Cash/)
+   signed++
+   return '0xab'
+  })
+  await assert.rejects(run({...terms,base:payer}))
+  assert.equal(signed,0)
+  assert.equal(await run(terms),q.payment)
+  assert.equal(signed,1)
+ }
+ assert.equal(q.maxDebit,'401000')
+ const submit=()=>svc.confirm(q.token,'0xab')
+ await assert.rejects(submit())
+ pin=true
+ state.execution.metadata.beneficiaryFingerprint='other'
+ await assert.rejects(submit())
+ state.execution.metadata.beneficiaryFingerprint='f'
+ assert.equal(posts,0)
+ await Promise.all([submit(),submit()])
+ await submit()
+ assert.equal(posts,1)
+ assert.equal(spec.destinationRecipient,padHex(recipient))
+ assert.equal(String(spec.value),'400000')
+ assert.equal((await svc.status()).state,'checking')
+ const hash='0x'+'a'.repeat(64),blockHash='0x'+'b'.repeat(64)
+ const log={address:'0x2222222d7164433c4c09b0b0d809a9b52c04c205',blockNumber:110n,blockHash,transactionHash:hash,logIndex:1,
+ topics:[keccak256(toHex('AttestationUsed(address,address,bytes32,uint32,bytes32,bytes32,uint256)')),spec.destinationToken,spec.destinationRecipient,transferHash(spec)],
+ data:encodeAbiParameters(['uint32','bytes32','bytes32','uint256'].map(type=>({type})),[domain,spec.sourceDepositor,spec.sourceSigner,400000n])}
+ const mint={...log,address:'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',logIndex:0,
+  topics:[keccak256(toHex('Transfer(address,address,uint256)')),padHex('0x00'),spec.destinationRecipient],data:toHex(400000n,{size:32})}
+ const result=await journal.drain({...client,getBlock:async()=>({number:120n,hash:blockHash}),getLogs:async()=>[log],
+  getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:[mint,log]})})
+ assert.equal(result.funded,1)
+ assert.equal((await journal.start({owner:'u',payment:'bank-direct:second',sources:[{domain:6,depositor:payer}]})).state,'busy')
+ assert.equal((await svc.status()).state,'awaiting-provider')
+ state.order.status='refunded'
+ assert.equal((await svc.status()).state,'verify-refund')
+ state.order.status='settled'
+ assert.deepEqual(await svc.status(),{state:'verify-funding',mintHash:hash})
+ state.order.receive_address=payer
+ await assert.rejects(svc.status())
+ state.order.receive_address=recipient
+ state.order.funding_tx_hash=blockHash
+ await assert.rejects(svc.status())
+ state.order.funding_tx_hash=hash
+ assert.equal((await svc.status()).state,'settled')
+ }finally{await db.close()}
+})

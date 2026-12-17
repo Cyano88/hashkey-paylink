@@ -1,0 +1,32 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {bankSnapshot,pilotOwner} from '../../api/pocket/gateway-bank-pilot.mjs'
+import {createPocketBankWithdrawHandler} from '../../api/pocket/bank-withdraw.ts'
+const receive='0x'+'a'.repeat(40),refund='0x'+'b'.repeat(40)
+const providerAccount={amountToTransfer:'0.52',network:'base',currency:'USDC',validUntil:new Date(Date.now()+300000).toISOString(),receiveAddress:receive}
+const order={source:'bank-withdraw',refund_address:refund,receive_address:receive,amount_usdc:'0.52',raw:{amount:'0.5',providerAccount}}
+test('retain exact provider terms separately from mutable provider status',()=>{
+ const snap=bankSnapshot(order)
+ assert.equal(snap.bankPrincipal,'500000')
+ assert.equal(snap.bankReceive,receive)
+ assert.equal(snap.bankRefund,refund)
+ assert.equal(snap.bankExpiry,providerAccount.validUntil)
+ for(const bad of [{currency:'USDT'},{network:'ethereum'},{amountToTransfer:'0.51'},{memo:'required'},{receiveAddress:refund}])
+  assert.throws(()=>bankSnapshot({...order,raw:{...order.raw,providerAccount:{...providerAccount,...bad}}}))
+ assert.throws(()=>bankSnapshot({...order,amount_usdc:'1.01',raw:{...order.raw,providerAccount:{...providerAccount,amountToTransfer:'1.01'}}}))
+})
+test('ordinary accounts cannot create or sign pilot orders',async()=>{
+ process.env.POCKET_BANK_GATEWAY_PILOT_OWNER='pilot-fixture'
+ assert(pilotOwner('pilot-fixture'))
+ assert(!pilotOwner('other-fixture'))
+ let calls=0
+ const handler=createPocketBankWithdrawHandler({verifyUser:async()=>({userId:'other-fixture'}),createBankReceive:async()=>{calls++;throw Error()}})
+ for(const action of ['cashAvailable','prepare','cashReview','cashConfirm']){
+  let status=200,data
+  const res={status(x){status=x;return res},setHeader(){},json(x){data=x;return res}}
+  await handler({method:'POST',headers:{'idempotency-key':'pocket:bank-withdraw:random-pilot-123456789'},body:{action,source_asset:'USDC',country:'NG',funding:'gateway-direct',sourceChain:'arc',intent_id:'test'}},res)
+  if(action==='cashAvailable')assert.equal(data.data.enabled,false)
+  else assert(status>=400)
+ }
+ assert.equal(calls,0)
+})

@@ -114,6 +114,11 @@ function providerWindowExpired(order: any, intent: PaymentExecutionIntent, now: 
 }
 
 async function reconcileExecution(intent: PaymentExecutionIntent, dependencies: Dependencies): Promise<ItemResult> {
+  if(intent.kind==='bank_payout'&&intent.metadata?.funding==='gateway-direct'&&intent.resourceId){
+    const {reconcileDirect}=await import('./gateway-bank-pilot.mjs')
+    const r=await reconcileDirect(intent.ownerId,intent.resourceId)
+    return {id:intent.id,kind:intent.kind,result:['settled','refunded'].includes(r.state)?'reconciled':'unchanged'}
+  }
   if (intent.kind === 'bank_payout' || intent.kind === 'pos_settlement') {
     if (!intent.resourceId) return { id: intent.id, kind: intent.kind, result: 'review', message: 'Missing Paycrest order reference.' }
     const result = await dependencies.reconcilePaycrest(intent.resourceId, { allowTerminalScan: true, fundingTxHash: intent.transactionHash })
