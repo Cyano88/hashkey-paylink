@@ -19,9 +19,10 @@ export function multiJournal(query){
   return (await query(text,args)).rows
  }
  async function lookup(owner,payment){
-  const [row]=await sql('SELECT owner,transactions,proofs->0->>\'bankRevision\' AS revision FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>now())',[payment])
+  const [row]=await sql('SELECT owner,due,transactions,proofs->0->>\'bankRevision\' AS revision FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>now())',[payment])
   if(!row)return null
   if(row.owner!==owner)throw Error('Payment mismatch')
+  if(row.due&&row.transactions)return {state:'checking',delivered:true,transactions:row.transactions,revision:row.revision}
   return row.transactions?{state:'funded',transactions:row.transactions,...(row.revision?{revision:row.revision}:{}),next:'refresh-payment-review'}:{state:'checking'}
  }
  // Only expose a dispatched bank proof to the internal settlement reader.
@@ -29,6 +30,23 @@ export function multiJournal(query){
   if(!payment.startsWith('bank-direct:'))throw Error('Invalid payment')
   const [row]=await sql("SELECT proofs FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment=$2 AND dispatched IS NOT NULL AND transactions IS NULL",[owner,payment])
   return row?.proofs?.length===1?row.proofs[0]:null
+ }
+ // A verified payout may free the spending slot before Base finality.
+ // transactions + due means observed only. lookup stays checking until drain
+ // verifies the same mint. Keep the payment key and proofs for replay protection.
+ async function bankDelivered(owner,payment,hash,revision,tx){
+  if(!payment.startsWith('bank-direct:')||!revision||!/^0x[a-f0-9]{64}$/.test(tx))throw Error('Invalid settlement')
+  const rows=await sql(`UPDATE pocket_gateway_multi_v1
+   SET transactions=$5::jsonb,active_owner=NULL,base_lock=NULL,arc_lock=NULL,sol_lock=NULL,
+       attempts=attempts+1,due=now()+interval '15 minutes'
+   WHERE owner=$1 AND payment=$2 AND active_owner=$1 AND dispatched IS NOT NULL
+    AND transactions IS NULL AND jsonb_array_length(proofs)=1
+    AND proofs->0->>'hash'=$3 AND proofs->0->>'bankRevision'=$4 RETURNING claim`,
+   [owner,payment,hash,revision,JSON.stringify([tx])])
+  if(rows.length)return
+  const [saved]=await sql(`SELECT transactions FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment=$2
+   AND proofs->0->>'hash'=$3 AND proofs->0->>'bankRevision'=$4`,[owner,payment,hash,revision])
+  if(saved?.transactions?.length!==1||saved.transactions[0]!==tx)throw Error('Settlement mismatch')
  }
  async function start({owner,payment,sources,review,submit}){
   if(payment.startsWith('bank-direct:'))await prepareBankJournal()
@@ -55,14 +73,25 @@ export function multiJournal(query){
   return {state:'checking'}
  }
  async function drain(base){
-  const jobs=await sql(`UPDATE pocket_gateway_multi_v1 SET attempts=attempts+1,due=now()+interval '90 seconds'
-   WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1 WHERE due<=now() AND transactions IS NULL
-    ORDER BY due LIMIT 3 FOR UPDATE SKIP LOCKED)
-   RETURNING claim,proofs,total,attempts,dispatched<now()-interval '15 minutes' AS overdue`)
+  const jobs=await sql(`UPDATE pocket_gateway_multi_v1 SET attempts=attempts+1,
+   due=CASE WHEN transactions IS NULL THEN now()+interval '90 seconds'
+    ELSE now()+least(60,5*greatest(1,attempts))*interval '1 minute' END
+   WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1 WHERE due<=now()
+    ORDER BY (transactions IS NOT NULL),due LIMIT 3 FOR UPDATE SKIP LOCKED)
+   RETURNING claim,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`)
   const counts={funded:0,deferred:0,overdue:0}
   for(const job of jobs){
    try{
     const result=await scanUnifiedDelivery(job.proofs,String(job.total),base)
+    if(job.transactions){
+     if(result.state==='funded'&&result.transactions.length===1&&result.transactions[0]===job.transactions[0]){
+      const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET due=NULL
+        WHERE claim=$1 AND attempts=$2 AND transactions=$3::jsonb AND due IS NOT NULL RETURNING claim`,
+        [job.claim,job.attempts,JSON.stringify(result.transactions)])
+      counts.funded+=changed.length
+     }else counts.overdue++
+     continue
+    }
     if(result.state==='funded'){
      const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET transactions=$3,due=NULL,
       active_owner=NULL,base_lock=NULL,arc_lock=NULL,sol_lock=NULL
@@ -94,5 +123,5 @@ export function multiJournal(query){
   const rows=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE active_owner=$1 AND payment LIKE 'bank-direct:%' AND (dispatched IS NOT NULL OR expires>now()) LIMIT 1",[owner])
   return !!rows.length
  }
- return {lookup,start,drain,activeSend,bankUsed,bankProof}
+ return {lookup,start,drain,activeSend,bankUsed,bankProof,bankDelivered}
 }

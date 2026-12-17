@@ -109,6 +109,7 @@ async function readStatus(owner,id){
   readOwned:async()=>snapshot,readProviderDetail:readPaycrestOrderSnapshot
  })
  const r=await svc.status()
+ if(r.state==='delivered')return paidReceipt(id,execution,order,r.tx)
  if(r.state==='unsubmitted'){
   if(Date.parse(order.valid_until)<=Date.now()&&execution.state==='authorized')await executions.update({ownerId:owner,intentId:execution.id,state:'expired',expectedState:'authorized'})
   return {state:Date.parse(order.valid_until)<=Date.now()?'unsubmitted-final':'unsubmitted'}
@@ -120,6 +121,7 @@ async function readStatus(owner,id){
   const paid=await svc.paidBeforeFinality()
   if(!paid)return {state:'checking'}
   await recordGatewayBankSettlement(id,paid.detail,paid.tx)
+  await paid.afterSettlement()
   return paidReceipt(id,execution,order,paid.tx)
  }
  const current=await readPaycrestOrderSnapshot(order.paycrest_order_id)

@@ -130,11 +130,35 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  assert.equal(await journal.bankUsed('other'),false)
  const second={owner:'u',payment:'bank-direct:second',sources:[{domain:6,depositor:payer}]}
  assert.equal((await journal.start(second)).state,'busy')
+ const paid=await quick.paidBeforeFinality()
+ await Promise.all([paid.afterSettlement(),paid.afterSettlement()])
+ await assert.rejects(quick.status())
+ state.order.status='settled'
+ state.order.tx_hash=hash
+ assert.deepEqual(await quick.status(),{state:'delivered',tx:hash})
+ assert.equal(await quick.paidBeforeFinality(),null)
+ assert.equal(await journal.bankUsed('u'),false)
+ assert.equal((await journal.lookup('u',q.payment)).state,'checking')
+ assert.equal((await journal.drain({})).deferred,0)
+ assert.equal((await journal.drain({})).funded,0)
+ await submit()
+ assert.equal(posts,1)
+ await db.query("UPDATE pocket_gateway_multi_v1 SET due=now() WHERE payment=$1",[q.payment])
+ const wait=await journal.drain({...client,getBlock:async()=>({number:90n})})
+ assert.equal(wait.overdue,1)
+ assert.equal((await journal.lookup('u',q.payment)).state,'checking')
+ const next={...second,review:async()=>({proofs:[],total:'400000',expiresAt:Date.now()+30000}),submit:async()=>{}}
+ await journal.start(next)
+ assert.equal(await journal.bankUsed('u'),true)
+ await paid.afterSettlement()
+ assert.equal(await journal.bankUsed('u'),true)
+ await db.query("UPDATE pocket_gateway_multi_v1 SET due=CASE WHEN payment=$1 THEN now() ELSE now()+interval '1 hour' END",[q.payment])
  const result=await journal.drain({...client,getBlock:async()=>({number:120n,hash:blockHash}),getLogs:async()=>[log],
   getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:[mint,log]})})
  assert.equal(result.funded,1)
- assert.equal(await journal.bankUsed('u'),false)
+ assert.equal(await journal.bankUsed('u'),true)
  assert.equal((await journal.lookup('u',q.payment)).state,'funded')
+ state.order.status='pending'
  assert.equal((await svc.status()).state,'awaiting-provider')
  state.order.status='refunded'
  assert.equal((await svc.status()).state,'verify-refund')
@@ -148,7 +172,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  state.order.funding_tx_hash=hash
  assert.equal((await svc.status()).state,'settled')
  let sent=0
- const retry={...second,review:async()=>({proofs:[],total:'400000',expiresAt:Date.now()+30000}),submit:async()=>{sent++;throw Error('response lost')}}
+ const retry={...second,payment:'bank-direct:fourth',owner:'other',sources:[{domain:6,depositor:recipient}],review:async()=>({proofs:[],total:'400000',expiresAt:Date.now()+30000}),submit:async()=>{sent++;throw Error('response lost')}}
  await Promise.all([journal.start(retry),journal.start(retry)])
  assert.equal(sent,1)
  assert.equal(await journal.bankUsed('u'),true)

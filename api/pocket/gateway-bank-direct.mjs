@@ -93,12 +93,12 @@ export function directBankGateway(owner,id,domain,deps){
    const {tx}=await observedBankMint(proof,gateway.clients.base)
    if(!tx)return null
    check(!order.funding_tx_hash||order.funding_tx_hash===tx)
-   return {tx,detail}
+   return {tx,detail,afterSettlement:()=>gateway.journal.bankDelivered(owner,payment,proof.hash,proof.bankRevision,tx)}
   },
   async status(){
    const row=await gateway.journal.lookup(owner,payment)
    if(!row)return {state:'unsubmitted'}
-   if(row.state!=='funded')return {state:'checking'}
+   if(row.state!=='funded'&&!row.delivered)return {state:'checking'}
    const {execution,order}=await readOwned(owner,id)
    check(execution.ownerId===owner&&execution.resourceId===id&&execution.metadata.funding==='gateway-direct'&&
     execution.providerReference===order.paycrest_order_id&&order.intent_id===id)
@@ -107,6 +107,10 @@ export function directBankGateway(owner,id,domain,deps){
    check(row.revision===orderRevision(owner,id,execution,order,wallet(order.receive_address),wallet(order.refund_address),units(order.amount_usdc),deadline))
    check(row.transactions.length===1&&/^0x[0-9a-f]{64}$/.test(row.transactions[0]))
    if(order.funding_tx_hash)check(order.funding_tx_hash===row.transactions[0])
+   if(row.delivered){
+    check(order.status==='settled'&&order.tx_hash===row.transactions[0])
+    return {state:'delivered',tx:row.transactions[0]}
+   }
    if(order.status==='refunded'||order.status==='expired'){
     if(readProviderDetail){
      try{
