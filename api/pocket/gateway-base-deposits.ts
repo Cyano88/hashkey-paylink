@@ -33,7 +33,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    due timestamptz, created timestamptz NOT NULL DEFAULT now(),
    CHECK ((state IN ('creating','approval','settling') AND active_owner IS NOT NULL AND active_owner=owner AND active_wallet IS NOT NULL AND active_wallet=wallet)
     OR (state IN ('review','completed','cancelled','expired','failed') AND active_owner IS NULL AND active_wallet IS NULL))
-  )`).then(()=>d.query("ALTER TABLE pocket_gateway_deposit_v1 ADD COLUMN IF NOT EXISTS source_chain text NOT NULL DEFAULT 'base' CHECK(source_chain IN ('base','arc'))")).catch(e=>{init=undefined;throw e})
+  )`).then(()=>d.query("ALTER TABLE pocket_gateway_deposit_v1 ADD COLUMN IF NOT EXISTS source_chain text NOT NULL DEFAULT 'base' CHECK(source_chain IN ('base','arc')), ADD COLUMN IF NOT EXISTS settlement_checks integer NOT NULL DEFAULT 0")).catch(e=>{init=undefined;throw e})
   await init
   return (await d.query(text,args)).rows
  }
@@ -42,11 +42,21 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   return row?{id:row.id,state:row.state,...(row.source_chain==='arc'?{chain:'arc'}:{})}:null
  }
  async function settle(id:string){
-  const [row]=await sql(`UPDATE pocket_gateway_deposit_v1 SET due=now()+interval '45 seconds'
+  const [row]=await sql(`UPDATE pocket_gateway_deposit_v1 SET due=now()+interval '45 seconds',settlement_checks=settlement_checks+1
    WHERE id=$1 AND state='settling' AND due<=now() RETURNING *`,[id])
   if(!row)return
   check(row.source_chain==='arc'||row.source_chain==='base')
-  if(await d.verify({chain:row.source_chain,wallet:row.wallet,credit:row.credit,fee:row.fee,recipient:row.recipient,hash:row.hash as Hex})){
+  let verified=false
+  try{
+   verified=await d.verify({chain:row.source_chain,wallet:row.wallet,credit:row.credit,fee:row.fee,recipient:row.recipient,hash:row.hash as Hex})
+  }finally{
+   // Keep the lease while checking. A missing receipt or indexing delay can clear quickly on Arc.
+   if(!verified&&row.source_chain==='arc'&&row.settlement_checks<=5){
+    const seconds=[2,3,5,10,20][row.settlement_checks-1]
+    await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 second') WHERE id=$1 AND state='settling' AND settlement_checks=$2",[id,row.settlement_checks,seconds])
+   }
+  }
+  if(verified){
    await sql(`UPDATE pocket_gateway_deposit_v1 SET state='completed',active_owner=NULL,active_wallet=NULL,due=NULL
     WHERE id=$1 AND state='settling' AND hash=$2`,[id,row.hash])
   }
@@ -120,8 +130,11 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    }
   }
   if(action==='deposit-status')await settle(id)
-  const final=(await get()).state
-  return {id,state:final==='review'?'expired':final}
+  const final=await get()
+  if(final.state==='completed')return {id,state:'completed',receipt:{
+   credit:final.credit,fee:final.fee,txHash:final.hash,chain:final.source_chain
+  }}
+  return {id,state:final.state==='review'?'expired':final.state}
  }
  return {handle,drain}
 }

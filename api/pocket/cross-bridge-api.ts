@@ -14,7 +14,8 @@ import {crossBridgeEnabled,crossBridgePreview,crossBridgeResponse,crossBridgeRun
 import {crossBridgeNetwork,crossBridgePair,CROSS_BRIDGE_ROLLOUT_NETWORKS} from '../../src/pocket/lib/pocketCrossBridgeAssets.js'
 import type {CrossBridgeOperation} from './cross-bridge-operations.js'
 import {recoverLayerSwapSource,readCrossBridgeCircleSourceState} from './cross-bridge-circle-source.js'
-const defaults={identity:verifiedPrivyUser,durable:hasRenderDurableStore,enabled:crossBridgeEnabled,quote:quoteCrossBridgeOwned,open:openCrossBridgeReview,store:crossBridgeReservationStore,runtime:crossBridgeRuntime,list:listCrossBridgeOperations,reconcile:reconcileCrossBridge,response:crossBridgeResponse}
+import {cashBridgeRoute} from './cross-bridge-provider.js'
+const defaults={canFundArc:async(owner:string)=>(await import('./gateway-review.js')).canFundArcCash(owner),identity:verifiedPrivyUser,durable:hasRenderDurableStore,enabled:crossBridgeEnabled,quote:quoteCrossBridgeOwned,open:openCrossBridgeReview,store:crossBridgeReservationStore,runtime:crossBridgeRuntime,list:listCrossBridgeOperations,reconcile:reconcileCrossBridge,response:crossBridgeResponse}
 /** No client-supplied wallets, fee policy, calls, source proof or settlement. */
 export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
  const d={...defaults,...overrides}
@@ -32,7 +33,7 @@ export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
    if(action==='quote'||action==='preview'){
     const source=crossBridgeNetwork(b.source),destination=crossBridgeNetwork(b.destination),pair=crossBridgePair(source,destination,b.from,b.to)
     if(typeof b.amount!=='string'||!new RegExp('^\\d{1,20}(?:\\.\\d{1,'+pair.tokenIn.decimals+'})?$').test(b.amount))return res.status(400).json({ok:false,error:'Enter a valid amount.'})
-    if(b.purpose!==undefined&&(b.purpose!=='cash'||destination!=='base'||b.to!=='USDC'))return res.status(400).json({ok:false,error:'Cash funding must be delivered as USDC to Base.'})
+    if(b.purpose!==undefined&&(b.purpose!=='cash'||!cashBridgeRoute(source,destination,b.to)))return res.status(400).json({ok:false,error:'Choose a supported cash funding route.'})
     if(action==='preview'){
      assertCrossBridgeRollout(source,destination)
      const amountUnits=parseUnits(b.amount,pair.tokenIn.decimals)
@@ -47,11 +48,13 @@ export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
     // Keep the new return bridge available for price previews and existing status reads.
     if(source==='celo'&&destination==='base'&&b.from==='cNGN'&&b.to==='USDC'&&!b.purpose)
      return res.status(422).json({ok:false,code:'bridge_preview_only',error:'Preview only.'})
+    if(b.purpose==='cash'&&destination==='arc'&&!await d.canFundArc(owner))return res.status(409).json({ok:false,error:'Check your Arc wallet and any pending top-up before adding cash.'})
     const saved=await d.quote({ownerId:owner,source,destination,from:b.from,to:b.to,amountUnits:String(parseUnits(b.amount,pair.tokenIn.decimals)),circleUserToken:typeof b.circleUserToken==='string'?b.circleUserToken:undefined,maximum:b.maximum===true,walletGas:b.walletGas===true,...(b.purpose==='cash'?{purpose:'cash' as const}:{})})
     const opened=await d.open(saved.quoteToken,owner)
     return res.json({ok:true,quote:crossBridgePreview(opened),quoteToken:saved.quoteToken,sufficientBalance:true,...(opened.quote.input.purpose==='cash'&&(opened.quote.walletGasUnits||['xlayer','bsc'].includes(opened.quote.input.source))&&opened.quote.wallets.source.provider==='privy'?{signingRequest:crossBridgePrivyRequest(opened,process.env.PRIVY_APP_ID||process.env.VITE_PRIVY_APP_ID||'')}:{})})
    }
    const token=typeof b.quoteToken==='string'?b.quoteToken:'',review=await d.open(token,owner,{recovery:!['prepare','submit'].includes(action)}),id=review.quote.id
+   if(action==='prepare'&&review.quote.input.purpose==='cash'&&review.quote.input.destination==='arc'&&!await d.canFundArc(owner))return res.status(409).json({ok:false,error:'Check your Arc wallet and any pending top-up before adding cash.'})
    if(['prepare','submit'].includes(action)&&review.quote.input.source==='celo'&&review.quote.input.purpose==='cash'&&review.quote.wallets.source.provider==='privy'&&!review.quote.walletGasUnits)
     return res.status(422).json({ok:false,code:'celo_cash_preview_only',error:'Cash top-ups from Celo are currently unavailable.'})
    const existing=action==='prepare'?undefined:await d.store.read(id)
