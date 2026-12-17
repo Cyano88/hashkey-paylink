@@ -32,12 +32,38 @@ export async function observedBankMint(row,base){
     row.token==='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'&&/^0x[a-f0-9]{64}$/.test(row.hash))
   return scanAt(row,base,'latest')
 }
-async function scanAt(row,base,blockTag){
+// A single recovery pass shares a consistent finality snapshot. Never cache across passes.
+export function deliveryBatch(client){
+ const reads=new Map()
+ function once(key,read){
+  if(!reads.has(key))reads.set(key,read())
+  return reads.get(key)
+ }
+ const base={
+  getChainId:()=>once('chain',()=>client.getChainId()),
+  getBlock:q=>once('block:'+(q.blockTag??q.blockNumber),()=>client.getBlock(q)),
+  getTransactionReceipt:q=>once('receipt:'+q.hash,()=>client.getTransactionReceipt(q)),
+  getLogs:q=>client.getLogs(q)
+ }
+ return (rows,total,observed)=>scanUnifiedDelivery(rows,total,base,observed)
+}
+async function scanAt(row,base,blockTag,knownTx){
   check(await base.getChainId()===8453)
   const head=await base.getBlock({blockTag})
   const number=blockTag==='latest'?head.number-2n:head.number
   const fromBlock=BigInt(row.cursor)
   if(typeof number!=='bigint'||number<fromBlock)return {}
+  if(knownTx){
+    const receipt=await base.getTransactionReceipt({hash:knownTx})
+    check(receipt?.status==='success'&&receipt.transactionHash===knownTx&&
+      typeof receipt.blockNumber==='bigint'&&receipt.blockNumber>=fromBlock&&
+      /^0x[0-9a-f]{64}$/.test(receipt.blockHash))
+    if(receipt.blockNumber>number)return {}
+    const attestations=receipt.logs.filter(l=>matches(l,row))
+    check(attestations.length===1&&attestations[0].transactionHash===knownTx&&
+      attestations[0].blockHash===receipt.blockHash&&attestations[0].blockNumber===receipt.blockNumber)
+    return verifyReceipt(row,base,receipt)
+  }
   const toBlock=number<fromBlock+499n?number:fromBlock+499n
   const logs=await base.getLogs({address:row.minter,event,args:{transferSpecHash:row.hash},fromBlock,toBlock})
   check(Array.isArray(logs))
@@ -50,21 +76,24 @@ async function scanAt(row,base,blockTag){
     const r=await base.getTransactionReceipt({hash:log.transactionHash})
     check(r.status==='success'&&r.transactionHash===log.transactionHash&&r.blockNumber===log.blockNumber&&
       r.blockHash===log.blockHash&&r.logs.some(l=>matches(l,row)&&l.logIndex===log.logIndex))
+    return verifyReceipt(row,base,r)
+  }
+}
+async function verifyReceipt(row,base,r){
     if(row.bankRevision){
       const transfer=keccak256(toHex('Transfer(address,address,uint256)'))
       check(r.logs.filter(l=>!l.removed&&same(l.address,row.token)&&l.topics.length===3&&
         l.topics[0]===transfer&&l.topics[1]===padHex('0x00')&&l.topics[2]===padHex(row.recipient)&&
-        l.blockHash===r.blockHash&&l.transactionHash===r.transactionHash&&l.data===toHex(BigInt(row.units),{size:32})).length===1)
+        l.blockNumber===r.blockNumber&&l.blockHash===r.blockHash&&l.transactionHash===r.transactionHash&&l.data===toHex(BigInt(row.units),{size:32})).length===1)
     }
     check((await base.getBlock({blockNumber:r.blockNumber})).hash===r.blockHash)
     return {tx:r.transactionHash}
-  }
 }
 
 
 // Input must come from the server's original transfer plan, never an HTTP body.
 // Partial delivery cannot release a funding lock or trigger the provider payout.
-export async function scanUnifiedDelivery(rows,total,base){
+export async function scanUnifiedDelivery(rows,total,base,observed=null){
   check(Array.isArray(rows)&&rows.length>=1&&rows.length<=3&&typeof total==='string'&&/^[1-9]\d{0,17}$/.test(total))
   const seen=new Set(),domains=new Set()
   let sum=0n
@@ -78,9 +107,13 @@ export async function scanUnifiedDelivery(rows,total,base){
     seen.add(row.hash);domains.add(row.domain);sum+=BigInt(row.units)
   }
   check(sum===BigInt(total))
+  if(observed!==null){
+    check(Array.isArray(observed)&&observed.length===1&&typeof observed[0]==='string'&&/^0x[a-f0-9]{64}$/.test(observed[0])&&
+      rows.length===1&&rows[0].bankRevision&&[6,26].includes(rows[0].domain))
+  }
   const transactions=[],cursors={}
   for(const row of rows){
-    const result=await scanDelivery(row,base)
+    const result=await scanAt(row,base,'finalized',observed?.[0])
     if(result.tx)transactions.push(result.tx)
     else if(result.cursor!==undefined)cursors[row.hash]=String(result.cursor)
   }

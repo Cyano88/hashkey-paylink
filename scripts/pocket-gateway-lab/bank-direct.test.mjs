@@ -153,7 +153,8 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  await paid.afterSettlement()
  assert.equal(await journal.bankUsed('u'),true)
  await db.query("UPDATE pocket_gateway_multi_v1 SET due=CASE WHEN payment=$1 THEN now() ELSE now()+interval '1 hour' END",[q.payment])
- const result=await journal.drain({...client,getBlock:async()=>({number:120n,hash:blockHash}),getLogs:async()=>[log],
+ const result=await journal.drain({...client,getBlock:async()=>({number:120n,hash:blockHash}),
+  getLogs:async()=>{throw Error('settled payout must use the recorded transaction hash')},
   getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:[mint,log]})})
  assert.equal(result.funded,1)
  assert.equal(await journal.bankUsed('u'),true)

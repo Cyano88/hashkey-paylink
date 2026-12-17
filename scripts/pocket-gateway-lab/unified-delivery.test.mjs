@@ -1,5 +1,5 @@
 import {encodeAbiParameters,padHex,keccak256,toHex} from 'viem'
-import {scanUnifiedDelivery} from '../../api/pocket/gateway-delivery.mjs'
+import {scanUnifiedDelivery,deliveryBatch} from '../../api/pocket/gateway-delivery.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 const hash=n=>'0x'+String(n).repeat(64)
@@ -23,4 +23,53 @@ test('reject wrong domain, total, recipient, duplicated proof or inconsistent re
  for(const change of [{domain:6},{recipient:'0x'+'2'.repeat(40)},{hash:rows[0].hash},{units:'200001'},{source:hash(7)}])
   await assert.rejects(scanUnifiedDelivery([...rows.slice(0,2),{...rows[2],...change}],'600000',client))
  await assert.rejects(scanUnifiedDelivery(rows,'600000',{...client,getTransactionReceipt:async()=>({...await client.getTransactionReceipt(),logs:logs.slice(0,2)})}))
+})
+const paidRow={...rows[0],bankRevision:'paid'}
+function paidReceipt(i=1){
+ const tx=hash(i),blockNumber=110n+BigInt(i),blockHash=hash(i+4)
+ const proof={...logs[0],blockNumber,transactionHash:tx,blockHash}
+ const mint={...proof,logIndex:1,address:paidRow.token,data:toHex(200000n,{size:32}),
+  topics:[keccak256(toHex('Transfer(address,address,uint256)')),padHex('0x00'),padHex(paidRow.recipient)]}
+ return {status:'success',transactionHash:tx,blockNumber,blockHash,logs:[proof,mint]}
+}
+test('three paid transfers share Base reads and skip all range scans',async()=>{
+ const count={chain:0,head:0,blocks:0,receipts:0,logs:0}
+ const rpc={
+  async getChainId(){count.chain++;return 8453},
+  async getBlock(q){
+   if(q.blockTag){assert.equal(q.blockTag,'finalized');count.head++;return {number:120n}}
+   count.blocks++;return {hash:hash(Number(q.blockNumber)-106)}
+  },
+  async getTransactionReceipt({hash}){count.receipts++;return paidReceipt(Number(hash[2]))},
+  async getLogs(){count.logs++;throw Error('unexpected log scan')}
+ }
+ const scan=deliveryBatch(rpc)
+ assert.equal(count.chain,0)
+ for(const i of [1,2,3]){
+  const result=await scan([paidRow],'200000',[hash(i)])
+  assert.deepEqual(result,{state:'funded',transactions:[hash(i)]})
+ }
+ assert.deepEqual(count,{chain:1,head:1,blocks:3,receipts:3,logs:0})
+ await scan([paidRow],'200000',[hash(1)])
+ assert.equal(count.blocks,3);assert.equal(count.receipts,3)
+ await deliveryBatch(rpc)([paidRow],'200000',[hash(1)])
+ assert.equal(count.chain,2);assert.equal(count.head,2)
+})
+test('stored bank hash requires a successful, canonical, finalized receipt and exact mint',async()=>{
+ const good=paidReceipt(),[proof,mint]=good.logs
+ const verify=(receipt,head=120n,block=good.blockHash)=>deliveryBatch({
+  ...client,getLogs:async()=>{throw Error('unexpected range scan')},
+  getBlock:async q=>q.blockTag?{number:head}:{hash:block},
+  getTransactionReceipt:async()=>receipt
+ })([paidRow],'200000',[good.transactionHash])
+ assert.equal((await verify(good,110n)).state,'checking')
+ await assert.rejects(verify(good,120n,hash(0)))
+ for(const bad of [null,{...good,status:'reverted'},{...good,transactionHash:hash(2)},
+   ...[[proof],[mint],[proof,proof,mint],[proof,mint,mint],[{...proof,removed:true},mint],
+   [proof,{...mint,data:toHex(1n,{size:32})}],[proof,{...mint,topics:[...mint.topics.slice(0,2),hash(2)]}],
+   [proof,{...mint,blockHash:hash(4)}],[{...proof,transactionHash:hash(3)},mint]].map(logs=>({...good,logs}))]){
+  await assert.rejects(verify(bad))
+ }
+ await assert.rejects(deliveryBatch(client)([rows[0]],'200000',[hash(1)]))
+ await assert.rejects(deliveryBatch(client)([paidRow],'200000',[]))
 })

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {scanUnifiedDelivery} from './gateway-delivery.mjs'
+import {deliveryBatch} from './gateway-delivery.mjs'
 
 // Auto-commit pool only. Never store signatures, PIN tokens or replayable requests.
 export function multiJournal(query){
@@ -80,9 +80,10 @@ export function multiJournal(query){
     ORDER BY (transactions IS NOT NULL),due LIMIT 3 FOR UPDATE SKIP LOCKED)
    RETURNING claim,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`)
   const counts={funded:0,deferred:0,overdue:0}
+  const scan=deliveryBatch(base)
   for(const job of jobs){
    try{
-    const result=await scanUnifiedDelivery(job.proofs,String(job.total),base)
+    const result=await scan(job.proofs,String(job.total),job.transactions)
     if(job.transactions){
      if(result.state==='funded'&&result.transactions.length===1&&result.transactions[0]===job.transactions[0]){
       const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET due=NULL
