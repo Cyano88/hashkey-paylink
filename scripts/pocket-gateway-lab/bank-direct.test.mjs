@@ -13,7 +13,12 @@ const order={intent_id:'bank',paycrest_order_id:'p',status:'pending',source_netw
  amount_ngn:'600',fiat_currency:'NGN',bank_last4:'1234',bank_account_name:'Test',refund_address:payer,payer_wallet:payer,
  valid_until:expiry,receive_address:recipient,raw:{providerAccount:{amountToTransfer:'0.400000',network:'base',currency:'USDC',validUntil:expiry,receiveAddress:recipient}}}
 test('reject mismatched orders before signing',()=>{
- const terms=(e,o)=>bankTerms('u','bank',e,o,Date.now())
+  const terms=(e,o)=>bankTerms('u','bank',e,o,Date.now())
+  const compare=(input,stored)=>terms({...execution,metadata:{...execution.metadata,amountNgn:input}},{...order,amount_ngn:stored})
+  assert.doesNotThrow(()=>compare('1000','1000.00'))
+  assert.doesNotThrow(()=>compare('1000.5','1000.50'))
+  for(const invalid of ['1000.01','999.99','1000.001','1e3','-1000','',null,1000])
+    assert.throws(()=>compare('1000',invalid))
  for(const x of [{ownerId:'wrong'},{metadata:{...execution.metadata,funding:'wallet'}},{providerReference:'other'},{state:'submitted'}])
   assert.throws(()=>terms({...execution,...x},order))
  for(const x of [{refund_address:recipient},{amount_usdc:'0.5'},{valid_until:new Date().toISOString()},{tx_hash:'existing'},{receive_address:payer},{status:'settled'}])
