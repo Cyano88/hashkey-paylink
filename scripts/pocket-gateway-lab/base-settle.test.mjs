@@ -42,6 +42,21 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  assert.equal((await active()).state,'idle')
  const go=(action,input={})=>s.handle('me',{action:'deposit-'+action,userToken:'private',...input},chain)
  const review=()=>go('review',{credit:'500000'})
+ if(chain==='arc'){
+  let estimates=0,available=501999n
+  const fixed=depositService({...deps,create:async p=>{await deps.create(p);return {challengeId:'fixed-challenge'}},available:async()=>available,quote:async(...args)=>{estimates++;assert.equal(args[5],true);return deps.quote()}})
+  const run=(action,body)=>fixed.handle('me',{action:'deposit-'+action,userToken:'private',...body},chain)
+  await assert.rejects(run('review',{budget:'502001'}))
+  const q=await run('review',{budget:'502000'})
+  const submit=()=>run('confirm',{id:q.id,approval:'valid'})
+  assert.equal((await submit()).state,'expired')
+  available=502000n
+  assert.equal((await submit()).state,'approval')
+  assert.equal(estimates,2);assert.equal(sends,1)
+  state={status:'failed',notSubmitted:true,approvalOutcome:'cancelled'}
+  assert.equal((await run('status',{id:q.id})).state,'cancelled')
+  state={status:'pending'};sends=0
+ }
  let {id}=await review()
  await assert.rejects(s.handle('me',{action:'deposit-confirm',id,userToken:'private',approval:'valid'},chain==='arc'?'base':'arc'))
  const confirm=(approval='valid')=>go('confirm',{approval,id})
@@ -69,6 +84,10 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  const restart=depositService(deps)
  await query("UPDATE pocket_gateway_deposit_v1 SET due=now() WHERE state='settling'")
  verified=true;await restart.drain()
+ const events=await restart.cashEvents('me')
+ assert.equal(events.length,chain==='arc'?1:0)
+ if(chain==='arc'){assert.equal(events[0].credit,'500000');assert.ok(Number(events[0].credited_ms)>0)}
+ assert.deepEqual(await restart.cashEvents('other'),[])
  const completed=await status()
  assert.equal(completed.state,'completed')
  assert.deepEqual(completed.receipt,{credit:'500000',fee:'2000',txHash:hash,chain})

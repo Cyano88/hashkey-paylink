@@ -170,3 +170,16 @@ await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,0);ass
 crossContext={...crossContext,paycrestStatus:'completed',receivedAmount:'0.177184',destinationTxHash:mintHash,statusUpdatedAt:now};
 await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,1);assert.equal(crossHeld.length,0);assert.equal(crossPushes[0].title,'Bridge successful');assert.match(crossPushes[0].body,/0.177184 USDT on Arbitrum/);
 console.log('PASS cross-journal arrival deferred and replaced by one verified bridge completion notification.');
+
+for(const state of ['settling','completed']){
+ const notices=[]
+ const deposit={id:'fixture',credit:'998000',hash:billHash,state,credited_ms:state==='completed'?now:null}
+ await runPocketMoneyPushWorker({configured:()=>true,listOwners:async()=>['cash'],readWallets:async()=>[],listActions:async()=>[],listRequests:async()=>[],
+  readDisplayCurrency:async()=>'USDC',cashEvents:async()=>[deposit],
+  readActivity:async()=>[row({txHash:sourceHash,direction:'out'}),row({txHash:mintHash,direction:'in'}),row({txHash:billHash,direction:'out'})],
+  readContext:async()=>[{...row({txHash:sourceHash,direction:'out'}),source:'wallet-bridge',chain:'base',destination:'arc',activityLabel:'Cash top-up',destinationTxHash:mintHash,paycrestStatus:'completed'}],
+  sendPush:async(owner,event,input)=>{notices.push(input);return true},now:()=>now})
+ assert.deepEqual(notices.map(x=>x.title),state==='completed'?['Cash added']:[])
+ if(notices.length)assert.equal(notices[0].eventId,'pocket-payment:gateway:fixture:completed')
+}
+console.log('PASS Arc top-up: bridge and deposit debits silent, notification only after verified credit')

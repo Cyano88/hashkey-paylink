@@ -33,7 +33,7 @@ const defaults={
 }
 
 // The client supplies no recipient or contract data. Simulate only, never request a challenge.
-export async function directDepositReview(owner:string,credit:string,userToken:string,deps:Partial<typeof defaults>={},chain:'base'|'arc'='base'){
+export async function directDepositReview(owner:string,credit:string,userToken:string,deps:Partial<typeof defaults>={},chain:'base'|'arc'='base',fixedDebit=false){
  const d={...defaults,...deps}
  check(owner&&typeof credit==='string'&&/^[1-9][0-9]{0,15}$/.test(credit)&&BigInt(credit)<=BigInt(Number.MAX_SAFE_INTEGER)&&
   typeof userToken==='string'&&userToken.trim()&&userToken.length<=8000)
@@ -41,20 +41,27 @@ export async function directDepositReview(owner:string,credit:string,userToken:s
  check(link&&link.privyUserId===owner&&link.chain===chain&&link.purpose==='payment'&&link.circleBlockchain===chain.toUpperCase()&&
   link.circleWalletId&&isAddress(link.circleWalletAddress)&&link.circleWalletAddress!==zeroAddress)
  const walletAddress=link.circleWalletAddress,walletId=link.circleWalletId
- const amount=BigInt(credit),expires=d.now()+30000
- const [available,rate]=await Promise.all([d.available(walletAddress,chain),chain==='arc'?100_000_000n:d.rate()])
+ check(!fixedDebit||chain==='arc')
+ const budget=BigInt(credit),expires=d.now()+30000
+ const [available,rate,estimate]=await Promise.all([
+  d.available(walletAddress,chain),chain==='arc'?100_000_000n:d.rate(),
+  fixedDebit&&!deps.simulate?import('../circle-solana-email.js').then(api=>api.ownedBatchEstimator({chain,userToken,walletId,walletAddress})):undefined
+ ])
  check(typeof available==='bigint'&&available>=0n&&typeof rate==='bigint'&&rate>0n)
  let fee=1n
  for(let pass=0;pass<4;pass++){
+  const amount=fixedDebit?budget-fee:budget
+  if(amount<=0n)return {code:'insufficient'} as const
   if(amount+fee>BigInt(Number.MAX_SAFE_INTEGER))return {code:'cap'} as const
   if(amount+fee>available)return {code:'insufficient'} as const
   check(d.now()<expires)
   const callData=depositBatch(amount,fee,chain)
-  const next=nativeFeeToUsdcUnits(await d.simulate({chain,userToken,walletId,walletAddress,callData}),rate)
+  const next=nativeFeeToUsdcUnits(estimate?await estimate(callData):await d.simulate({chain,userToken,walletId,walletAddress,callData}),rate)
   const validMs=expires-d.now()
   check(validMs>1000)
-  if(next===fee){
-   return {ok:true,reviewOnly:true,route:chain==='arc'?'arc-direct':'base-direct',credit,debit:String(amount+fee),fee:String(fee),validMs} as const
+  // Only accept a simulated batch whose quoted reimbursement covers its own cost.
+  if(next===fee||(fixedDebit&&next<fee&&fee-next<=1n)){
+   return {ok:true,reviewOnly:true,route:chain==='arc'?'arc-direct':'base-direct',credit:String(amount),debit:String(amount+fee),fee:String(fee),validMs} as const
   }
   fee=next
  }

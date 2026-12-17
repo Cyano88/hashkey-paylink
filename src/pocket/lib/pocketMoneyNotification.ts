@@ -10,6 +10,7 @@ const predictionUsd=(value:string|undefined)=>value&&value.length<=32&&/^(?:0|[1
 export function pocketMoneyNotification(row:PocketActivityRow):PocketMoneyNotice|null {
  const source=(row.source||'').replace(/_/g,'-'),state=(row.bankSettlementStatus||row.paycrestStatus||'').toLowerCase()
  if(row.fundingOnly||row.fundingParent||source==='request'||source==='collection')return null
+ if(source==='wallet-bridge'&&row.destination==='arc'&&row.activityLabel==='Cash top-up'&&state==='completed')return null
  if(source==='wallet-swap'||source==='wallet-bridge')return pocketExchangeNotification(row)
  const refunded=['refunded','reversed'].includes(state),refundAvailable=state==='refund available',failed=['failed','rejected','cancelled','canceled','expired','reverted'].includes(state)
  const bank=source==='bank-withdraw',bill=source==='bills',merchant=isIncomingPosPayment(row)||source==='bank-receive',purchase=source==='purchase'||source==='xpay'

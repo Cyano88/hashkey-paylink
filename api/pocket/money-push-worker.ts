@@ -1,3 +1,4 @@
+import {gatewayCashNotice} from './gateway-cash-notification.js'
 import {localCurrencyProfileRepository} from '../local-currency-profile.js'
 import {readPocketPaycrestQuote} from './fx-quote.js'
 import {cashNotificationBody} from './cash-notification-body.js'
@@ -42,6 +43,7 @@ type Dependencies = {
   findEvm: typeof findEvmUsdcTransfer
   findSolana: typeof findSolanaUsdcTransfer
   sendPush: typeof sendPocketPush
+  cashEvents(owner:string):Promise<Record<string,unknown>[]>
   readContext: typeof readPocketNotificationActivity
   reconcileUsdt: typeof reconcileUsdtBridge
   reconcileXLayerOutbound: typeof reconcileXLayerOutboundBridge
@@ -78,6 +80,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
     findEvm: findEvmUsdcTransfer,
     findSolana: findSolanaUsdcTransfer,
     sendPush: sendPocketPush,
+    cashEvents:async owner=>overrides.readContext||process.env.POCKET_GATEWAY_ARC_DEPOSIT!=='true'?[]:(await import('./gateway-base-deposits.js')).baseDeposits.cashEvents(owner),
     readContext: readPocketNotificationActivity,
     reconcileUsdt: reconcileUsdtBridge,
     reconcileXLayer: reconcileXLayerBridge,
@@ -107,9 +110,9 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const cutoff = dependencies.now() - lookbackMs
       // Cash receipts already carry the verified credit. An unrelated wallet scan
       // must not delay their push or age them out during a worker restart.
-      const context = await dependencies.readContext(ownerId)
+      const [context,gateway]=await Promise.all([dependencies.readContext(ownerId),dependencies.cashEvents(ownerId).catch(()=>[])])
       const since = dependencies.now() - 24 * 60 * 60_000
-      const cashNotices = context.map(pocketMoneyNotification).filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since)
+      const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since)
       const cashSent = cashNotices.length && dependencies.sendPush === sendPocketPush
         ? await deliveredPocketPushEvents(ownerId,cashNotices.map(n=>n.eventId)) : new Set<string>()
       for (const notice of cashNotices) {
@@ -131,6 +134,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const rows = mergePocketActivityRows([...deferred,...eventPushes],rawRows)
       const ownWallets = new Set(wallets.map(item => item.walletAddress.toLowerCase()))
       const ignoredHashes = actionHashes(actions)
+      for(const entry of gateway)if(typeof entry.hash==='string')ignoredHashes.add(entry.hash.toLowerCase())
       let notificationContext = context
       // Recover bridge context before generic transfer notifications race it.
       for (const action of actions.filter(item => ['wallet.usdt-bridge','wallet.xlayer-bridge'].includes(item.action) && ['started','submitted'].includes(item.status) && item.metadata?.quoteToken).slice(0, 4)) {
