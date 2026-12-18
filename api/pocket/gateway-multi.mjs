@@ -51,7 +51,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
   const to=bankPayment?6:quote.destinationDomain??6
   check(to===6||to===26||to===5)
-  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,bankPayment&&review,to):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,review,to):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
   return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
@@ -83,11 +83,15 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    return {burnIntent,signature,...(domain===5?{}:{contractSigner:true})}
   })
   return journal.start({owner,payment,sources:binding.sources,review:async()=>{
+   let stage='quote'
+   try{
    const {binding:fresh,estimate,links}=await context(owner,payment)
+   stage='recipient-binding'
    if(bankPayment)check(validBankQuote(estimate))
-   check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length&&(bankPayment||BigInt(estimate.estimatedFee)<=BigInt(estimatedFee)))
+   check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length)
    const to=intents[0].spec.destinationDomain
    check((to===6||(to===26||to===5)&&!bankPayment)&&intents.every(i=>i.spec.destinationDomain===to))
+   stage='network'
    const destinationClient=clients[chains[to]]
    if(to!==5)check(await destinationClient.getChainId()===(to===26?5042:8453))
    const cursor=to===5?null:await destinationClient.getBlockNumber({cacheTime:0})
@@ -95,9 +99,14 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    const proofs=await Promise.all(batch.map(async({burnIntent:intent,signature},i)=>{
     const {spec:s}=intent,domain=s.sourceDomain,chain=chains[domain],link=links[chain]
     const current=estimate.intents[i]
-    // A bank quote may move within the signed ceiling. Submit the original signed intent.
-    check(isDeepStrictEqual({...current.spec,salt:s.salt},s)&&(bankPayment?BigInt(current.maxFee)<=BigInt(intent.maxFee):current.maxFee===intent.maxFee))
+    // A quote may move within the signed ceiling. Submit the original signed intent.
+    stage='signed-intent'
+    check(isDeepStrictEqual({...current.spec,salt:s.salt},s))
+    stage='fee'
+    if(BigInt(current.maxFee)>BigInt(intent.maxFee))throw Error('cash-fee-changed')
+    stage='wallet'
     const wallet=await readWallet(owner,link.circleWalletId)
+    stage='signature'
     const client=clients[chain]
     let height
     if(domain===5){
@@ -111,21 +120,29 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
      height=await client.getBlockNumber({cacheTime:0})
      check(typeof height==='bigint')
     }
+    stage='block-height'
     check(height>0&&BigInt(height)<BigInt(intent.maxBlockHeight))
     if(to===5)return {domain,destinationDomain:5,source:s.sourceDepositor,units:s.value,hash:transferHash(s),minter:s.destinationContract,token:s.destinationToken,recipient:s.destinationRecipient}
     return {...(to===26?{destinationDomain:to}:{}),...(bankPayment?{bankRevision:binding.revision}:{}),domain,source:s.sourceDepositor,units:s.value,hash:transferHash(s),cursor:String(cursor),
      minter:address(s.destinationContract),token:address(s.destinationToken),recipient:address(s.destinationRecipient)}
    }))
+   stage='recipient-recheck'
    const final=await readPayment(owner,payment)
    check(final.owner===owner&&final.payment===payment&&final.state==='review'&&final.revision===binding.revision&&
     final.total===binding.total&&final.kind===binding.kind&&final.expiresAt===binding.expires&&(sendOnly?final.payer===binding.payer&&final.recipient===binding.recipient&&final.recipient===(to===5?intents[0].spec.destinationRecipient:address(intents[0].spec.destinationRecipient)):final.payer===address(intents[0].spec.destinationRecipient)))
+   stage='authorization'
    check(now()<expiresAt&&await authorize({owner,payment,digest:'0x'+digest.toString('hex'),revision:binding.revision,expiresAt})===true&&now()<expiresAt)
    return {proofs,total:binding.total,expiresAt}
+   }catch(error){
+    if(!bankPayment)console.warn('[gateway] cash send stopped before dispatch',now()>=expiresAt?'expired':stage)
+    throw error
+   }
   },submit:async()=>{
    check(now()<expiresAt)
    const response=await request('https://gateway-api.circle.com/v1/transfer?enableForwarder=true',{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/json'},body:JSON.stringify(batch)})
+   if(!bankPayment&&!response.ok)console.warn('[gateway] cash send provider status',response.status)
    await response.body?.cancel()
    check(response.ok)
   }})

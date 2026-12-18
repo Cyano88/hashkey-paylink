@@ -35,7 +35,7 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
  authorize:async()=>pin,request:async(url,o)=>{
  const b=JSON.parse(o.body)
  if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance}))})
- if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:'0.001',perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
+ if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:fee==='999'?'0.000999':'0.001',perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
  body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:fee}}))})
  posts++;submitted=b;throw Error('lost reply')
  }}
@@ -81,7 +81,7 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
   const session={chain,wallet:{blockchain:chain.toUpperCase(),accountType:'SCA',address:chain==='base'?payer:arc}}
   const terms={destination:to,payment:review.payment,source:chain,arc:session.wallet.address,base:recipient,credit:400000n,maxDebit:401000n,estimatedFee:1000n}
   let calls=0
-  const sign=async({data})=>{calls++;assert.equal(data.message.spec.destinationRecipient,dest());return '0xab'}
+  const sign=async({data,sendSummary})=>{assert.ok(sendSummary.includes(recipient.slice(-6)));calls++;assert.equal(data.message.spec.destinationRecipient,dest());return '0xab'}
   const approve=t=>approveGatewayFunding(review,t,session,async(id,token,signature)=>{assert.equal(signature,'0xab');assert.equal(token,review.token);return id},sign)
   await assert.rejects(approve({...terms,destination:to==='arc'?'base':'arc'}))
   await assert.rejects(approve({...terms,base:payer}))
@@ -100,9 +100,10 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
  await assert.rejects(run({...submit,sourceChain:chain==='base'?'arc':'base'}))
  await assert.rejects(run({...submit,credit:'200000'}))
  account=payer;await assert.rejects(run(submit));account=recipient
- fee='2000';await assert.rejects(run(submit));fee='1000'
+ fee='2000';await assert.rejects(run(submit),e=>e.unsubmittedPayment===review.payment&&e.reason==='fee');fee='1000'
  balance='0.1';await assert.rejects(run(submit));balance='1'
  assert.equal(posts,0)
+ fee='999'
  await Promise.all([run(submit),run(submit)])
  assert.equal((await run(submit)).state,'checking')
  assert.equal(posts,1)
@@ -134,4 +135,20 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
   assert.equal((await run({action:'send-status',payment:review.payment})).state,'sent')
  }
  }finally{await db.close()}
+})
+
+test('only reports non-submission for the matching rejected send',async()=>{
+ const {gatewayReviewHandler}=await import('../../api/pocket/gateway-review.ts')
+ const payment='cash-send:11111111-1111-1111-1111-111111111111'
+ const run=async(action,error)=>{
+  let status=200,body
+  const handler=gatewayReviewHandler({identity:async()=>({userId:'test'}),ready:()=>true,send:async()=>{throw error}})
+  await handler({method:'POST',body:{action,payment}},{status(n){status=n;return this},setHeader(){},json(x){body=x}})
+  return {status,body}
+ }
+ const rejected=Object.assign(new Error('rejected'),{unsubmittedPayment:payment,reason:'fee'})
+ assert.deepEqual(await run('send-confirm',rejected),{status:200,body:{ok:true,route:'cash-send',state:'not-submitted',payment,reason:'fee'}})
+ for(const [action,error] of [['send-review',rejected],['send-confirm',new Error('lost response')],['send-confirm',Object.assign(new Error(),{unsubmittedPayment:payment+'x'})]]){
+  assert.deepEqual(await run(action,error),{status:503,body:{ok:false,code:'unavailable'}})
+ }
 })

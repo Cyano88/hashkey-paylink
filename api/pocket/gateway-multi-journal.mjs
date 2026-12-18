@@ -66,7 +66,10 @@ export function multiJournal(query){
     [claim,JSON.stringify(proofs),total,expiresAt])
    if(!marked.length)throw Error('Review expired')
   }catch(error){
-   await sql('DELETE FROM pocket_gateway_multi_v1 WHERE claim=$1 AND dispatched IS NULL',[claim])
+   const removed=await sql('DELETE FROM pocket_gateway_multi_v1 WHERE claim=$1 AND dispatched IS NULL RETURNING claim',[claim])
+   if(payment.startsWith('cash-send:')&&removed.length===1){
+    throw Object.assign(new Error('Cash send not submitted'),{unsubmittedPayment:payment,reason:error?.message==='cash-fee-changed'?'fee':'review'})
+   }
    throw error
   }
   // Even an interrupted or ambiguous dispatch must never be automatically replayed.

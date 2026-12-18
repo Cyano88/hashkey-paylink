@@ -78,6 +78,13 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    if(action==='send-balance')return res.json({ok:true,route:'cash-send',...result,...(!arcEnabled()?{arcAvailable:false}:{}),
     destinations:['base',...(arcEnabled()&&d.ready()?['arc']:[]),...(solanaDelivery&&d.ready()?['solana']:[])]})
    return res.json({ok:true,route:deposit?(arc?'arc-deposit':'base-deposit'):'cash-send',...result})
-  }catch{return reject(503,'unavailable')}
+  }catch(error){
+   if(action==='send-confirm'&&typeof b.payment==='string'&&error instanceof Error&&
+      'unsubmittedPayment' in error&&error.unsubmittedPayment===b.payment){
+    return res.json({ok:true,route:'cash-send',state:'not-submitted',payment:b.payment,reason:'reason' in error&&error.reason==='fee'?'fee':'review'})
+   }
+   if(action==='send-confirm')console.warn('[gateway] cash send response uncertain')
+   return reject(503,'unavailable')
+  }
  }
 }
