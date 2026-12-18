@@ -5,5 +5,5 @@ export function multiJournal(query:typeof queryDurablePostgres):{
   bankUsed(owner:string):Promise<boolean>
   activeSend(owner:string):Promise<string|undefined>
   lookup(owner:string,payment:string):Promise<{state:string}|null>
-  drain(client:PublicClient):Promise<{funded:number;deferred:number;overdue:number}>
+  drain(client:PublicClient,arc?:PublicClient):Promise<{funded:number;deferred:number;overdue:number}>
 }

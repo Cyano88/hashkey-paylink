@@ -67,16 +67,16 @@ export async function unifiedAccount(sources:Source[],request:typeof fetch=fetch
  return pending?{state:'pending'}:{state:'ready',units:String(total)}
 }
 
-function spec(row:Holding,base:string,value:bigint){
- return {version:1,sourceDomain:row.domain,destinationDomain:6,
+function spec(row:Holding,base:string,value:bigint,to:Domain){
+ return {version:1,sourceDomain:row.domain,destinationDomain:to,
   sourceContract:word(row.domain===5?'GATEwy4YxeiEbRJLwB6dXgg7q61e6zBPrMzYj5h1pRXQ':'0x77777777dcc4d5a8b6e418fd04d8997ef11000ee'),
-  destinationContract:word('0x2222222d7164433c4c09b0b0d809a9b52c04c205'),
-  sourceToken:word(tokens[row.domain]),destinationToken:word(tokens[6]),sourceDepositor:word(row.depositor),
+  destinationContract:word(to===5?'GATEm5SoBJiSw1v2Pz1iPBgUYkXzCUJ27XSXhDfSyzVZ':'0x2222222d7164433c4c09b0b0d809a9b52c04c205'),
+  sourceToken:word(tokens[row.domain]),destinationToken:word(tokens[to]),sourceDepositor:word(row.depositor),
   sourceSigner:word(row.depositor),destinationRecipient:word(base),destinationCaller:word(zeroAddress),
   value:String(value),salt:'0x'+randomBytes(32).toString('hex'),hookData:'0x'}
 }
-async function price(group:Holding[],values:bigint[],base:string,request:typeof fetch,signal:AbortSignal){
- const intents=group.map((r,i)=>({spec:spec(r,base,values[i]),maxFee:'0',maxBlockHeight:'0'}))
+async function price(group:Holding[],values:bigint[],base:string,request:typeof fetch,signal:AbortSignal,to:Domain){
+ const intents=group.map((r,i)=>({spec:spec(r,base,values[i],to),maxFee:'0',maxBlockHeight:'0'}))
  const data=await post(request,'estimate?enableForwarder=true',intents,signal)
  check(data.fees?.token==='USDC'&&Array.isArray(data.body)&&Array.isArray(data.fees.perIntent)&&
    data.body.length===group.length&&data.fees.perIntent.length===group.length)
@@ -102,8 +102,8 @@ export async function prepareUnified(input:{sources:Source[];total:string;fundin
  return plan(input,deps)
 }
 // Unsigned preview only. The actual review and dispatch both reprice the selected credit.
-export async function baseSendMax(source:Source,recipient:string,request:typeof fetch){
- check((source.domain===6||source.domain===26)&&isAddress(recipient)&&recipient!==zeroAddress)
+export async function baseSendMax(source:Source,recipient:string,request:typeof fetch,to:Domain=6){
+ check((source.domain===6||source.domain===26)&&(to===5?/^0x[0-9a-f]{64}$/.test(recipient):isAddress(recipient)&&recipient!==zeroAddress))
  const signal=AbortSignal.timeout(8500)
  const snapshot=await holdings([source],request,signal)
  if(snapshot.pending)return {state:'pending'} as const
@@ -111,18 +111,18 @@ export async function baseSendMax(source:Source,recipient:string,request:typeof 
  if(budget<1n)return {state:'insufficient'} as const
  let credit=budget
  for(let i=0;i<3;i++){
-  const {maximum}=await price(snapshot.rows,[credit],recipient,request,signal)
+  const {maximum}=await price(snapshot.rows,[credit],recipient,request,signal,to)
   if(maximum>=budget)return {state:'insufficient'} as const
   if(credit+maximum<=budget)return {state:'maximum',credit:String(credit),maxDebit:String(credit+maximum)} as const
   credit=budget-maximum
  }
  return {state:'unavailable'} as const
 }
-export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview=false){
- check((source.domain===6||source.domain===26)&&isAddress(recipient)&&recipient!==zeroAddress)
- return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview)
+export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview=false,to:Domain=6){
+ check((source.domain===6||source.domain===26)&&(to===5?/^0x[0-9a-f]{64}$/.test(recipient):isAddress(recipient)&&recipient!==zeroAddress))
+ return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview,to)
 }
-async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview=false){
+async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview=false,to:Domain=6){
  const {sources,total,funding}=input,request=deps.request??fetch
  const base=sources.find(s=>s.domain===6)?.depositor
  check(((funding==='gateway-send'&&recipient&&sources.length===1&&isAddress(sources[0].depositor)&&sources[0].depositor!==zeroAddress)||(base&&isAddress(base)&&base!==zeroAddress))&&/^[1-9]\d{0,17}$/.test(total))
@@ -152,7 +152,7 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
    for(let i=0;i<values.length&&left;i++)if(values[i]<capacities[i]){values[i]++;left--}
    check(left===0n)
    if(++calls>6)return {state:'unavailable'} as const
-   const {fees,cost,maximum,intents}=await price(group,values,recipient??base!,request,signal)
+   const {fees,cost,maximum,intents}=await price(group,values,recipient??base!,request,signal,to)
    if(target+maximum>limit){overCap=true;break}
    if(values.every((v,i)=>v+fees[i]<=group[i].cash)){
     let reviewed=maximum

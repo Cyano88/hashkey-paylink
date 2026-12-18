@@ -73,3 +73,13 @@ test('stored bank hash requires a successful, canonical, finalized receipt and e
  await assert.rejects(deliveryBatch(client)([rows[0]],'200000',[hash(1)]))
  await assert.rejects(deliveryBatch(client)([paidRow],'200000',[]))
 })
+test('Arc destination requires Arc finality and the signed Arc USDC mint',async()=>{
+ const row={...rows[0],destinationDomain:26,token:'0x3600000000000000000000000000000000000000'}
+ const event={...logs[0],topics:logs[0].topics.map((topic,i)=>i===1?padHex(row.token):topic)}
+ const arc={...client,getChainId:async()=>5042,getLogs:async()=>[event],getTransactionReceipt:async()=>({...await client.getTransactionReceipt(),logs:[event]})}
+ assert.deepEqual(await deliveryBatch(arc)([row],row.units),{state:'funded',transactions:[hash(9)]})
+ await assert.rejects(deliveryBatch(client)([row],row.units))
+ await assert.rejects(deliveryBatch(arc)([{...row,bankRevision:'paid'}],row.units))
+ await assert.rejects(deliveryBatch(arc)([{...row,token:rows[0].token}],row.units))
+ await assert.rejects(deliveryBatch(arc)([{...row,recipient:'0x'+'2'.repeat(40)}],row.units))
+})

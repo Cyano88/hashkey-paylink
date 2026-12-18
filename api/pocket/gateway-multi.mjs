@@ -49,7 +49,9 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   const selected=sources.find(s=>s.domain===sourceDomain)
   check(selected)
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
-  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,bankPayment&&review):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const to=bankPayment?6:quote.destinationDomain??6
+  check(to===6||to===26||to===5)
+  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,bankPayment&&review,to):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
   return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
@@ -84,9 +86,12 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    const {binding:fresh,estimate,links}=await context(owner,payment)
    if(bankPayment)check(validBankQuote(estimate))
    check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length&&(bankPayment||BigInt(estimate.estimatedFee)<=BigInt(estimatedFee)))
-   check(await clients.base.getChainId()===8453)
-   const cursor=await clients.base.getBlockNumber({cacheTime:0})
-   check(typeof cursor==='bigint'&&cursor>0n)
+   const to=intents[0].spec.destinationDomain
+   check((to===6||(to===26||to===5)&&!bankPayment)&&intents.every(i=>i.spec.destinationDomain===to))
+   const destinationClient=clients[chains[to]]
+   if(to!==5)check(await destinationClient.getChainId()===(to===26?5042:8453))
+   const cursor=to===5?null:await destinationClient.getBlockNumber({cacheTime:0})
+   if(to!==5)check(typeof cursor==='bigint'&&cursor>0n)
    const proofs=await Promise.all(batch.map(async({burnIntent:intent,signature},i)=>{
     const {spec:s}=intent,domain=s.sourceDomain,chain=chains[domain],link=links[chain]
     const current=estimate.intents[i]
@@ -107,12 +112,13 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
      check(typeof height==='bigint')
     }
     check(height>0&&BigInt(height)<BigInt(intent.maxBlockHeight))
-    return {...(bankPayment?{bankRevision:binding.revision}:{}),domain,source:s.sourceDepositor,units:s.value,hash:transferHash(s),cursor:String(cursor),
+    if(to===5)return {domain,destinationDomain:5,source:s.sourceDepositor,units:s.value,hash:transferHash(s),minter:s.destinationContract,token:s.destinationToken,recipient:s.destinationRecipient}
+    return {...(to===26?{destinationDomain:to}:{}),...(bankPayment?{bankRevision:binding.revision}:{}),domain,source:s.sourceDepositor,units:s.value,hash:transferHash(s),cursor:String(cursor),
      minter:address(s.destinationContract),token:address(s.destinationToken),recipient:address(s.destinationRecipient)}
    }))
    const final=await readPayment(owner,payment)
    check(final.owner===owner&&final.payment===payment&&final.state==='review'&&final.revision===binding.revision&&
-    final.total===binding.total&&final.kind===binding.kind&&final.expiresAt===binding.expires&&(sendOnly?final.payer===binding.payer&&final.recipient===binding.recipient&&final.recipient===address(intents[0].spec.destinationRecipient):final.payer===address(intents[0].spec.destinationRecipient)))
+    final.total===binding.total&&final.kind===binding.kind&&final.expiresAt===binding.expires&&(sendOnly?final.payer===binding.payer&&final.recipient===binding.recipient&&final.recipient===(to===5?intents[0].spec.destinationRecipient:address(intents[0].spec.destinationRecipient)):final.payer===address(intents[0].spec.destinationRecipient)))
    check(now()<expiresAt&&await authorize({owner,payment,digest:'0x'+digest.toString('hex'),revision:binding.revision,expiresAt})===true&&now()<expiresAt)
    return {proofs,total:binding.total,expiresAt}
   },submit:async()=>{

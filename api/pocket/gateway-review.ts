@@ -3,6 +3,7 @@ import {createPublicClient,http} from 'viem'
 import {verifiedPrivyUser,readCircleLink,circleLinkKey} from '../privy-circle-link.js'
 import {queryDurablePostgres} from '../render-durable-store.js'
 import {baseDeposits} from './gateway-base-deposits.js'
+import {solanaDelivery} from './gateway-solana-delivery.mjs'
 import {cashReviewKey,cashSend} from './gateway-send.js'
 import {multiJournal} from './gateway-multi-journal.mjs'
 import {linkedSources,unifiedAccount} from './gateway-unified.js'
@@ -18,7 +19,7 @@ export async function drainGatewayRecovery(){
  running=true
  try{
   const [chain,key,sends,deposits]=await Promise.allSettled([
-   lastRun?Promise.resolve(8453):client.getChainId(),cashReviewKey(),journal.drain(client),baseDeposits.drain()
+   lastRun?Promise.resolve(8453):client.getChainId(),cashReviewKey(),journal.drain(client,arcClient),baseDeposits.drain()
   ])
   if(key.status!=='fulfilled'||chain.status!=='fulfilled'||chain.value!==8453||sends.status!=='fulfilled'||deposits.status!=='fulfilled')throw Error()
   lastRun=Date.now()
@@ -72,8 +73,10 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
     if(!d.ready())return reject(503,'unavailable')
     if(deposit&&((!arc&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')||!await d.canDeposit(owner,arc?'arc':'base')))return reject(409,'wallet')
    }
+   if(!deposit&&b.destinationChain==='arc'&&!arcEnabled())return reject(503,'unavailable')
    const result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
-   if(action==='send-balance'&&!arcEnabled())return res.json({ok:true,route:'cash-send',...result,arcAvailable:false})
+   if(action==='send-balance')return res.json({ok:true,route:'cash-send',...result,...(!arcEnabled()?{arcAvailable:false}:{}),
+    destinations:['base',...(arcEnabled()&&d.ready()?['arc']:[]),...(solanaDelivery&&d.ready()?['solana']:[])]})
    return res.json({ok:true,route:deposit?(arc?'arc-deposit':'base-deposit'):'cash-send',...result})
   }catch{return reject(503,'unavailable')}
  }

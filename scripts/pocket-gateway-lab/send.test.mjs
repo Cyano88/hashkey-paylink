@@ -4,18 +4,32 @@ import {randomBytes} from 'node:crypto'
 import {cashSend} from '../../api/pocket/gateway-send.ts'
 import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
 import {multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
-for(const chain of ['base','arc'])test(chain+' cash send binds recipient, fee, authority and one durable dispatch',async()=>{
+import {PublicKey,Keypair} from '@solana/web3.js'
+import {toHex} from 'viem'
+for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(chain+' to '+to+' cash send binds recipient, fee, authority and one durable dispatch',async()=>{
  const {PGlite}=await import(process.env.POCKET_PGLITE)
  const db=new PGlite()
  try{
  process.env.POCKET_GATEWAY_SEND_SECRET=randomBytes(32).toString('hex')
 
  const domain=chain==='arc'?26:6,arc='0x'+'4'.repeat(40)
- const payer='0x'+'1'.repeat(40),recipient='0x'+'2'.repeat(40)
+ const payer='0x'+'1'.repeat(40),recipient=to==='solana'?Keypair.generate().publicKey.toBase58():'0x'+'2'.repeat(40)
+ const sol=to==='solana'
+ const mint=new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
+ const program=new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+ const data=Buffer.alloc(165)
+ mint.toBuffer().copy(data)
+ if(sol)new PublicKey(recipient).toBuffer().copy(data,32)
+ let ata
+ const rpc={getGenesisHash:async()=>'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',getAccountInfo:async key=>{
+  ata=key
+  return {owner:program,data}
+ }}
+ const dest=()=>sol?toHex(ata.toBytes()):'0x'+recipient.slice(2).padStart(64,'0')
  let account=recipient,posts=0,pin=false,fee='1000',balance='1',digest,submitted
  const journal=multiJournal((q,a)=>db.query(q,a))
  const deps={journal,profile:async id=>id==='lola'?{privyUserId:'p'}:null,
- read:async key=>key==='u:arc-mainnet'?{privyUserId:'u',chain:'arc',purpose:'payment',circleWalletId:key,circleBlockchain:'ARC',circleWalletAddress:arc}:['u:base','p:base'].includes(key)?{privyUserId:key[0],chain:'base',purpose:'payment',circleWalletId:key,
+ read:async key=>key==='p:solana'?{privyUserId:'p',chain:'solana',purpose:'payment',circleWalletId:key,circleBlockchain:'SOL',circleWalletAddress:account}:key==='p:arc-mainnet'?{privyUserId:'p',chain:'arc',purpose:'payment',circleWalletId:key,circleBlockchain:'ARC',circleWalletAddress:account}:key==='u:arc-mainnet'?{privyUserId:'u',chain:'arc',purpose:'payment',circleWalletId:key,circleBlockchain:'ARC',circleWalletAddress:arc}:['u:base','p:base'].includes(key)?{privyUserId:key[0],chain:'base',purpose:'payment',circleWalletId:key,
  circleBlockchain:'BASE',circleWalletAddress:key==='u:base'?payer:account}:null,
  wallet:async(token,id,c)=>({id:c==='arc'?'u:arc-mainnet':'u:base',address:c==='arc'?arc:payer,blockchain:c.toUpperCase(),state:'LIVE',custodyType:'ENDUSER',accountType:'SCA'}),
  authorize:async()=>pin,request:async(url,o)=>{
@@ -28,15 +42,20 @@ for(const chain of ['base','arc'])test(chain+' cash send binds recipient, fee, a
  const client={getChainId:async()=>8453,getCode:async()=>'0x1234',getBlockNumber:async()=>100n,
  readContract:async({args})=>args[0]===digest?'0x1626ba7e':'0xffffffff'}
  const run=async b=>{
-  const r=await cashSend('u',{sourceChain:chain,...b},deps,client,{...client,getChainId:async()=>5042})
+  const r=await cashSend('u',{sourceChain:chain,destinationChain:to,...b},deps,client,{...client,getChainId:async()=>5042},rpc)
   if(b.action==='send-max'&&chain==='arc'){assert.equal(r.sourceChain,'arc');const {sourceChain,...rest}=r;return rest}
   return r
  }
  const input={action:'send-review',recipient,pocketId:'lola',credit:'400000'}
  assert.equal((await run({action:'send-balance'})).units,'1000000')
+ if(sol){
+  for(const state of [0,2]){data[108]=state;assert.equal((await run(input)).state,'missing-account')}
+  data[108]=1
+  data[32]^=1;assert.equal((await run(input)).state,'missing-account');data[32]^=1
+ }
  await assert.rejects(run({...input,pocketId:'bogus'}))
  await assert.rejects(run({...input,pocketId:'',recipient:'0x'+'0'.repeat(40)}))
- assert.equal((await run({...input,pocketId:'',recipient:payer})).state,'review')
+ assert.equal((await run({...input,pocketId:'',recipient:sol?recipient:payer})).state,'review')
  assert.equal((await run({...input,credit:'999999'})).state,'insufficient')
  const max={action:'send-max',recipient,pocketId:''}
  assert.deepEqual(await run(max),{state:'maximum',credit:'999000',maxDebit:'1000000'})
@@ -51,15 +70,20 @@ for(const chain of ['base','arc'])test(chain+' cash send binds recipient, fee, a
  assert.equal(posts,0)
  const review=await run(input)
  assert.equal(review.maxDebit,'401000')
+ assert.equal(review.data.message.spec.destinationDomain,sol?5:to==='arc'?26:6)
+ if(sol)assert.equal(review.data.message.spec.destinationToken,toHex(mint.toBytes()))
+ else assert.equal(review.data.message.spec.destinationToken.slice(-40),to==='arc'?'3600000000000000000000000000000000000000':'833589fcd6edb6e08f4c7c32d4f71b54bda02913')
+ await assert.rejects(run({...input,destinationChain:'bsc'}))
  assert.equal(review.sourceChain,chain)
  assert.equal(review.data.message.spec.sourceDomain,domain)
  if(process.env.POCKET_APPROVAL_FILE){
   const {approveGatewayFunding}=await import(process.env.POCKET_APPROVAL_FILE)
   const session={chain,wallet:{blockchain:chain.toUpperCase(),accountType:'SCA',address:chain==='base'?payer:arc}}
-  const terms={payment:review.payment,source:chain,arc:session.wallet.address,base:recipient,credit:400000n,maxDebit:401000n,estimatedFee:1000n}
+  const terms={destination:to,payment:review.payment,source:chain,arc:session.wallet.address,base:recipient,credit:400000n,maxDebit:401000n,estimatedFee:1000n}
   let calls=0
-  const sign=async({data})=>{calls++;assert.equal(data.message.spec.destinationRecipient.slice(-40),recipient.slice(2));return '0xab'}
+  const sign=async({data})=>{calls++;assert.equal(data.message.spec.destinationRecipient,dest());return '0xab'}
   const approve=t=>approveGatewayFunding(review,t,session,async(id,token,signature)=>{assert.equal(signature,'0xab');assert.equal(token,review.token);return id},sign)
+  await assert.rejects(approve({...terms,destination:to==='arc'?'base':'arc'}))
   await assert.rejects(approve({...terms,base:payer}))
   await assert.rejects(approve({...terms,maxDebit:402000n}))
   assert.equal(calls,0)
@@ -71,6 +95,7 @@ for(const chain of ['base','arc'])test(chain+' cash send binds recipient, fee, a
  const submit={...input,action:'send-confirm',payment:review.payment,token:review.token,expiresAt:review.expiresAt,signature:'0xab',approval:'a',userToken:'test'}
  await assert.rejects(run(submit))
  pin=true
+ await assert.rejects(run({...submit,destinationChain:to==='arc'?'base':'arc'}))
  await assert.rejects(run({...submit,pocketId:'',recipient:payer}))
  await assert.rejects(run({...submit,sourceChain:chain==='base'?'arc':'base'}))
  await assert.rejects(run({...submit,credit:'200000'}))
@@ -81,8 +106,32 @@ for(const chain of ['base','arc'])test(chain+' cash send binds recipient, fee, a
  await Promise.all([run(submit),run(submit)])
  assert.equal((await run(submit)).state,'checking')
  assert.equal(posts,1)
- assert.equal(submitted[0].burnIntent.spec.destinationRecipient.slice(-40),recipient.slice(2))
+ const proof=(await db.query('SELECT proofs FROM pocket_gateway_multi_v1')).rows[0].proofs[0]
+ assert.equal(proof.destinationDomain??6,sol?5:to==='arc'?26:6)
+ assert.equal(proof.token,sol?toHex(mint.toBytes()):'0x'+review.data.message.spec.destinationToken.slice(-40))
+ assert.equal(submitted[0].burnIntent.spec.destinationRecipient,dest())
  assert.equal((await run({action:'send-balance'})).payment,review.payment)
  assert.equal((await run({action:'send-status',payment:review.payment})).state,'checking')
+ if(sol){
+  const minter=new PublicKey('GATEm5SoBJiSw1v2Pz1iPBgUYkXzCUJ27XSXhDfSyzVZ')
+  const [receipt]=PublicKey.findProgramAddressSync([Buffer.from('used_transfer_spec_hash'),Buffer.from(proof.hash.slice(2),'hex')],minter)
+  const {default:bs}=await import('bs58')
+  const bytes=Buffer.alloc(9);bytes[0]=3;bytes.writeBigUInt64LE(BigInt(proof.units),1)
+  const move={programIdIndex:3,stackHeight:3,accounts:[4,1],data:bs.encode(bytes)}
+  const gateway={programIdIndex:0,stackHeight:2,accounts:[4,1,2]}
+  const tx={version:1,meta:{err:null,innerInstructions:[{index:0,instructions:[gateway,move]}],
+   preTokenBalances:[],postTokenBalances:[{accountIndex:1,mint:mint.toBase58(),uiTokenAmount:{amount:'0'}}]},
+   transaction:{signatures:['sig'],message:{accountKeys:[minter.toBase58(),ata.toBase58(),receipt.toBase58(),'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','custody','outer'],instructions:[{programIdIndex:5,accounts:[]}]}}}
+  rpc.getAccountInfo=async (key,commitment)=>{assert.ok(receipt.equals(key));assert.equal(commitment,'finalized');return {owner:minter,data:Buffer.alloc(2)}}
+  rpc.getSignaturesForAddress=async()=>[{signature:'sig',confirmationStatus:'finalized',err:null}]
+  rpc.getTransaction=async(_,o)=>{assert.equal(o.maxSupportedTransactionVersion,1);return tx}
+  const {scanSolana}=await import('../../api/pocket/gateway-solana-delivery.mjs')
+  move.stackHeight=2;assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');move.stackHeight=3
+  move.accounts[1]=4;assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');move.accounts[1]=1
+  const data=move.data;move.data=bs.encode(Buffer.alloc(9,3));assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');move.data=data
+  tx.meta.err='failed';assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');tx.meta.err=null
+  assert.equal((await journal.drain(client,null,rpc)).funded,1)
+  assert.equal((await run({action:'send-status',payment:review.payment})).state,'sent')
+ }
  }finally{await db.close()}
 })

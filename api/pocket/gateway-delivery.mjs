@@ -48,7 +48,7 @@ export function deliveryBatch(client){
  return (rows,total,observed)=>scanUnifiedDelivery(rows,total,base,observed)
 }
 async function scanAt(row,base,blockTag,knownTx){
-  check(await base.getChainId()===8453)
+  check(await base.getChainId()===(row.destinationDomain===26?5042:8453))
   const head=await base.getBlock({blockTag})
   const number=blockTag==='latest'?head.number-2n:head.number
   const fromBlock=BigInt(row.cursor)
@@ -101,7 +101,8 @@ export async function scanUnifiedDelivery(rows,total,base,observed=null){
     check([5,6,26].includes(row.domain)&&!domains.has(row.domain)&&!seen.has(row.hash)&&
       /^0x[0-9a-f]{64}$/.test(row.hash)&&/^0x[0-9a-f]{64}$/.test(row.source)&&
       row.minter==='0x2222222d7164433c4c09b0b0d809a9b52c04c205'&&
-      row.token==='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'&&
+      (row.destinationDomain===26?rows.length===1&&!row.bankRevision&&row.token==='0x3600000000000000000000000000000000000000':
+       (row.destinationDomain??6)===6&&row.token==='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913')&&
       row.recipient===rows[0].recipient&&/^0x[0-9a-f]{40}$/.test(row.recipient)&&
       typeof row.units==='string'&&/^[1-9]\d{0,17}$/.test(row.units))
     seen.add(row.hash);domains.add(row.domain);sum+=BigInt(row.units)
