@@ -1,3 +1,4 @@
+import {fastEnabled} from './gateway-fast-base.js'
 import type {Request,Response} from 'express'
 import {createPublicClient,http} from 'viem'
 import {verifiedPrivyUser,readCircleLink,circleLinkKey} from '../privy-circle-link.js'
@@ -33,7 +34,7 @@ export function bankGatewayRuntime(){
 }
 export function gatewayReady(_req:Request,res:Response){
  res.setHeader('Cache-Control','no-store')
- return res.json({ready:ready(),network:'base',asset:'USDC',arcDeposit:ready()&&arcEnabled()})
+ return res.json({ready:ready(),network:'base',asset:'USDC',arcDeposit:ready()&&arcEnabled(),fastBase:ready()&&fastEnabled()})
 }
 const defaults={identity:verifiedPrivyUser,deposit:baseDeposits.handle,send:cashSend,ready,
  async canDeposit(owner:string,chain:'base'|'arc'='base'){
@@ -71,6 +72,7 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    if(!deposit&&b.sourceChain==='arc'&&action!=='send-status'&&!arcEnabled())return reject(503,'unavailable')
    if(!['deposit-active','deposit-status','send-status','send-balance'].includes(action)){
     if(!d.ready())return reject(503,'unavailable')
+    if(b.fast!==undefined&&(b.fast!==true||!fastEnabled()||arc||action!=='deposit-review'||!await d.canDeposit(owner,'arc')))return reject(409,'wallet')
     if(deposit&&((!arc&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')||!await d.canDeposit(owner,arc?'arc':'base')))return reject(409,'wallet')
    }
    if(!deposit&&b.destinationChain==='arc'&&!arcEnabled())return reject(503,'unavailable')

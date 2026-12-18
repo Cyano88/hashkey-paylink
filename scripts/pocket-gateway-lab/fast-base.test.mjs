@@ -1,0 +1,94 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {encodeAbiParameters,padHex,keccak256,toHex,decodeFunctionData,parseAbi} from 'viem'
+import {depositService} from '../../api/pocket/gateway-base-deposits.ts'
+import {fastBatch,fastHook,fastQuote,fastReview,token,arcToken,gateway,messenger} from '../../api/pocket/gateway-fast-base.ts'
+import {fastProof} from '../../api/pocket/gateway-fast-proof.ts'
+const wallet='0x'+'11'.repeat(20),arc='0x'+'22'.repeat(20),recipient='0x'+'33'.repeat(20)
+const hash='0x'+'44'.repeat(32),dest='0x'+'55'.repeat(32),blockHash='0x'+'66'.repeat(32)
+const plan={arc,arcId:'arc1',providerFee:'25000',signedQuote:'0x1234',expiry:Date.now()+120000}
+const params={chain:'base',walletAddress:wallet,walletId:'base1',userToken:'secret'}
+const mocks={quote:async()=>plan,rate:async()=>200000000000n,balance:async()=>2000000n,estimator:async()=>async()=>'0.000001'}
+test('exact debit, allowance reset, no client-supplied calls or extra transfer',async()=>{
+ const review=await fastReview(params,arc,'arc1','1000000',mocks)
+ assert.equal(review.debit,'1027000')
+ const data=fastBatch(plan,wallet,1000000n,27000n)
+ const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)','function approve(address,uint256)','function transfer(address,uint256)'])
+ const calls=decodeFunctionData({abi,data}).args[0]
+ assert.equal(calls.length,5)
+ assert.equal(calls[2].target.toLowerCase(),messenger)
+ assert.deepEqual([0,1,3,4].map(i=>decodeFunctionData({abi,data:calls[i].data}).args[1]),[0n,1025000n,0n,2000n])
+ assert.equal((await fastReview(params,arc,'arc1','1000000',{...mocks,balance:async()=>1026999n})).code,'insufficient')
+})
+test('quote must be valid and bound to source and destination',async()=>{
+ const q={...plan,feeTotalAmount:'25000',burnAmount:'1000000',feeToken:token,expiry:{mode:'TIMESTAMP',expiresAt:Math.floor(Date.now()/1000)+115}}
+ const quote=extra=>fastQuote(wallet,arc,'arc1','1000000',async(path,body)=>{
+  if(path.startsWith('burn'))return q
+  assert.equal(body.args[5],fastHook(wallet,arc))
+  assert.equal(body.args[6][1],wallet)
+  return {...q,claimable:true,...extra}
+ })
+ assert.equal((await quote({})).arc,arc)
+ await assert.rejects(quote({claimable:false}))
+ await assert.rejects(quote({feeTotalAmount:'26000'}))
+})
+test('require source logs, matching Arc deposit, finalized block and Gateway indexing',async()=>{
+ const log=(tx,address,event,fields,data)=>({address,transactionHash:tx,blockHash,topics:[keccak256(toHex(event)),...fields.map(a=>padHex(a))],data})
+ const source=[log(hash,'0x81d40f21f12a8f0e3252bccb954d722d4c464b64','MessageSent(bytes)',[],encodeAbiParameters([{type:'bytes'}],[fastHook(wallet,arc)])),
+ ...[[messenger,1025000n],[recipient,2000n]].map(([to,n])=>log(hash,token,'Transfer(address,address,uint256)',[wallet,to],toHex(n,{size:32})))]
+ const credit=log(dest,gateway,'Deposited(address,address,address,uint256)',[arcToken,arc,recipient],toHex(1000000n,{size:32}))
+ const rpc=(id,logs)=>({getChainId:async()=>id,getTransactionReceipt:async({hash})=>({status:'success',transactionHash:hash,blockHash,blockNumber:100n,logs}),getBlock:async()=>({hash:blockHash,number:101n})})
+ let height=99
+ const read=async url=>url.endsWith('/info')?{domains:[{domain:26,chain:'Arc',network:'Mainnet',walletContract:{address:gateway},processedHeight:String(height)}]}:
+ {messages:[{decodedMessage:{sourceDomain:'6',destinationDomain:'26'},forwardState:'CONFIRMED',status:'complete',forwardTxHash:dest}]}
+ const verify=(logs,src=source)=>fastProof({wallet,hash,credit:'1000000',fee:'27000',recipient,fast_plan:plan},read,rpc(8453,src),rpc(5042,logs))
+ assert.equal(await verify([credit]),null)
+ height=100
+ assert.equal(await verify([]),null)
+ assert.equal(await verify([credit],source.slice(1)),null)
+ assert.equal(await verify([credit,credit]),null)
+ assert.equal(await verify([credit]),dest)
+})
+test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery after restart',async t=>{
+ const {PGlite}=await import(process.env.POCKET_PGLITE)
+ const db=new PGlite()
+ t.after(()=>db.close())
+ let enabled=false,arcId='arc1',calls=0,observed={status:'awaiting_approval'},landed=false
+ const deps={query:(s,a)=>db.query(s,a),fastEnabled:()=>enabled,fastReview:(...a)=>fastReview(...a,mocks),
+ read:async key=>{const chain=key.endsWith(':arc-mainnet')?'arc':'base';return {privyUserId:'me',chain,purpose:'payment',circleBlockchain:chain.toUpperCase(),circleWalletId:chain==='arc'?arcId:'base1',circleWalletAddress:chain==='arc'?arc:wallet}},
+ authorize:async a=>a==='valid',baseBalance:mocks.balance,create:async()=>({challengeId:'challenge-'+(++calls)}),
+ inspect:async()=>observed,fastProof:async()=>landed?dest:null}
+ let service=depositService(deps)
+ const go=(action,body)=>service.handle('me',{action:'deposit-'+action,userToken:'secret',...body})
+ const review=()=>go('review',{credit:'1000000',fast:true})
+ await assert.rejects(review())
+ enabled=true
+ let {id}=await review()
+ const confirm=()=>go('confirm',{approval:'valid',id})
+ const status=()=>go('status',{id})
+ arcId='changed'
+ assert.equal((await confirm()).state,'expired')
+ arcId='arc1'
+ await db.query("UPDATE pocket_gateway_deposit_v1 SET expires=now()-interval '1 minute'")
+ assert.equal((await confirm()).state,'expired')
+ assert.equal(calls,0)
+ id=(await review()).id
+ await Promise.all([confirm(),confirm()])
+ assert.equal(calls,1)
+ assert.equal((await status()).unsigned.fast,true)
+ observed={status:'failed',notSubmitted:true,approvalOutcome:'cancelled'}
+ assert.equal((await status()).state,'cancelled')
+ id=(await review()).id
+ await confirm()
+ observed={txHash:hash,status:'pending'}
+ assert.equal((await status()).state,'settling')
+ assert.equal((await review()).id,id)
+ enabled=false
+ service=depositService(deps)
+ landed=true
+ await db.query("UPDATE pocket_gateway_deposit_v1 SET due=now() WHERE state='settling'")
+ assert.equal((await status()).state,'completed')
+ assert.equal((await service.cashHistory('me')).length,1)
+ assert.equal((await service.cashHistory('other')).length,0)
+ assert.equal(calls,2)
+})
