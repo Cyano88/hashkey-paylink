@@ -1,0 +1,37 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {bankBand,createBankMarketReader} from '../api/pocket/bank-market.ts'
+import {createPocketFxQuoteHandler} from '../api/pocket/fx-quote.ts'
+const row={network:'base',token:'USDC',fiat:'NGN',balanceCurrency:'NGN',side:'sell',rate:'1500',min:'0.1',max:'30',balance:'219'}
+test('uses the lowest funded matching band only',()=>{
+ const higher={...row,min:'0.5',balance:'1000'}
+ assert.equal(bankBand([higher,row],'NGN','USDC'),'0.1')
+ for(const patch of [{network:'solana'},{side:'buy'},{balance:'149'},{balanceCurrency:'USD'},{token:'USDT'},{min:'0'},{max:'0.09'}]){
+  assert.equal(bankBand([{...row,...patch},higher],'NGN','USDC'),'0.5')
+ }
+})
+test('one request for all countries, drops stale markets and recovers',async()=>{
+ let now=Date.now(),calls=0,age=0
+ const countries=['NGN','KES','TZS','UGX']
+ const read=createBankMarketReader(async()=>{
+  calls++
+  return Response.json({status:'success',data:{asOf:new Date(now-age).toISOString(),book:countries.map((fiat,i)=>({...row,fiat,balanceCurrency:fiat,min:String(i+1),balance:'8000'}))}})
+ },()=>now)
+ assert.deepEqual(await Promise.all(countries.map(c=>read(c,'USDC'))),['1','2','3','4'])
+ assert.equal(calls,1)
+ now+=31000;age=91000
+ assert.equal(await read('NGN','USDC'),undefined)
+ now+=5100;age=0
+ assert.equal(await read('NGN','USDC'),'1')
+})
+test('bank-only data is excluded for stale quotes, failed minimum pricing and regular FX reads',async()=>{
+ for(const mode of ['live','stale','fallback','regular']){
+  const handler=createPocketFxQuoteHandler({readBand:async()=> '0.1',readQuote:async amount=>{
+   if(mode==='fallback'&&amount==='0.1')throw Error()
+   return {amount,currency:'NGN',stale:mode==='stale',expiresAt:Date.now()+10000}
+  }})
+  const res={setHeader(){},json:x=>x}
+  const {quote}=await handler({method:'GET',query:{bankMinimum:mode==='regular'?'0':'1',amount:'0.5'}},res)
+  assert.equal(quote.bankMinimum,mode==='live'?'0.1':undefined)
+ }
+})

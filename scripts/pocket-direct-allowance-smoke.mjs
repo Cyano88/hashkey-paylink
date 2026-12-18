@@ -9,13 +9,13 @@ const contents=`
 import {reservePocketBankAllowance} from './api/pocket/transfer-allowance'
 import {pocketFiatCurrency} from './src/pocket/lib/pocketFiatCorridors'
 export async function run(test){
- const action='createOfframpOrder',req={},body={intent_id:'test',refund_address:'wallet',payer_name:'Test',ensure_payable:true}
+ const review=undefined,action='createOfframpOrder',req={},body={intent_id:'test',refund_address:'wallet',payer_name:'Test',ensure_payable:true}
  const res={json:x=>x,status:code=>({json:x=>({code,...x})})}, cleanText=(x,y)=>x||y,isAddress=()=>true
  const source='bank-withdraw',merchant={merchant_id:'m',country:test.country||'NG',encrypted_bank_details:'fixture',source}
  const intent={merchant_id:'m',source,amount_ngn:test.amount||'1000.00',estimated_amount_usdc:'',source_token:'USDC',expires_at:new Date(Date.now()+120000)}
  const baseStablecoin=x=>x,readStore=()=>({merchants:{m:merchant},intents:{test:intent}})
  const getPaycrestPosOrder=()=>test.saved,isPosRetired=()=>false,verifiedPrivyUser=()=>({userId:'test'}),requirePocketBasicKyc=()=>{}
- const readPocketPaycrestQuote=()=>{test.rates++;return {rate:test.rate,expiresAt:Date.now()+20000,stale:test.stale}},decryptBankDetails=()=>({}),resolvePaycrestInstitutionCode=()=>'fixture'
+ const readBankQuote=()=>{test.rates++;return {bankMinimum:test.band===null?undefined:test.band??"0.5",rate:test.rate,expiresAt:Date.now()+20000,stale:test.stale}},decryptBankDetails=()=>({}),resolvePaycrestInstitutionCode=()=>'fixture'
  const syncOwnedPosExecution=()=>null,schedulePaycrestOrderReconciliation=()=>{},reconcilePaycrestOrderPayment=async()=>null
  const createPaycrestOfframpOrder=()=>{test.orders++;return {source,amount_usdc:test.debit}}
  ${file.slice(start,end)}
@@ -51,5 +51,9 @@ for(const [country,rate,min,below] of [['NG',1472.41,'736.21','736.20'],['KE',12
  assert.equal(small.orders,0)
  assert.equal((await run({...fixture(),country,rate,amount:min})).ok,true)
 }
+assert.equal((await run({...fixture(),amount:'147',band:'0.1'})).ok,true)
+assert.equal((await run({...fixture(),amount:'146.99',band:'0.1'})).code,'BANK_AMOUNT_BELOW_MINIMUM')
+assert.equal((await run({...fixture(),amount:'1000',band:'1'})).code,'BANK_AMOUNT_BELOW_MINIMUM')
+assert.equal((await run({...fixture(),amount:'147',band:null})).ok,true)
 console.log('PASS four local minimum boundaries, stale quotes')
 console.log('PASS direct empty estimate, saved quote reuse, preflight limit, final debit limit, missing debit and unavailable rate. No reservations or network calls.')

@@ -1,3 +1,4 @@
+import {readBankBand} from './pocket/bank-market.js'
 import {createMerchantPayoutBudget} from './merchant-payout-budget.js'
 import type {MerchantPaymentFees} from '../src/lib/merchantPaymentFees.js'
 import { baseStablecoin, type BaseStablecoin } from '../src/lib/baseStablecoins.js'
@@ -294,6 +295,7 @@ export async function resolvePaycrestOfframpAvailability(input: {
   token?: string
   fiat?: string
   maxProbes?: number
+  readBand?: typeof readBankBand
   quote?: typeof getPaycrestOfframpRate
 }): Promise<PaycrestOfframpAvailability> {
   const requestedUnits = usdcUnits(input.amount)
@@ -307,7 +309,10 @@ export async function resolvePaycrestOfframpAvailability(input: {
     if (!isPaycrestAmountUnavailable(reason)) throw reason
   }
 
-  const minimumUnits = 500_000n
+  const fiat=(input.fiat || 'NGN').toUpperCase()
+  const band=(input.network??'base').toLowerCase()==='base'
+    ? await (input.readBand??readBankBand)(fiat,(input.token??'USDC').toUpperCase()) : undefined
+  const minimumUnits = band ? usdcUnits(band) : 1n
   if (requestedUnits < minimumUnits) {
     // Report a current boundary only after both sides are checked on this corridor.
     // Failure to verify it remains an availability error, never an invented limit.
@@ -319,7 +324,8 @@ export async function resolvePaycrestOfframpAvailability(input: {
     } catch { /* Provider outage: keep the original availability result. */ }
     if (minimumRate > 0 && belowUnavailable) {
       const currency = (input.fiat || 'NGN').toUpperCase()
-      const minimumFiat = Math.ceil((Number(unitsToUsdc(minimumUnits)) * minimumRate - 1e-9) * 100) / 100
+      const scale=currency==='UGX'?1:100
+      const minimumFiat = Math.ceil(Number(unitsToUsdc(minimumUnits))*minimumRate*scale-1e-9)/scale
       throw Object.assign(new Error(`Minimum bank transfer is ${currency} ${minimumFiat.toLocaleString('en-NG', {minimumFractionDigits:2,maximumFractionDigits:2})} at the current rate. Fees are additional.`), {status:400,code:'BANK_AMOUNT_BELOW_MINIMUM',minimumFiat,currency})
     }
   }

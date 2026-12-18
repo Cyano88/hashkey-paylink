@@ -1,3 +1,4 @@
+import {readBankBand} from './bank-market.js'
 import type { Request, Response } from 'express'
 import { readDurableJson, writeDurableJson } from '../render-durable-store.js'
 
@@ -100,10 +101,22 @@ export function createPocketFxQuoteReader({
 }
 
 type PocketFxQuoteHandlerDependencies = {
+  readBand?: typeof readBankBand
   readQuote: (amount?: string, currency?: 'NGN' | 'UGX' | 'KES' | 'TZS', asset?: 'USDC' | 'USDT') => Promise<PocketFxQuote>
 }
 
-export function createPocketFxQuoteHandler({ readQuote }: PocketFxQuoteHandlerDependencies) {
+export async function readBankQuote(currency:PocketFxQuote['currency'],asset:NonNullable<PocketFxQuote['asset']>,amount='0.5',
+  readQuote:PocketFxQuoteHandlerDependencies['readQuote']=readPocketPaycrestQuote,readBand=readBankBand) {
+  const band=await readBand(currency,asset)
+  const quote=await readQuote(band??amount,currency,asset).catch(error=>{
+    if(!band || band===amount) throw error
+    return readQuote(amount,currency,asset)
+  })
+  const bankMinimum=band && quote.amount===band && !quote.stale && quote.expiresAt>Date.now() ? band : undefined
+  return {...quote,bankMinimum}
+}
+
+export function createPocketFxQuoteHandler({ readQuote,readBand=readBankBand }: PocketFxQuoteHandlerDependencies) {
   return async function pocketFxQuoteHandler(req: Request, res: Response) {
     res.setHeader('Cache-Control', 'no-store')
     if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
@@ -121,7 +134,9 @@ export function createPocketFxQuoteHandler({ readQuote }: PocketFxQuoteHandlerDe
     }
 
     try {
-      const quote = await readQuote(amount, currency, asset)
+      const quote = req.query.bankMinimum==='1'
+        ? await readBankQuote(currency,asset,amount,readQuote,readBand)
+        : await readQuote(amount,currency,asset)
       if (quote.currency !== currency || (quote.asset ?? 'USDC') !== asset) throw new Error('Quote currency did not match.')
       return res.json({ ok: true, quote })
     } catch (error) {

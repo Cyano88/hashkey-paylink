@@ -19,7 +19,7 @@ import { mkdir, readFile, writeFile } from 'fs/promises'
 import { dirname, resolve } from 'path'
 import { isAddress } from 'viem'
 import { PrivyClient, type User } from '@privy-io/server-auth'
-import { readPocketPaycrestQuote } from './pocket/fx-quote.js'
+import { readBankQuote, readPocketPaycrestQuote } from './pocket/fx-quote.js'
 import { listRegisteredPaymentsForEventIds } from './event-registry.js'
 import { hasRenderDurableStore, readDurableJson, writeDurableJson, queryDurablePostgres } from './render-durable-store.js'
 import {
@@ -910,7 +910,7 @@ export async function createNgPosBankReceive(req: Request, body: Record<string, 
   if (review && body.direct_payout === true) {
     // Start the existing single-flight capacity read early. The mandatory
     // allowance check still waits for a valid value before creating an order.
-    void readPocketPaycrestQuote('0.5', currency, baseStablecoin(body.source_asset)).catch(() => undefined)
+    void readBankQuote(currency, baseStablecoin(body.source_asset)).catch(() => undefined)
     void import('./pocket/spending-limits.js').then(m => m.readPocketBankPayoutLimit(currency)).catch(() => undefined)
   }
   const idempotencyKey = creationIdempotencyKey(req, body)
@@ -1421,13 +1421,13 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
           if (existing) usdc = existing.amount_usdc
           else {
             review?.mark('eligibility')
-            const quote = await readPocketPaycrestQuote('0.5', currency, baseStablecoin(intent.source_token))
+            const quote = await readBankQuote(currency, baseStablecoin(intent.source_token))
             review?.mark('rate')
             if (quote.stale || quote.expiresAt <= Date.now() || !Number.isFinite(quote.rate) || quote.rate <= 0) {
               return res.status(503).json({ ok: false, error: 'Bank rates are unavailable. Try again shortly.' })
             }
             const scale = currency === 'UGX' ? 1 : 100
-            const minimum = Math.ceil(quote.rate * 0.5 * scale - 1e-9) / scale
+            const minimum = Math.ceil(quote.rate * Number(quote.bankMinimum ?? 0) * scale - 1e-9) / scale
             if (Number(intent.amount_ngn) < minimum) {
               return res.status(400).json({ ok: false, code: 'BANK_AMOUNT_BELOW_MINIMUM',
                 error: 'Minimum transfer is ' + currency + ' ' + minimum.toLocaleString('en-US') + ' at the current rate.' })
