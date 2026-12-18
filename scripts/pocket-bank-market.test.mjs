@@ -24,14 +24,18 @@ test('one request for all countries, drops stale markets and recovers',async()=>
  now+=5100;age=0
  assert.equal(await read('NGN','USDC'),'1')
 })
-test('bank-only data is excluded for stale quotes, failed minimum pricing and regular FX reads',async()=>{
- for(const mode of ['live','stale','fallback','regular']){
-  const handler=createPocketFxQuoteHandler({readBand:async()=> '0.1',readQuote:async amount=>{
-   if(mode==='fallback'&&amount==='0.1')throw Error()
-   return {amount,currency:'NGN',stale:mode==='stale',expiresAt:Date.now()+10000}
+test('bank minimum prices one dollar independently of request amount, or a verified higher band',async()=>{
+ for(const mode of ['live','stale','higher','offline','regular']){
+  const calls=[]
+  const handler=createPocketFxQuoteHandler({readBand:async()=> mode==='higher'?'2':'0.1',readQuote:async amount=>{
+   calls.push(amount)
+   if((mode==='higher'||mode==='offline')&&amount==='1')throw Error('Unavailable')
+   return {amount,rate:1500,currency:'NGN',stale:mode==='stale',expiresAt:Date.now()+10000}
   }})
-  const res={setHeader(){},json:x=>x}
-  const {quote}=await handler({method:'GET',query:{bankMinimum:mode==='regular'?'0':'1',amount:'0.5'}},res)
-  assert.equal(quote.bankMinimum,mode==='live'?'0.1':undefined)
+  const res={setHeader(){},status(code){assert.equal(code,503);return this},json:x=>x}
+  const {quote,ok}=await handler({method:'GET',query:{bankMinimum:mode==='regular'?'0':'1',amount:'0.5'}},res)
+  assert.deepEqual(calls,mode==='regular'?['0.5']:mode==='higher'?['1','2']:['1'])
+  if(mode==='stale'||mode==='offline'){assert.equal(ok,false);continue}
+  assert.equal(quote.bankMinimum,mode==='regular'?undefined:mode==='higher'?'2':'1')
  }
 })

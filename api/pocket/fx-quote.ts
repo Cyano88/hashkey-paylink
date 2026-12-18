@@ -105,15 +105,20 @@ type PocketFxQuoteHandlerDependencies = {
   readQuote: (amount?: string, currency?: 'NGN' | 'UGX' | 'KES' | 'TZS', asset?: 'USDC' | 'USDT') => Promise<PocketFxQuote>
 }
 
-export async function readBankQuote(currency:PocketFxQuote['currency'],asset:NonNullable<PocketFxQuote['asset']>,amount='0.5',
+export async function readBankQuote(currency:PocketFxQuote['currency'],asset:NonNullable<PocketFxQuote['asset']>,
   readQuote:PocketFxQuoteHandlerDependencies['readQuote']=readPocketPaycrestQuote,readBand=readBankBand) {
-  const band=await readBand(currency,asset)
-  const quote=await readQuote(band??amount,currency,asset).catch(error=>{
-    if(!band || band===amount) throw error
-    return readQuote(amount,currency,asset)
+  // Price one dollar of payout principal before fees, even for older clients requesting 0.5.
+  let minimum='1'
+  const quote=await readQuote(minimum,currency,asset).catch(async error=>{
+    const band=await readBand(currency,asset)
+    if(!band || !(Number(band)>1)) throw error
+    minimum=band
+    return readQuote(minimum,currency,asset)
   })
-  const bankMinimum=band && quote.amount===band && !quote.stale && quote.expiresAt>Date.now() ? band : undefined
-  return {...quote,bankMinimum}
+  if(quote.amount!==minimum || quote.currency!==currency || (quote.asset??'USDC')!==asset ||
+    quote.stale || !(quote.expiresAt>Date.now()) || !Number.isFinite(quote.rate) || quote.rate<=0)
+    throw Error('Bank rates are unavailable. Try again shortly.')
+  return {...quote,bankMinimum:minimum}
 }
 
 export function createPocketFxQuoteHandler({ readQuote,readBand=readBankBand }: PocketFxQuoteHandlerDependencies) {
@@ -135,7 +140,7 @@ export function createPocketFxQuoteHandler({ readQuote,readBand=readBankBand }: 
 
     try {
       const quote = req.query.bankMinimum==='1'
-        ? await readBankQuote(currency,asset,amount,readQuote,readBand)
+        ? await readBankQuote(currency,asset,readQuote,readBand)
         : await readQuote(amount,currency,asset)
       if (quote.currency !== currency || (quote.asset ?? 'USDC') !== asset) throw new Error('Quote currency did not match.')
       return res.json({ ok: true, quote })

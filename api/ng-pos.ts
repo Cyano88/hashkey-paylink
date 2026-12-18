@@ -1427,7 +1427,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
               return res.status(503).json({ ok: false, error: 'Bank rates are unavailable. Try again shortly.' })
             }
             const scale = currency === 'UGX' ? 1 : 100
-            const minimum = Math.ceil(quote.rate * Number(quote.bankMinimum ?? 0) * scale - 1e-9) / scale
+            const minimum = Math.ceil(quote.rate * Math.max(1, Number(quote.bankMinimum ?? 1)) * scale - 1e-9) / scale
             if (Number(intent.amount_ngn) < minimum) {
               return res.status(400).json({ ok: false, code: 'BANK_AMOUNT_BELOW_MINIMUM',
                 error: 'Minimum transfer is ' + currency + ' ' + minimum.toLocaleString('en-US') + ' at the current rate.' })
