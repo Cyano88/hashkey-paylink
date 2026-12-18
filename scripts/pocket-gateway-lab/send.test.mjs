@@ -1,3 +1,4 @@
+import {cashSendHistory} from '../../api/pocket/gateway-send-history.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
@@ -107,6 +108,14 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
  await Promise.all([run(submit),run(submit)])
  assert.equal((await run(submit)).state,'checking')
  assert.equal(posts,1)
+ const history=who=>cashSendHistory(who,async(sql,args)=>(await db.query(sql,args)).rows)
+ assert.deepEqual(await history('another-owner'),[])
+ const [pending]=await history('u')
+ assert.equal(pending.chain,to)
+ assert.equal(pending.recipient,recipient)
+ assert.equal(pending.amount,'0.4')
+ assert.equal(pending.paycrestStatus,'processing')
+ assert.equal(pending.providerReference,review.payment)
  const proof=(await db.query('SELECT proofs FROM pocket_gateway_multi_v1')).rows[0].proofs[0]
  assert.equal(proof.destinationDomain??6,sol?5:to==='arc'?26:6)
  assert.equal(proof.token,sol?toHex(mint.toBytes()):'0x'+review.data.message.spec.destinationToken.slice(-40))
@@ -153,6 +162,11 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
   assert.ok([first.state,second.state].includes('sent'))
   const delivered=await status()
   assert.equal(delivered.state,'sent')
+  const rows=await history('u')
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].eventId,pending.eventId)
+  assert.equal(rows[0].txHash,'sig')
+  assert.equal(rows[0].paycrestStatus,'completed')
   assert.equal(delivered.txHash,'sig')
   assert.equal(delivered.receipt.recipient,recipient)
   assert.equal(delivered.receipt.network,'solana')

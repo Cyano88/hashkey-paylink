@@ -1,0 +1,36 @@
+import {formatUnits} from 'viem'
+import {queryDurablePostgres} from '../render-durable-store.js'
+import {isPocketActivityRow,type PocketActivityRow} from '../../src/pocket/lib/pocketSchemas.js'
+
+type Entry={payment:string;ts:string;total:string;network:string;recipient:string|null;tx:string|null}
+
+// Gateway mints to the recipient. The sender's usual wallet history has no
+// outgoing transfer to index. Only project dispatched sends for this owner.
+export async function cashSendHistory(owner:string,read=async (sql:string,args:string[])=>
+  (await queryDurablePostgres<Entry>(sql,args)).rows):Promise<PocketActivityRow[]> {
+  if(!owner)return []
+  const entries=await read(`SELECT payment, extract(epoch FROM dispatched)*1000 AS ts,total::text,
+    CASE coalesce(proofs->0->>'destinationDomain','6')
+      WHEN '5' THEN 'solana' WHEN '26' THEN 'arc' WHEN '6' THEN 'base' END AS network,
+    coalesce(proofs->0->'sendReceipt'->>'recipient',
+      CASE WHEN proofs->0->>'destinationDomain' IS DISTINCT FROM '5' THEN proofs->0->>'recipient' END) AS recipient,
+    transactions->>0 AS tx
+    FROM pocket_gateway_multi_v1
+    WHERE owner=$1 AND payment LIKE 'cash-send:%' AND dispatched IS NOT NULL
+    ORDER BY dispatched DESC LIMIT 500`,[owner])
+  const rows:PocketActivityRow[]=[]
+  for(const {payment,ts,total,network,recipient,tx} of entries){
+    if(!/^cash-send:[a-f0-9-]{36}$/.test(payment)||!['base','arc','solana'].includes(network)||!/^\d{1,16}$/.test(total)||BigInt(total)<=0n)continue
+    const id=payment.slice('cash-send:'.length)
+    const row:PocketActivityRow={
+      eventId:'pocket-native-send:'+id,providerReference:payment,txHash:tx||'',chain:network,
+      payer:'Pocket Cash',...(recipient?{recipient}:{}),memo:'Sent from Pocket Cash',
+      amount:formatUnits(BigInt(total),6),assetSymbol:'USDC',ts:Math.floor(Number(ts)),
+      source:'wallet-withdrawal',direction:'out',settlementType:'wallet_transfer',
+      paycrestStatus:tx?'completed':'processing',activityLabel:'Sent',contextLabel:'Pocket Cash'
+    }
+    if(isPocketActivityRow(row))rows.push(row)
+  }
+  return rows
+}
+

@@ -32,6 +32,7 @@ import { createPocketBillsStore, PocketBillsStoreError, type PocketBillsIntent }
 import { readVtpassPhase0Config } from '../vtpass-config.js'
 import { listRegisteredPaymentsForEventIds, listRegisteredPosPurchases, paymentReceiptId } from '../event-registry.js'
 import { pocketPaylinkRepository, type PocketCollectionLink } from './paylink-store.js'
+import {cashSendHistory} from './gateway-send-history.js'
 import {withBankFundingSource} from './gateway-bank-history.js'
 import { paymentExecutionRepository, type PaymentExecutionIntent } from './payment-execution-intents.js'
 import { listCirclePocketActions, type CirclePocketActionRecord } from '../circle-pocket-action-journal.js'
@@ -517,7 +518,7 @@ const sourceGroups: Record<string, Partial<PocketActivityHandlerDependencies>> =
 export async function transformPocketActivitySnapshot(owner:string, snapshot:import('../../src/pocket/lib/pocketSchemas.js').PocketActivityReadData) {
     // Read persisted bank context before publishing wallet logs. This does not
     // poll Paycrest or wait for bank settlement; the workers own that work.
-    const [hashes, history, bankRoutes, assetActions, marketplaceRows, cashRows] = await Promise.all([readXPayConversionHashes(owner), pocketBankHistory(owner), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner),process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'?import('./gateway-base-deposits.js').then(m=>m.baseDeposits.cashHistory(owner)).catch(()=>[]):[]])
+    const [hashes, history, bankRoutes, assetActions, marketplaceRows, cashRows, sendRows] = await Promise.all([readXPayConversionHashes(owner), pocketBankHistory(owner), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner),cashSendHistory(owner).catch(error=>{if(error?.code!=='42P01')console.warn('[pocket-activity] cash send history unavailable');return []}),process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'?import('./gateway-base-deposits.js').then(m=>m.baseDeposits.cashHistory(owner)).catch(()=>[]):[]])
     const bankRows = history.payments.map(sanitizedActivityRow)
     const assetRows = assetActions.flatMap(record => { const row = bridgeActivityRow(record); return row ? [row] : [] })
     const closedRecords=assetActions.filter(record=>['cancelled','not_submitted'].includes(record.status)&&!record.metadata?.txHash)
@@ -534,7 +535,7 @@ export async function transformPocketActivitySnapshot(owner:string, snapshot:imp
       return parent ? {...row,fundingParent:'bank-withdraw:'+route!.metadata!.intentId,fundingPayment:parent} : row
     })
     const creditedHashes=new Set(cashRows.map(row=>row.txHash.toLowerCase()))
-    const payments:PocketActivityRow[] = [...cashRows,...collapsePocketAssetMoves(groupPocketPaymentFunding(mergePocketActivityRows(linkedRows, [...bankRows,...marketplaceRows]))).filter(row=>row.chain!=='arc'||!creditedHashes.has(row.txHash?.toLowerCase()))].sort((a,b)=>b.ts-a.ts)
+    const payments:PocketActivityRow[] = [...sendRows,...cashRows,...collapsePocketAssetMoves(groupPocketPaymentFunding(mergePocketActivityRows(linkedRows, [...bankRows,...marketplaceRows]))).filter(row=>row.chain!=='arc'||!creditedHashes.has(row.txHash?.toLowerCase()))].sort((a,b)=>b.ts-a.ts)
     for (const row of payments) for (const funding of row.paymentFunding || []) {
       hashes.add(funding.txHash.toLowerCase())
       if (funding.destinationTxHash) hashes.add(funding.destinationTxHash.toLowerCase())
