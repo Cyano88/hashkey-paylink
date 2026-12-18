@@ -9,7 +9,7 @@ export function createBscSendClient(d:{appId:string;owner:string;identity():Prom
   if(q.ownerId!==d.owner||q.walletAddress.toLowerCase()!==(await d.identity()).toLowerCase())throw Error('Reconnect your Pocket wallet.')
  }
  return {
-  async quote(asset:'USDC'|'USDT',recipient:string,amount:string){
+  async quote(asset:BscSendQuote['asset'],recipient:string,amount:string){
    const value:BscSendReview=await d.request({action:'quote',asset,recipient,amount});await verify(value.quote)
    if(value.quote.amountUnits!==String(parseUnits(amount,18))||value.quote.asset!==asset||value.quote.recipient.toLowerCase()!==recipient.toLowerCase()||!/^\d+$/.test(value.balanceUnits))throw Error('Transfer details changed. Review the transfer again.')
    return value
