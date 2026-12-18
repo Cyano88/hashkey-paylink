@@ -112,7 +112,7 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
  assert.equal(proof.token,sol?toHex(mint.toBytes()):'0x'+review.data.message.spec.destinationToken.slice(-40))
  assert.equal(submitted[0].burnIntent.spec.destinationRecipient,dest())
  assert.equal((await run({action:'send-balance'})).payment,review.payment)
- assert.equal((await run({action:'send-status',payment:review.payment})).state,'checking')
+ assert.equal((await journal.lookup('u',review.payment)).state,'checking')
  if(sol){
   const minter=new PublicKey('GATEm5SoBJiSw1v2Pz1iPBgUYkXzCUJ27XSXhDfSyzVZ')
   const [receipt]=PublicKey.findProgramAddressSync([Buffer.from('used_transfer_spec_hash'),Buffer.from(proof.hash.slice(2),'hex')],minter)
@@ -131,8 +131,34 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
   move.accounts[1]=4;assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');move.accounts[1]=1
   const data=move.data;move.data=bs.encode(Buffer.alloc(9,3));assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');move.data=data
   tx.meta.err='failed';assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');tx.meta.err=null
-  assert.equal((await journal.drain(client,null,rpc)).funded,1)
-  assert.equal((await run({action:'send-status',payment:review.payment})).state,'sent')
+  const status=()=>run({action:'send-status',payment:review.payment})
+  await assert.rejects(journal.lookup('other',review.payment))
+  if(chain==='arc'){
+   const read=rpc.getAccountInfo
+   let scans=0
+   rpc.getAccountInfo=async()=>{scans++;return null}
+   for(let i=0;i<4;i++){
+    await db.query("UPDATE pocket_gateway_multi_v1 SET due=now()-interval '1 second'")
+    assert.equal((await status()).state,'checking')
+    assert.equal((await status()).state,'checking')
+    assert.equal(scans,i+1)
+   }
+   await db.query("UPDATE pocket_gateway_multi_v1 SET due=now()-interval '1 second'")
+   assert.equal((await status()).state,'checking')
+   assert.equal(scans,4)
+   rpc.getAccountInfo=read
+   assert.equal((await journal.drain(client,null,rpc)).funded,1)
+  }
+  const [first,second]=await Promise.all([status(),status()])
+  assert.ok([first.state,second.state].includes('sent'))
+  const delivered=await status()
+  assert.equal(delivered.state,'sent')
+  assert.equal(delivered.txHash,'sig')
+  assert.equal(delivered.receipt.recipient,recipient)
+  assert.equal(delivered.receipt.network,'solana')
+  assert.equal(delivered.receipt.maxDebit,'401000')
+  assert.equal((await db.query('SELECT attempts FROM pocket_gateway_multi_v1')).rows[0].attempts,chain==='arc'?5:1)
+  assert.equal(posts,1)
  }
  }finally{await db.close()}
 })

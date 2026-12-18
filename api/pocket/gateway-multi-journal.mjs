@@ -20,9 +20,13 @@ export function multiJournal(query){
   return (await query(text,args)).rows
  }
  async function lookup(owner,payment){
-  const [row]=await sql('SELECT owner,due,transactions,proofs->0->>\'bankRevision\' AS revision FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>now())',[payment])
+  const [row]=await sql('SELECT owner,due,transactions,attempts,dispatched,proofs->0->\'sendReceipt\' AS receipt,proofs->0->>\'bankRevision\' AS revision FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>now())',[payment])
   if(!row)return null
   if(row.owner!==owner)throw Error('Payment mismatch')
+  if(payment.startsWith('cash-send:')&&row.dispatched){
+   return {state:row.transactions?'funded':'checking',transactions:row.transactions,receipt:row.receipt,
+    fast:!row.transactions&&row.attempts<4&&row.due&&new Date(row.due).getTime()<=Date.now()}
+  }
   if(row.due&&row.transactions)return {state:'checking',delivered:true,transactions:row.transactions,revision:row.revision}
   return row.transactions?{state:'funded',transactions:row.transactions,...(row.revision?{revision:row.revision}:{}),next:'refresh-payment-review'}:{state:'checking'}
  }
@@ -76,13 +80,16 @@ export function multiJournal(query){
   try{await submit()}catch{return {state:'checking',needsReview:true}}
   return {state:'checking'}
  }
- async function drain(base,arc,solana=solanaDelivery){
+ async function drain(base,arc,solana=solanaDelivery,target){
+  // User status reads and scheduled recovery share the same database lease.
+  const filter=target?"AND owner=$1 AND payment=$2 AND payment LIKE 'cash-send:%' AND dispatched>now()-interval '45 seconds' AND transactions IS NULL AND attempts<4":""
+
   const jobs=await sql(`UPDATE pocket_gateway_multi_v1 SET attempts=attempts+1,
    due=CASE WHEN transactions IS NULL THEN now()+interval '90 seconds'
     ELSE now()+least(60,5*greatest(1,attempts))*interval '1 minute' END
-   WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1 WHERE due<=now()
+   WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1 WHERE due<=now() ${filter}
     ORDER BY (transactions IS NOT NULL),due LIMIT 3 FOR UPDATE SKIP LOCKED)
-   RETURNING claim,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`)
+   RETURNING claim,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`,target?[target.owner,target.payment]:[])
   const counts={funded:0,deferred:0,overdue:0}
   const scanBase=deliveryBatch(base),scanArc=arc&&deliveryBatch(arc)
   for(const job of jobs){
@@ -109,7 +116,10 @@ export function multiJournal(query){
      continue
     }
     const proofs=job.proofs.map(p=>({...p,cursor:result.cursors[p.hash]??p.cursor}))
-    await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=$3,due=now()+interval '30 seconds'
+    await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=$3,due=now()+CASE
+     WHEN payment LIKE 'cash-send:%' AND attempts<4 AND dispatched>now()-interval '45 seconds'
+     THEN CASE attempts WHEN 1 THEN interval '2 seconds' WHEN 2 THEN interval '4 seconds' ELSE interval '7 seconds' END
+     ELSE interval '30 seconds' END
      WHERE claim=$1 AND attempts=$2 AND transactions IS NULL`,[job.claim,job.attempts,JSON.stringify(proofs)])
    }catch{counts.deferred++}
    if(job.overdue)counts.overdue++

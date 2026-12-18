@@ -35,7 +35,13 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
  if(b.action==='send-status'){
   check(/^cash-send:[a-f0-9-]{36}$/.test(b.payment))
   const checkedAt=Date.now()
-  return {...status(await d.journal.lookup(owner,b.payment)),checkedAt}
+  let row=await d.journal.lookup(owner,b.payment)
+  if(row?.fast){
+   const result=await d.journal.drain(client,arcClient,solana,{owner,payment:b.payment})
+   if(result.funded)row=await d.journal.lookup(owner,b.payment)
+  }
+  return {...status(row),checkedAt,...(row?.receipt?{receipt:row.receipt}:{}),
+   ...(row?.state==='funded'&&row.transactions?.[0]?{txHash:row.transactions[0]}:{})}
  }
  const to=b.destinationChain??'base'
  check(to==='base'||to==='arc'||to==='solana'&&solana)
@@ -87,7 +93,7 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
    target=profile.privyUserId
    check(await account(target,to)===receiver)
   }
-  return {kind:'send',destinationDomain,state:'review',owner,payment,payer,total:credit,recipient:destination,expiresAt,
+  return {kind:'send',receiver,destinationDomain,state:'review',owner,payment,payer,total:credit,recipient:destination,expiresAt,
    revision:JSON.stringify([target,pocketId,destination,credit,...(to!=='base'?[to,receiver]:[])])}
  }
  if(maximum){

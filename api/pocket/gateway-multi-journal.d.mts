@@ -4,6 +4,6 @@ import type {PublicClient} from 'viem'
 export function multiJournal(query:typeof queryDurablePostgres):{
   bankUsed(owner:string):Promise<boolean>
   activeSend(owner:string):Promise<string|undefined>
-  lookup(owner:string,payment:string):Promise<{state:string}|null>
-  drain(client:PublicClient,arc?:PublicClient):Promise<{funded:number;deferred:number;overdue:number}>
+  lookup(owner:string,payment:string):Promise<{state:string;transactions?:string[];receipt?:unknown;fast?:boolean}|null>
+  drain(client:PublicClient,arc?:PublicClient,solana?:import('@solana/web3.js').Connection,target?:{owner:string;payment:string}):Promise<{funded:number;deferred:number;overdue:number}>
 }
