@@ -24,13 +24,14 @@ export function createNativeSolanaSendHandler(overrides:Partial<typeof defaults>
   const action=req.body?.action
   if(!['quote','execute','submit','status','cancel'].includes(action))return res.status(400).json({ok:false,error:'Unsupported transfer action.'})
   if(['quote','execute'].includes(action)&&!d.enabled())return res.status(409).json({ok:false,error:'SOL transfers are not available yet.'})
+  if(action==='quote'&&((req.body.asset!==undefined&&req.body.asset!=='SOL')||(req.body.network!==undefined&&req.body.network!=='solana')))return res.status(400).json({ok:false,error:'Choose SOL on Solana.'})
   const link=await d.readLink(circleLinkKey(ownerId,'solana','payment'))
   if(!link||link.privyUserId!==ownerId||link.chain!=='solana'||(link.purpose??'payment')!=='payment'||link.circleBlockchain!=='SOL')return res.status(409).json({ok:false,error:'Reconnect your Solana wallet.'})
   const rpc=d.rpc();if(await rpc.getGenesisHash()!==genesis)throw Error('Wrong Solana network.')
   if(action==='quote'){
    try{new PublicKey(String(req.body.recipient||''))}catch{return res.status(400).json({ok:false,error:'Enter a valid Solana address.'})}
    const quote=await quoteNativeSolana({ownerId,walletId:link.circleWalletId,walletAddress:link.circleWalletAddress,recipient:String(req.body.recipient||''),amount:String(req.body.amount||'')},rpc,d.now())
-   const balance=await rpc.getBalance(new PublicKey(link.circleWalletAddress),'confirmed');return res.json({ok:true,quote,quoteToken:sealNativeSolana(quote),sufficientBalance:BigInt(balance)>=BigInt(quote.totalUnits)})
+   const balance=await rpc.getBalance(new PublicKey(link.circleWalletAddress),'confirmed');return res.json({ok:true,quote,quoteToken:sealNativeSolana(quote),sufficientBalance:BigInt(balance)>=BigInt(quote.totalUnits),balanceError:BigInt(balance)<BigInt(quote.totalUnits)?'Insufficient SOL for the amount and fee.':null})
   }
   const token=String(req.body.quoteToken||''),q=openNativeSolana(token,ownerId,true,d.now()),key='pocket:native-send:'+q.id
   if(q.walletId!==link.circleWalletId||q.walletAddress!==link.circleWalletAddress)return res.status(409).json({ok:false,error:'Your Solana wallet changed. Reopen this transfer.'})
