@@ -25,6 +25,7 @@ import pocketNativeSolanaSendHandler from './api/pocket/native-solana-send.js'
 import pocketBscInboundBridgeHandler from './api/pocket/bsc-inbound-bridge.js'
 import pocketBscOutboundBridgeHandler from './api/pocket/bsc-outbound-bridge.js'
 import usdAccountHandler, { usdAccountWebhook } from './api/pocket/usd-account.js'
+import sendDisplayPrice from './api/pocket/send-display-price.js'
 import pocketBscAccountHandler from './api/pocket/bsc-account.js'
 import pocketBscSwapHandler from './api/pocket/bsc-service.js'
 import {createExchangeRateLimit} from './api/pocket/exchange-rate-limit.js'
@@ -404,6 +405,7 @@ app.all('/api/pocket/balances',          readLimiter, pocketBalancesHandler)
 app.all('/api/pocket/native-solana-send', strictLimiter, pocketNativeSolanaSendHandler)
 app.all('/api/pocket/native-send', strictLimiter, pocketNativeSendHandler)
 app.get('/api/pocket/bsc-account', readLimiter, pocketBscAccountHandler)
+app.get('/api/pocket/send-display-price',readLimiter,sendDisplayPrice)
 app.post('/api/pocket/bsc-send', (req,res,next)=>(['capabilities','pending','status'].includes(req.body?.action)?readLimiter:exchangeLimiter)(req,res,next), bscSendHandler)
 app.post('/api/pocket/bsc-payment', (req,res,next)=>(['balance','pending'].includes(req.body?.action)?readLimiter:exchangeLimiter)(req,res,next), bscPaymentHandler)
 app.post('/api/pocket/bsc-swap', exchangeLimiter, pocketBscSwapHandler)
