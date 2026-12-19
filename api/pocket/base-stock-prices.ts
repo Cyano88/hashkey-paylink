@@ -1,0 +1,64 @@
+import {baseStocks} from './base-stock-assets.js'
+
+const addresses=Object.values(baseStocks).map(stock=>stock.address)
+type Mark={usd:number;change:number|null;volume:number|null;fetchedAt:number;lastTradeAt:number}
+type Marks=Record<string,Mark>
+function decimal(value:unknown){
+  if(typeof value!=='string'&&typeof value!=='number')return null
+  return /^-?\d+(\.\d+)?$/.test(String(value))&&Number.isFinite(Number(value))?Number(value):null
+}
+function fields(value:unknown):Record<string,unknown>{
+  return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{}
+}
+export function parseBaseStockPrices(body:unknown,now:number):Marks{
+  const data=fields(fields(body).data)
+  if(data.type!=='simple_token_price')throw Error('Unexpected Base stock data')
+  const attrs=fields(data.attributes),out:Marks={}
+  for(const address of addresses){
+    const field=(name:string)=>decimal(fields(attrs[name])[address])
+    const usd=field('token_prices'),seconds=field('last_trade_timestamp'),volume=field('h24_volume_usd')
+    if(usd===null||usd<=0||seconds===null||!Number.isSafeInteger(seconds)||seconds<=0||seconds*1000>now+5000)continue
+    out[address]={usd,volume:volume!==null&&volume>=0?volume:null,change:field('h24_price_change_percentage'),fetchedAt:now,lastTradeAt:seconds*1000}
+  }
+  return out
+}
+
+// One request per refresh for the entire Base pilot. Keep the time of the trade separate from the cache time.
+export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
+  const saved:Marks={}
+  let pending:Promise<void>|undefined,next=0
+  return async(key:string):Promise<{display:Marks;live:Marks}>=>{
+    if(!key.trim())return {display:{},live:{}}
+    if(!pending&&now()>=next){
+      next=now()+15000
+      pending=(async()=>{
+        const response=await request('https://pro-api.coingecko.com/api/v3/onchain/simple/networks/base/token_price/'+addresses.join(',')+
+          '?include_24hr_vol=true&include_24hr_price_change=true&include_inactive_source=true',{
+            headers:{'x-cg-pro-api-key':key.trim()},redirect:'error',signal:AbortSignal.timeout(5000),cache:'no-store'})
+        if(!response.ok)throw Error('Base prices unavailable')
+        const marks=parseBaseStockPrices(await response.json(),now())
+        for(const [address,mark] of Object.entries(marks)){
+          if(!saved[address]||mark.lastTradeAt>=saved[address].lastTradeAt)saved[address]=mark
+        }
+      })().catch(()=>{next=now()+60000}).finally(()=>{pending=undefined})
+    }
+    await pending
+    const display:Marks={},live:Marks={}
+    const at=now()
+    for(const [address,mark] of Object.entries(saved)){
+      if(at-mark.lastTradeAt<86400000)display[address]={...mark}
+      if(at-mark.fetchedAt<60000&&at-mark.lastTradeAt<60000)live[address]={...mark}
+    }
+    return {display,live}
+  }
+}
+const current=baseStockFeed()
+export const readBaseStockPrices=()=>current(process.env.COINGECKO_PRO_API_KEY??'')
+
+export async function baseMarkets(feed=readBaseStockPrices) {
+  const {display}=await feed()
+  return Object.entries(baseStocks).map(([symbol,stock])=>{
+    const mark=display[stock.address]
+    return {symbol,usd:mark?.usd??null,change:mark?.change??null,volume:mark?.volume??null,lastTradeAt:mark?.lastTradeAt??null}
+  })
+}

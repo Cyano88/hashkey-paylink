@@ -124,6 +124,8 @@ import pocketXPayHandler, { drainXPayPayments } from './api/pocket/xpay.js'
 import pocketEarnEarningsHandler from './api/pocket/earn-earnings.js'
 import pocketStockNotificationsHandler from './api/pocket/xstocks-notifications.js'
 import { drainStockNotifications } from './api/pocket/xstocks-notifications-store.js'
+import baseStockPortfolio from './api/pocket/base-stock-portfolio.js'
+import {baseMarkets} from './api/pocket/base-stock-prices.js'
 import pocketStockBalancesHandler from './api/pocket/xstocks-balances.js'
 import pocketStockPricesHandler from './api/pocket/xstocks-prices.js'
 import pocketStockVolumeHandler from './api/pocket/xstocks-volume.js'
@@ -445,6 +447,15 @@ app.all('/api/pocket/xpay', qrLimiter, pocketUnifiedXPayHandler)
 app.all('/api/pocket/xstocks/xpay', qrLimiter, pocketXPayHandler)
 app.all('/api/pocket/earn/earnings', readLimiter, pocketEarnEarningsHandler)
 app.all('/api/pocket/xstocks/notifications', (req,res,next) => (req.method === 'GET' ? readLimiter : strictLimiter)(req,res,next), pocketStockNotificationsHandler)
+app.get('/api/pocket/stocks/base/portfolio', readLimiter, baseStockPortfolio)
+app.get('/api/pocket/stocks/base/markets', readLimiter, async (_req,res)=>{
+  try {
+    const items=await baseMarkets()
+    if(!items.some(item=>item.usd!==null))return res.status(503).json({error:'Prices unavailable.'})
+    res.setHeader('Cache-Control','public, max-age=10')
+    return res.json({items})
+  } catch {return res.status(503).json({error:'Prices unavailable.'})}
+})
 app.post('/api/pocket/xstocks/balances', strictLimiter, pocketStockBalancesHandler)
 app.post('/api/pocket/xstocks/prices', readLimiter, pocketStockPricesHandler)
 app.get('/api/pocket/xstocks/volume', readLimiter, pocketStockVolumeHandler)

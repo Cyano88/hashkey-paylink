@@ -152,6 +152,10 @@ export default function PocketXStocksPage({ view }: { view: Exclude<XStockView, 
   const overview = <>
     <PocketFlowHeader title="Stocks" centered onBack={()=>navigate(POCKET_BASE_PATH+POCKET_ROUTES.services)} rightAction={<button type="button" aria-label="Stock portfolio" onClick={()=>navigate(xStockPath('portfolio'))} className="ml-auto flex min-h-11 min-w-11 items-center justify-end text-gray-600 dark:text-gray-300"><PortfolioBag className="h-5 w-5"/></button>}/>
     <button type="button" onClick={()=>{setQuery('');try{sessionStorage.removeItem('pocket:stocks:search')}catch{}navigate(xStockPath('market'))}} className="flex min-h-12 w-full items-center gap-2 rounded-xl bg-gray-100 px-3 text-sm text-gray-500 dark:bg-white/[0.06] dark:text-gray-400"><Search className="h-4 w-4"/>Search companies or symbols</button>
+    <button type="button" onClick={()=>navigate(xStockPath('home')+'?network=base')} className="flex min-h-12 w-full items-center gap-3 text-left text-[15px] font-medium">
+      <img alt="" src="/brand/base-logo.jpeg" className="h-6 w-6 rounded-full"/>
+      <span className="flex-1">Stocks on Base</span><ChevronRight className="h-4 w-4"/>
+    </button>
     <PocketStockTicker items={trending} loading={loading||quotes.busy} onOpen={openAsset}/>
     {market}
   </>

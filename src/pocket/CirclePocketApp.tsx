@@ -54,6 +54,7 @@ const PocketEsimPage = lazy(() => import('./pages/PocketEsimPage'))
 const PocketLandingPage = lazy(() => import('./pages/PocketLandingPage'))
 const loadPocketHome = () => import('./pages/PocketHomePage')
 const PocketHomePage = lazy(loadPocketHome)
+const PocketBaseStocksPage = lazy(() => import('./pages/PocketBaseStocksPage'))
 const PocketXStocksPage = lazy(() => import('./pages/PocketXStocksPage'))
 const PocketProfilePage = lazy(() => import('./pages/PocketProfilePage'))
 const PocketVerifyNamePage = lazy(() => import('./pages/PocketVerifyNamePage'))
@@ -372,6 +373,7 @@ function PocketAccountApp({ account }: { account: string }) {
   else if (!authenticated) content = <PocketPageBoundary active='home'><PocketLandingPage /></PocketPageBoundary>
   else if (landing) content = <PocketPageBoundary active="home"><PocketLandingPage /></PocketPageBoundary>
   else if (route?.section === 'services') content = <PocketPageBoundary active="services">{route.view === 'predictions' || route.view === 'predictionFunds' ? <PocketPredictionsPage funds={route.view === 'predictionFunds'} /> : route.view === 'esim' ? <PocketEsimPage /> : <PocketServicesPage />}</PocketPageBoundary>
+  else if (route?.section === 'xstocks' && route.view === 'home' && new URLSearchParams(location.search).get('network') === 'base') content = <PocketPageBoundary active="home"><PocketBaseStocksPage /></PocketPageBoundary>
   else if (route?.section === 'xstocks' && route.view === 'account') content = <PocketPageBoundary active="profile"><PocketProfilePage /></PocketPageBoundary>
   else if (route?.section === 'xstocks' && route.view === 'verify-name') content = <PocketPageBoundary active="profile"><PocketVerifyNamePage /></PocketPageBoundary>
   else if (route?.section === 'xstocks' && route.view !== 'account' && route.view !== 'verify-name') content = <PocketPageBoundary active={route.view === 'portfolio' ? 'profile' : route.view === 'xpay' ? 'xpay' : route.view === 'activity' ? 'activity' : 'home'}><PocketXStocksPage view={route.view} /></PocketPageBoundary>

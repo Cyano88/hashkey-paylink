@@ -1,5 +1,5 @@
 import {formatUnits,parseUnits} from 'viem'
-import {stockUsde,stockUsdg,type StockBalanceSnapshot} from './pocketXStocksWallet'
+import {stockUsde,stockUsdg} from './pocketXStocksWallet'
 
 export type StockBasis = {wallet:string;positions:Record<string,{quantity:string;costUsd:string|null;knownQuantity?:string;knownCostUsd?:string}>}
 export type BasisNotice = {id:string;at:number;hash?:string;trade?:{input:{symbol:string;amount:string};output:{symbol:string;amount:string}};transfer?:{token:string;symbol:string;amount:string;direction:'in'|'out'}}
@@ -29,7 +29,8 @@ export function buildStockBasis(notices:BasisNotice[],assets:{symbol:string;addr
  }
  return Object.fromEntries([...positions].map(([a,p])=>[a,{quantity:formatUnits(p.quantity,36),costUsd:p.knownQuantity===p.quantity?formatUnits(p.cost,36):null,...(p.knownQuantity!==p.quantity?{knownQuantity:formatUnits(p.knownQuantity,36),knownCostUsd:formatUnits(p.cost,36)}:{})}]))
 }
-export function stockUnrealizedPnl(snapshot:StockBalanceSnapshot|null|undefined,basis:StockBasis|null,quotes:Record<string,{usd:number}>,address?:string){
+type PricedHoldings={complete:boolean;holdings:{asset:{address:string};units:bigint;decimals:number}[]}
+export function stockUnrealizedPnl(snapshot:PricedHoldings|null|undefined,basis:StockBasis|null,quotes:Record<string,{usd:number}>,address?:string){
  if(!snapshot?.complete||!basis)return null
  let value=0,cost=0,partial=false
  const holdings=snapshot.holdings.filter(h=>h.units>0n&&![stockUsde,stockUsdg].some(a=>a.address.toLowerCase()===h.asset.address.toLowerCase())&&(!address||h.asset.address.toLowerCase()===address.toLowerCase()))

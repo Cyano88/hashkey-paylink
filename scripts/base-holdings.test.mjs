@@ -1,0 +1,71 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {baseStockPortfolio,cachedBaseHoldings} from '../api/pocket/base-stock-portfolio.ts'
+import {baseStocks} from '../api/pocket/base-stock-assets.ts'
+
+const wallet='0x'+'1'.repeat(40), asset={...baseStocks.NVDAc,symbol:'NVDAc'}
+const owned={privyUserId:'me',chain:'base',purpose:'payment',circleBlockchain:'BASE',circleWalletId:'id',circleWalletAddress:wallet}
+const marks={[asset.address]:{usd:140,lastTradeAt:1000}}
+const deps={link:async()=>owned,holdings:async()=>[{asset,units:50000000n,decimals:8}],
+  prices:async()=>({live:marks,display:marks}),
+  actions:async()=>[{ownerId:'me',action:'wallet.base-stock',status:'completed',id:'t1',metadata:{network:'base',walletAddress:wallet,stockAddress:asset.address,txHash:'0x'+'a'.repeat(64),filledStockUnits:'50000000',settledUsdcUnits:'50000000',settledAt:'12345',side:'buy'}}]}
+test('Base holdings and verified buy basis',async()=>{
+  const result=await baseStockPortfolio('me',deps)
+  assert.equal(result.valueUsd,70)
+  assert.equal(result.pnl?.usd,20)
+  assert.equal(result.pnl?.percent,40)
+})
+test('missing basis or old prices suppress pnl',async()=>{
+  for(const extra of [{actions:async()=>[]},{prices:async()=>({display:marks,live:{}})}]){
+    const result=await baseStockPortfolio('me',{...deps,...extra})
+    assert.equal(result.valueUsd,70)
+    assert.equal(result.pnl,null)
+  }
+  await assert.rejects(baseStockPortfolio('someone else',deps),/Invalid Base wallet/)
+})
+test('deduplicate balance calls and expire after 30 seconds',async()=>{
+  let count=0,time=0
+  const read=cachedBaseHoldings(async()=>{count++;return []},()=>time)
+  await Promise.all([read(wallet),read(wallet)])
+  assert.equal(count,1)
+  time=30000
+  await read(wallet)
+  assert.equal(count,2)
+})
+import {baseMarkets,baseStockFeed} from '../api/pocket/base-stock-prices.ts'
+
+test('never reads balances from a different owner',async()=>{
+  let calls=0
+  await assert.rejects(baseStockPortfolio('other',{...deps,holdings:async()=>{calls++;return []}}),/Invalid Base wallet/)
+  assert.equal(calls,0)
+})
+test('quotes share one request and exclude stale or missing market values',async()=>{
+  let now=1700000000000,calls=0
+  const a=asset.address
+  const feed=baseStockFeed(async()=>{
+    calls++
+    if(calls>1)throw Error('offline')
+    return Response.json({data:{type:'simple_token_price',attributes:{
+      token_prices:{[a]:'140.92'},last_trade_timestamp:{[a]:'1700000000'},
+      h24_price_change_percentage:{[a]:'-3.21'},h24_volume_usd:{[a]:'0'}
+    }}})
+  },()=>now)
+  const read=()=>feed('test')
+  const [items,current]=await Promise.all([baseMarkets(read),read()])
+  assert.equal(calls,1)
+  assert.equal(current.live[a].usd,140.92)
+  assert.equal(items[0].change,-3.21)
+  assert.equal(items[0].volume,0)
+  assert.equal(items[1].usd,null)
+  now+=61000
+  assert.deepEqual((await read()).live,{})
+  assert.equal((await baseMarkets(read))[0].usd,140.92)
+  now+=86400000
+  assert.equal((await baseMarkets(read))[0].usd,null)
+})
+test('holdings survive missing market data without inventing a value',async()=>{
+  const result=await baseStockPortfolio('me',{...deps,prices:async()=>{throw Error('offline')}})
+  assert.equal(result.positions[0].quantity,'0.5')
+  assert.equal(result.valueUsd,null)
+  assert.equal(result.pnl,null)
+})
