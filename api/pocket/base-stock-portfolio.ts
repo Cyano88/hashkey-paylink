@@ -1,6 +1,6 @@
 import type {Request,Response} from 'express'
 import {base} from 'viem/chains'
-import {createPublicClient,erc20Abi,formatUnits,http,isAddress,zeroAddress,type Address} from 'viem'
+import {createPublicClient,erc20Abi,parseAbi,formatUnits,http,isAddress,zeroAddress,type Address} from 'viem'
 import {listCirclePocketActions,type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
 import {verifiedPrivyUser} from '../local-currency-profile.js'
 import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
@@ -10,15 +10,22 @@ import {readBaseStockPrices} from './base-stock-prices.js'
 
 const assets=Object.entries(baseStocks).map(([symbol,stock])=>({symbol,...stock}))
 const action='wallet.base-stock'
-type Holding={asset:typeof assets[number];units:bigint;decimals:number}
+type Holding={asset:typeof assets[number];units:bigint;decimals:number;shares?:bigint}
 
 async function balances(wallet:Address):Promise<Holding[]>{
   const client=createPublicClient({chain:base,transport:http(process.env.PRIVATE_RPC_URL?.trim()||'https://mainnet.base.org',{timeout:5500,retryCount:0})})
   if(await client.getChainId()!==base.id)throw Error('Wrong stock network')
-  const units=await client.multicall({allowFailure:false,contracts:assets.map(asset=>({
+  const blockNumber=await client.getBlockNumber()
+  const units=await client.multicall({blockNumber,batchSize:8192,allowFailure:false,contracts:assets.map(asset=>({
     address:asset.address as Address,abi:erc20Abi,functionName:'balanceOf' as const,args:[wallet] as const
   }))})
-  return assets.flatMap((asset,i)=>units[i]>0n?[{asset,units:units[i],decimals:asset.decimals}]:[])
+  const held=assets.flatMap((asset,i)=>units[i]>0n?[{asset,units:units[i],decimals:asset.decimals}]:[])
+  if(!held.length)return []
+  const ui=parseAbi(['function balanceOfUI(address account) view returns (uint256)'])
+  const adjusted=await client.multicall({blockNumber,batchSize:8192,allowFailure:true,contracts:held.map(h=>({
+    address:h.asset.address as Address,abi:ui,functionName:'balanceOfUI' as const,args:[wallet] as const
+  }))})
+  return held.map((h,i)=>({...h,shares:adjusted[i].result}))
 }
 
 export function cachedBaseHoldings(read=balances,now=Date.now){
@@ -72,9 +79,9 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
     d.actions(owner,500,action).then(rows=>basisFor(owner,wallet,rows)).catch(()=>null)
   ])
   const snapshot={complete:true,holdings}
-  const positions=holdings.map(({asset,units,decimals})=>{
+  const positions=holdings.map(({asset,units,decimals,shares})=>{
     const mark=prices.display[asset.address],quantity=formatUnits(units,decimals)
-    return {symbol:asset.symbol,quantity,usd:mark?Number(quantity)*mark.usd:null,
+    return {symbol:asset.symbol,quantity,shares:shares==null?null:formatUnits(shares,decimals),usd:mark?Number(quantity)*mark.usd:null,
       lastTradeAt:mark?.lastTradeAt??null,live:!!prices.live[asset.address],
       pnl:stockUnrealizedPnl(snapshot,basis,prices.live,asset.address)}
   })

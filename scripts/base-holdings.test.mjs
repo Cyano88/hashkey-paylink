@@ -52,7 +52,7 @@ test('quotes share one request and exclude stale or missing market values',async
   },()=>now)
   const read=()=>feed('test')
   const [items,current]=await Promise.all([baseMarkets(read),read()])
-  assert.equal(calls,1)
+  assert.equal(calls,Math.ceil(Object.keys(baseStocks).length/80))
   assert.equal(current.live[a].usd,140.92)
   assert.equal(items[0].change,-3.21)
   assert.equal(items[0].volume,0)
@@ -68,4 +68,26 @@ test('holdings survive missing market data without inventing a value',async()=>{
   assert.equal(result.positions[0].quantity,'0.5')
   assert.equal(result.valueUsd,null)
   assert.equal(result.pnl,null)
+})
+
+import {parseStockCandles} from '../api/pocket/base-stock-history.ts'
+test('chart accepts only matching Base history in the requested window',()=>{
+  const now=1700000000000
+  const payload={meta:{base:{address:asset.address}},data:{attributes:{ohlcv_list:[
+    [1699999900,1,2,3,4],[1699999800,1,2,3,3],[1699999800,1,2,3,3],[1699900000,0,0,0,3],[1700000010,1,2,3,4]
+  ]}}}
+  assert.deepEqual(parseStockCandles(payload,asset.address,'1D',now).points.map(p=>p.usd),[3,4])
+  assert.throws(()=>parseStockCandles(payload,baseStocks.AAPLc.address,'1D',now))
+})
+test('token price applies to raw units, not adjusted shares',async()=>{
+  const result=await baseStockPortfolio('me',{...deps,holdings:async()=>[{asset,units:50000000n,shares:51000000n,decimals:8}]})
+  assert.equal(result.valueUsd,70)
+  assert.equal(result.positions[0].shares,'0.51')
+  assert.equal(result.positions[0].quantity,'0.5')
+})
+test('catalogue has unique Coinbase contracts and tickers',()=>{
+  const values=Object.values(baseStocks)
+  assert.equal(values.length,539)
+  assert.equal(new Set(values.map(x=>x.address)).size,539)
+  assert.ok(values.every(x=>/^0xb2[0-9a-f]{38}$/.test(x.address)&&x.decimals===8))
 })

@@ -24,20 +24,21 @@ export function parseBaseStockPrices(body:unknown,now:number):Marks{
 }
 
 // One request per refresh for the entire Base pilot. Keep the time of the trade separate from the cache time.
-export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
+function stockBatch(batch:string[],ttl:number,request:typeof fetch,now:()=>number){
   const saved:Marks={}
   let pending:Promise<void>|undefined,next=0
   return async(key:string):Promise<{display:Marks;live:Marks}>=>{
     if(!key.trim())return {display:{},live:{}}
     if(!pending&&now()>=next){
-      next=now()+15000
+      next=now()+ttl
       pending=(async()=>{
-        const response=await request('https://pro-api.coingecko.com/api/v3/onchain/simple/networks/base/token_price/'+addresses.join(',')+
+        const response=await request('https://pro-api.coingecko.com/api/v3/onchain/simple/networks/base/token_price/'+batch.join(',')+
           '?include_24hr_vol=true&include_24hr_price_change=true&include_inactive_source=true',{
             headers:{'x-cg-pro-api-key':key.trim()},redirect:'error',signal:AbortSignal.timeout(5000),cache:'no-store'})
         if(!response.ok)throw Error('Base prices unavailable')
         const marks=parseBaseStockPrices(await response.json(),now())
         for(const [address,mark] of Object.entries(marks)){
+          if(!batch.includes(address))continue
           if(!saved[address]||mark.lastTradeAt>=saved[address].lastTradeAt)saved[address]=mark
         }
       })().catch(()=>{next=now()+60000}).finally(()=>{pending=undefined})
@@ -49,6 +50,17 @@ export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
       if(at-mark.lastTradeAt<86400000)display[address]={...mark}
       if(at-mark.fetchedAt<60000&&at-mark.lastTradeAt<60000)live[address]={...mark}
     }
+    return {display,live}
+  }
+}
+export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
+  // One hot batch for the featured list. Reuse the long tail across all viewers.
+  const groups=Array.from({length:Math.ceil(addresses.length/80)},(_,i)=>
+    stockBatch(addresses.slice(i*80,i*80+80),i===0?30000:240000,request,now))
+  return async(key:string)=>{
+    const parts=await Promise.all(groups.map(group=>group(key)))
+    const display:Marks={},live:Marks={}
+    for(const part of parts){Object.assign(display,part.display);Object.assign(live,part.live)}
     return {display,live}
   }
 }

@@ -1,14 +1,15 @@
+import {isBaseShare} from '../lib/pocketBaseShares'
 import {useEffect,useState} from 'react'
 import {pocketApiUrl} from '../lib/pocketRoutes'
 export const STOCK_CHART_RANGES=['1D','5D','1M','6M','1Y','ALL'] as const
 export type StockChartRange=typeof STOCK_CHART_RANGES[number]
 export type StockChartPoint={time:number;usd:number}
-export type StockHistory={address:string;range:StockChartRange;points:StockChartPoint[];fetchedAt:number;complete:boolean;source:'OKX'}
+export type StockHistory={address:string;range:StockChartRange;points:StockChartPoint[];fetchedAt:number;complete:boolean;source:'OKX'|'CoinGecko'}
 const cache=new Map<string,StockHistory>(),pending=new Map<string,Promise<StockHistory>>()
 const attempts=new Map<string,number>()
 const storageKey='pocket:xstocks:history:v1'
 function valid(h:StockHistory){
- return !!h&&/^0x[0-9a-f]{40}$/.test(h.address)&&STOCK_CHART_RANGES.includes(h.range)&&Array.isArray(h.points)&&h.points.length<=1196&&Number.isFinite(h.fetchedAt)&&h.fetchedAt>0&&h.fetchedAt<=Date.now()+5000&&h.source==='OKX'&&!h.points.some((p,i)=>!Number.isFinite(p.usd)||p.usd<=0||!Number.isSafeInteger(p.time)||p.time<=0||p.time>h.fetchedAt||i>0&&p.time<=h.points[i-1].time)
+ return !!h&&/^0x[0-9a-f]{40}$/.test(h.address)&&STOCK_CHART_RANGES.includes(h.range)&&Array.isArray(h.points)&&h.points.length<=1196&&Number.isFinite(h.fetchedAt)&&h.fetchedAt>0&&h.fetchedAt<=Date.now()+5000&&h.source===(isBaseShare(h.address)?'CoinGecko':'OKX')&&!h.points.some((p,i)=>!Number.isFinite(p.usd)||p.usd<=0||!Number.isSafeInteger(p.time)||p.time<=0||p.time>h.fetchedAt||i>0&&p.time<=h.points[i-1].time)
 }
 try{
  const saved=JSON.parse(localStorage.getItem(storageKey)||'[]')
@@ -22,9 +23,9 @@ async function read(address:string,range:StockChartRange){
  if(Date.now()-(attempts.get(key)||0)<30_000){if(old)return old;throw Error('Please try again shortly.')}
  attempts.set(key,Date.now())
  const task=(async()=>{
-  const response=await fetch(pocketApiUrl('/api/pocket/xstocks/history')+'?'+new URLSearchParams({address,range}),{signal:AbortSignal.timeout(20_000)})
+  const response=await fetch(pocketApiUrl(isBaseShare(address)?'/api/pocket/stocks/base/history':'/api/pocket/xstocks/history')+'?'+new URLSearchParams({address,range}),{signal:AbortSignal.timeout(20_000)})
   const body=await response.json(),h=body.history as StockHistory
-  if(!response.ok||!body.ok||h?.address!==address||h.range!==range||!Array.isArray(h.points)||h.points.length>1196||!Number.isFinite(h.fetchedAt)||h.fetchedAt>Date.now()+5000||h.source!=='OKX')throw Error('Price history is temporarily unavailable.')
+  if(!response.ok||!body.ok||h?.address!==address||h.range!==range||!Array.isArray(h.points)||h.points.length>1196||!Number.isFinite(h.fetchedAt)||h.fetchedAt>Date.now()+5000||h.source!==(isBaseShare(address)?'CoinGecko':'OKX'))throw Error('Price history is temporarily unavailable.')
   if(h.points.some((p,i)=>!Number.isFinite(p.usd)||p.usd<=0||!Number.isSafeInteger(p.time)||p.time<=0||p.time>h.fetchedAt||i>0&&p.time<=h.points[i-1].time))throw Error('Invalid price history.')
   cache.delete(key);cache.set(key,h)
   try{localStorage.setItem(storageKey,JSON.stringify([...cache.values()].slice(-12)))}catch{/* In-memory history remains available. */}
