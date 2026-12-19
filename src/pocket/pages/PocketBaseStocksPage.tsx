@@ -25,7 +25,7 @@ import {stockChangePercent,stockChangeTone} from '../lib/pocketStockChange'
 
 const names=Object.fromEntries(catalogue.map(a=>[a.symbol,a.name]))
 type SymbolKey=string
-type Market={symbol:SymbolKey;usd:number|null;change:number|null;volume:number|null;lastTradeAt:number|null}
+type Market={updatedAt?:number;symbol:SymbolKey;usd:number|null;change:number|null;volume:number|null;lastTradeAt:number|null}
 type Position={symbol:SymbolKey;quantity:string;shares?:string|null;usd:number|null;lastTradeAt:number|null;pnl:{usd:number;percent:number}|null}
 type Holdings={state:'ready';positions:Position[];valueUsd:number|null;pnl:Position['pnl']}|{state:'empty'|'unlinked'|'error'}
 
@@ -114,9 +114,10 @@ export default function PocketBaseStocksPage(_props:{view?:string}){
   const displayQuotes:Record<string,StockQuote>={}
   const ranked=(quotes||[]).slice().sort((a,b)=>(b.volume??0)-(a.volume??0)).flatMap(q=>{
     const asset=assets.find(a=>a.symbol===q.symbol)
-    if(!asset||q.usd==null||!q.lastTradeAt||Date.now()-q.lastTradeAt>=86400000)return []
-    displayQuotes[asset.address]={usd:q.usd,change:q.change,volume:q.volume??0,fetchedAt:q.lastTradeAt}
-    return q.change==null||Date.now()-q.lastTradeAt>300000?[]:[{asset,price:dollars(q.usd),change:q.change,fetchedAt:q.lastTradeAt}]
+    const at=q.lastTradeAt??q.updatedAt
+    if(!asset||q.usd==null||!at||Date.now()-at>=86400000)return []
+    displayQuotes[asset.address]={usd:q.usd,change:q.change,volume:q.volume??0,fetchedAt:at}
+    return !q.lastTradeAt||q.change==null||Date.now()-q.lastTradeAt>300000?[]:[{asset,price:dollars(q.usd),change:q.change,fetchedAt:at}]
   })
   const trending=ranked.slice(0,12)
   const loading=busy

@@ -51,7 +51,7 @@ test('quotes share one request and exclude stale or missing market values',async
     }}})
   },()=>now)
   const read=()=>feed('test')
-  const [items,current]=await Promise.all([baseMarkets(read),read()])
+  const [items,current]=await Promise.all([baseMarkets(read,async()=>({})),read()])
   assert.equal(calls,Math.ceil(Object.keys(baseStocks).length/80))
   assert.equal(current.live[a].usd,140.92)
   assert.equal(items[0].change,-3.21)
@@ -59,9 +59,9 @@ test('quotes share one request and exclude stale or missing market values',async
   assert.equal(items[1].usd,null)
   now+=61000
   assert.deepEqual((await read()).live,{})
-  assert.equal((await baseMarkets(read))[0].usd,140.92)
+  assert.equal((await baseMarkets(read,async()=>({})))[0].usd,140.92)
   now+=86400000
-  assert.equal((await baseMarkets(read))[0].usd,null)
+  assert.equal((await baseMarkets(read,async()=>({})))[0].usd,null)
 })
 test('holdings survive missing market data without inventing a value',async()=>{
   const result=await baseStockPortfolio('me',{...deps,prices:async()=>{throw Error('offline')}})
@@ -87,7 +87,19 @@ test('token price applies to raw units, not adjusted shares',async()=>{
 })
 test('catalogue has unique Coinbase contracts and tickers',()=>{
   const values=Object.values(baseStocks)
-  assert.equal(values.length,539)
-  assert.equal(new Set(values.map(x=>x.address)).size,539)
+  assert.equal(values.length,247)
+  assert.equal(new Set(values.map(x=>x.address)).size,247)
   assert.ok(values.every(x=>/^0xb2[0-9a-f]{38}$/.test(x.address)&&x.decimals===8))
+})
+
+test('CoinGecko references never represent a live trade or include stale data',async()=>{
+  const {parseReferences}=await import('../api/pocket/base-stock-prices.ts')
+  const now=Date.now(),address=asset.address
+  const data={[address]:{usd:100,last_updated_at:Math.floor(now/1000)}}
+  const reference=parseReferences(data,[address],now)
+  assert.deepEqual(parseReferences(data,[address],now+86400000),{})
+  const items=await baseMarkets(async()=>({display:{},live:{}}),async()=>reference)
+  assert.equal(items[0].usd,100)
+  assert.equal(items[0].lastTradeAt,null)
+  assert.equal(items[0].volume,null)
 })

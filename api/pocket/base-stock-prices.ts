@@ -67,10 +67,40 @@ export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
 const current=baseStockFeed()
 export const readBaseStockPrices=()=>current(process.env.COINGECKO_PRO_API_KEY??'')
 
-export async function baseMarkets(feed=readBaseStockPrices) {
-  const {display}=await feed()
+type Reference={usd:number;change:number|null;updatedAt:number}
+export function parseReferences(data:unknown,batch:string[],now:number){
+  const output:Record<string,Reference>={}
+  for(const address of batch){
+    const row=fields(fields(data)[address])
+    const usd=decimal(row.usd),seconds=decimal(row.last_updated_at)
+    if(!usd||usd<=0||!seconds||!Number.isSafeInteger(seconds)||seconds*1000>now+5000||now-seconds*1000>=86400000)continue
+    output[address]={usd,updatedAt:seconds*1000,change:decimal(row.usd_24h_change)}
+  }
+  return output
+}
+let refs:Record<string,Reference>={},nextRef=0,fetching:Promise<void>|undefined
+async function referencePrices(){
+  const token=process.env.COINGECKO_PRO_API_KEY?.trim()
+  if(!token)return {}
+  if(!fetching&&Date.now()>=nextRef){
+    nextRef=Date.now()+180000
+    fetching=Promise.allSettled([addresses.slice(0,125),addresses.slice(125)].filter(b=>b.length).map(async batch=>{
+      const url='https://pro-api.coingecko.com/api/v3/simple/token_price/base?vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true&contract_addresses='+batch.join(',')
+      const response=await fetch(url,{redirect:'error',headers:{'x-cg-pro-api-key':token},signal:AbortSignal.timeout(4800)})
+      if(response.ok)Object.assign(refs,parseReferences(await response.json(),batch,Date.now()))
+    })).then(()=>{fetching=undefined})
+  }
+  await fetching
+  return refs
+}
+
+export async function baseMarkets(feed=readBaseStockPrices,fallback:()=>Promise<Record<string,Reference>>=referencePrices) {
+  const [{display},references]=await Promise.all([feed(),fallback()])
   return Object.entries(baseStocks).map(([symbol,stock])=>{
-    const mark=display[stock.address]
+    const mark=display[stock.address],ref=references[stock.address]
+    if(!mark&&ref&&Date.now()-ref.updatedAt<86400000){
+      return {symbol,usd:ref.usd,change:ref.change,volume:null,lastTradeAt:null,updatedAt:ref.updatedAt}
+    }
     return {symbol,usd:mark?.usd??null,change:mark?.change??null,volume:mark?.volume??null,lastTradeAt:mark?.lastTradeAt??null}
   })
 }
