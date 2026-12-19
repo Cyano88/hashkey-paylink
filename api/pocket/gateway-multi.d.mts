@@ -10,3 +10,6 @@ export function multiAuthorization(options:{
  prepare(owner:string,payment:string):Promise<{legs:{domain:number;digest:Hex;data:unknown}[];token:string;maxDebit:string;estimatedFee:string;expiresAt:number}>
  confirm(owner:string,payment:string,token:string,signatures:{domain:6|26;signature:string}[]):Promise<{state:string}>
 }
+
+export function gatewaySigning(intent:Record<string,unknown>):{domain:number;message?:string}
+export function verifyGatewaySolana(intent:Record<string,unknown>,signature:string):void

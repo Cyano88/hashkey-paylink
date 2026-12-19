@@ -45,6 +45,11 @@ const defaults={identity:verifiedPrivyUser,deposit:baseDeposits.handle,send:cash
   const code=await rpc.getCode({address:link.circleWalletAddress as `0x${string}`})
   return !!code&&code!=='0x'
  }}
+export async function canFundBaseEarn(owner:string){
+ if(!ready()||(!fastEnabled()&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false'))return false
+ const [wallet,active]=await Promise.all([defaults.canDeposit(owner,'base'),baseDeposits.handle(owner,{action:'deposit-active'})])
+ return wallet&&active.state==='idle'
+}
 export async function canFundArcCash(owner:string){
  if(!ready()||!arcEnabled())return false
  const [wallet,active]=await Promise.all([defaults.canDeposit(owner,'arc'),baseDeposits.handle(owner,{action:'deposit-active'})])

@@ -213,6 +213,7 @@ function evmWallet(wallets: CircleUserWallet[], chain: keyof typeof EVM_CHAINS) 
 }
 
 export type CircleUserWallet = {
+  custodyType?: string
   createDate?: string
   refId?: string
   id: string
@@ -1464,4 +1465,12 @@ export async function recoverCircleNativeSendChallenge(input:{chain:CircleGasSta
     try{return await circleJson(path,{method:'GET',userToken:input.userToken,apiKey:circleApiKey({chain:input.chain}),signal:AbortSignal.timeout(10000)})}
     catch(e){if((e as {status?:number}).status===404)return {};throw e}
   })
+}
+
+export async function createEarnSolanaSignature(input:{walletId:string;userToken:string;message:string;memo:string}){
+ if(!/^0xff0{30}070afbc2[0-9a-f]{816}$/.test(input.message))throw Error('Invalid Gateway message')
+ return circleJson<{challengeId:string}>('/v1/w3s/user/sign/message',{
+  method:'POST',userToken:input.userToken,apiKey:circleApiKey({chain:'solana'}),
+  body:JSON.stringify({walletId:input.walletId,encodedByHex:true,message:input.message,memo:input.memo}),
+ })
 }

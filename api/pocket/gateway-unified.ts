@@ -182,3 +182,11 @@ export async function unifiedEstimate(...args:Parameters<typeof prepareUnified>)
  const {intents,...display}=result
  return display
 }
+
+export {holdings as gatewayHoldings}
+export function solanaEarnSpec(depositor:string,wallet:string,gross:string,salt:string){
+ check(isAddress(wallet)&&wallet!==zeroAddress&&/^[1-9]\d{0,14}$/.test(gross)&&/^0x[a-f0-9]{64}$/.test(salt))
+ const key=new PublicKey(depositor)
+ check(key.toBase58()===depositor&&PublicKey.isOnCurve(key.toBytes())&&!key.equals(PublicKey.default))
+ return {...spec({domain:5,depositor,cash:0n},wallet,BigInt(gross),6),salt}
+}

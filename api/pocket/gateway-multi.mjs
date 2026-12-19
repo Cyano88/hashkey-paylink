@@ -154,3 +154,5 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
  }
  return {prepare,confirm}
 }
+
+export {signing as gatewaySigning,verifySol as verifyGatewaySolana}
