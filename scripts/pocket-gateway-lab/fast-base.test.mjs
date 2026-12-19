@@ -1,3 +1,4 @@
+import {gatewayReviewHandler} from '../../api/pocket/gateway-review.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {encodeAbiParameters,padHex,keccak256,toHex,decodeFunctionData,parseAbi} from 'viem'
@@ -91,4 +92,18 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  assert.equal((await service.cashHistory('me')).length,1)
  assert.equal((await service.cashHistory('other')).length,0)
  assert.equal(calls,2)
+})
+
+test('Fast Base is independent of disabled legacy Base and requires Arc',async()=>{
+ const original=process.env
+ try{
+  process.env={...original,POCKET_GATEWAY_BASE_DEPOSIT:'false',POCKET_GATEWAY_FAST_BASE:'true',POCKET_GATEWAY_ARC_DEPOSIT:'true'}
+  const handler=gatewayReviewHandler({identity:async()=>({userId:'me'}),ready:()=>true,canDeposit:async()=>true,
+   deposit:async()=>({state:'review'})})
+  const run=async body=>{let out;await handler({method:'POST',body:{action:'deposit-review',...body}},{status(){return this},setHeader(){},json(x){out=x}});return out}
+  assert.equal((await run({})).code,'wallet')
+  assert.equal((await run({fast:true})).state,'review')
+  process.env.POCKET_GATEWAY_ARC_DEPOSIT='false'
+  assert.equal((await run({fast:true})).code,'wallet')
+ }finally{process.env=original}
 })

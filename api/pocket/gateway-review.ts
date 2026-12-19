@@ -73,7 +73,7 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    if(!['deposit-active','deposit-status','send-status','send-balance'].includes(action)){
     if(!d.ready())return reject(503,'unavailable')
     if(b.fast!==undefined&&(b.fast!==true||!fastEnabled()||arc||action!=='deposit-review'||!await d.canDeposit(owner,'arc')))return reject(409,'wallet')
-    if(deposit&&((!arc&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')||!await d.canDeposit(owner,arc?'arc':'base')))return reject(409,'wallet')
+    if(deposit&&((!arc&&action==='deposit-review'&&b.fast!==true&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')||!await d.canDeposit(owner,arc?'arc':'base')))return reject(409,'wallet')
    }
    if(!deposit&&b.destinationChain==='arc'&&!arcEnabled())return reject(503,'unavailable')
    const result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)

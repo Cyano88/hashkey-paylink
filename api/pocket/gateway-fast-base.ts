@@ -3,7 +3,7 @@ import {nativeFeeToUsdcUnits,readEthUsdcRate} from '../payment-network-fees.js'
 import {evmGasRecipient} from '../../src/lib/platformFees.js'
 
 export const fastEnabled=()=>process.env.POCKET_GATEWAY_FAST_BASE==='true'&&
- process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'&&process.env.POCKET_GATEWAY_BASE_DEPOSIT!=='false'
+ process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'
 export const token='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
 export const arcToken='0x3600000000000000000000000000000000000000'
 export const gateway='0x77777777dcc4d5a8b6e418fd04d8997ef11000ee'

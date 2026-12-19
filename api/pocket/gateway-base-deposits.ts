@@ -129,6 +129,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   }
   const row=await get()
   if(action==='deposit-confirm'&&b.resume!==true&&row.state==='review'){
+   if(chain==='base'&&!row.fast_plan&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')return {state:'expired',id}
    check(typeof b.approval==='string'&&Object.keys(b).length===4)
    if(new Date(row.expires).getTime()<=Date.now())return {state:'expired',id}
    if(row.fast_plan){
