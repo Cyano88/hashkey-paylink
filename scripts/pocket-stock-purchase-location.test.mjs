@@ -61,3 +61,13 @@ test('region is edge determined, status remains reachable',async()=>{
  for(const [region,key,source,status] of [['XX',secret,origin,503],['NG','',origin,503],['NG',secret,'https://invalid.test',403]])
   assert.equal((await sign('a'.repeat(64),region,key,source)).status,status)
 })
+test('only trust the immediate client behind a verified edge proxy',async()=>{
+ const peer='172.64.12.1'
+ const via=(ipHeader,forwarded,remote=peer)=>({ip:remote,get:k=>({
+  authorization:auth,'x-pocket-payment-approval':'pin','x-forwarded-for':forwarded,'cf-connecting-ip':ipHeader
+ })[k]})
+ const signed=await issue(review)
+ assert.equal(await check(signed,via(ip,ip+', '+peer,'192.0.2.17')),503)
+ assert.equal(await check(signed,via(ip,ip+', 192.0.2.17, '+peer)),503)
+ assert.equal(await check(signed,via(ip,ip+', '+peer)),204)
+})
