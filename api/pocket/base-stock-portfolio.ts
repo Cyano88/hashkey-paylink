@@ -75,7 +75,7 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
   const holdings=await d.holdings(wallet)
   if(!holdings.length)return {state:'empty'} as const
   const [prices,basis]=await Promise.all([
-    d.prices().catch(():Awaited<ReturnType<typeof readBaseStockPrices>>=>({display:{},live:{}})),
+    d.prices().catch(():Awaited<ReturnType<typeof readBaseStockPrices>>=>({display:{},live:{},unavailable:holdings.map(h=>h.asset.address)})),
     d.actions(owner,500,action).then(rows=>basisFor(owner,wallet,rows)).catch(()=>null)
   ])
   const snapshot={complete:true,holdings}

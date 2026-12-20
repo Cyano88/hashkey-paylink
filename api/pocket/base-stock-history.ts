@@ -21,7 +21,7 @@ export function parseStockCandles(raw:any,address:string,range:Range,now:number)
     if(Number.isSafeInteger(time)&&time>=min&&time<=now&&Number.isFinite(usd)&&usd>0)series.set(time,usd)
   }
   const points=[...series].sort((a,b)=>a[0]-b[0]).map(([time,usd])=>({time,usd}))
-  if(!points.length)throw Error('No market history')
+  if(!points.length&&list.length&&!list.some(row=>Array.isArray(row)&&Number.isSafeInteger(row[0])&&row[0]>0&&row[0]*1000<min&&Number.isFinite(row[4])&&row[4]>0))throw Error('Invalid market history')
   return {address,range,points,fetchedAt:now,complete:points.length>=2,source:'CoinGecko'}
 }
 
@@ -50,6 +50,7 @@ export async function baseStockHistory(req:Request,res:Response){
   }
   try{
     const history=await entry.task
+    if(!history.points.length)entry.next=history.fetchedAt+300000
     res.setHeader('Cache-Control','public, max-age=30')
     return res.json({ok:true,history})
   }catch{entry.next=Math.min(entry.next,now+30000);return res.status(503).json({ok:false})}

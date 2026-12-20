@@ -14,6 +14,7 @@ export function parseBaseStockPrices(body:unknown,now:number):Marks{
   const data=fields(fields(body).data)
   if(data.type!=='simple_token_price')throw Error('Unexpected Base stock data')
   const attrs=fields(data.attributes),out:Marks={}
+  if(!attrs.token_prices||typeof attrs.token_prices!=='object'||Array.isArray(attrs.token_prices))throw Error('Invalid token prices')
   for(const address of addresses){
     const field=(name:string)=>decimal(fields(attrs[name])[address])
     const usd=field('token_prices'),seconds=field('last_trade_timestamp'),volume=field('h24_volume_usd')
@@ -23,12 +24,13 @@ export function parseBaseStockPrices(body:unknown,now:number):Marks{
   return out
 }
 
-// One request per refresh for the entire Base pilot. Keep the time of the trade separate from the cache time.
+// Cache each batch independently. A trade timestamp is distinct from a successful refresh.
 function stockBatch(batch:string[],ttl:number,request:typeof fetch,now:()=>number){
   const saved:Marks={}
+  let unavailable=true
   let pending:Promise<void>|undefined,next=0
-  return async(key:string):Promise<{display:Marks;live:Marks}>=>{
-    if(!key.trim())return {display:{},live:{}}
+  return async(key:string):Promise<{display:Marks;live:Marks;unavailable:string[]}>=>{
+    if(!key.trim())return {display:{},live:{},unavailable:batch}
     if(!pending&&now()>=next){
       next=now()+ttl
       pending=(async()=>{
@@ -41,7 +43,8 @@ function stockBatch(batch:string[],ttl:number,request:typeof fetch,now:()=>numbe
           if(!batch.includes(address))continue
           if(!saved[address]||mark.lastTradeAt>=saved[address].lastTradeAt)saved[address]=mark
         }
-      })().catch(()=>{next=now()+60000}).finally(()=>{pending=undefined})
+        unavailable=false
+      })().catch(()=>{unavailable=true;next=now()+60000}).finally(()=>{pending=undefined})
     }
     await pending
     const display:Marks={},live:Marks={}
@@ -50,7 +53,7 @@ function stockBatch(batch:string[],ttl:number,request:typeof fetch,now:()=>numbe
       if(at-mark.lastTradeAt<86400000)display[address]={...mark}
       if(at-mark.fetchedAt<60000&&at-mark.lastTradeAt<60000)live[address]={...mark}
     }
-    return {display,live}
+    return {display,live,unavailable:unavailable?batch:[]}
   }
 }
 export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
@@ -61,7 +64,7 @@ export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
     const parts=await Promise.all(groups.map(group=>group(key)))
     const display:Marks={},live:Marks={}
     for(const part of parts){Object.assign(display,part.display);Object.assign(live,part.live)}
-    return {display,live}
+    return {display,live,unavailable:parts.flatMap(part=>part.unavailable)}
   }
 }
 const current=baseStockFeed()
@@ -95,12 +98,12 @@ async function referencePrices(){
 }
 
 export async function baseMarkets(feed=readBaseStockPrices,fallback:()=>Promise<Record<string,Reference>>=referencePrices) {
-  const [{display},references]=await Promise.all([feed(),fallback()])
+  const [{display,unavailable=[]},references]=await Promise.all([feed(),fallback()])
   return Object.entries(baseStocks).map(([symbol,stock])=>{
     const mark=display[stock.address],ref=references[stock.address]
     if(!mark&&ref&&Date.now()-ref.updatedAt<86400000){
-      return {symbol,usd:ref.usd,change:ref.change,volume:null,lastTradeAt:null,updatedAt:ref.updatedAt}
+      return {symbol,priceStatus:"reference",usd:ref.usd,change:ref.change,volume:null,lastTradeAt:null,updatedAt:ref.updatedAt}
     }
-    return {symbol,usd:mark?.usd??null,change:mark?.change??null,volume:mark?.volume??null,lastTradeAt:mark?.lastTradeAt??null}
+    return {symbol,priceStatus:unavailable.includes(stock.address)?'unavailable':mark?'priced':'no_recent_trade',usd:mark?.usd??null,change:mark?.change??null,volume:mark?.volume??null,lastTradeAt:mark?.lastTradeAt??null}
   })
 }

@@ -454,7 +454,7 @@ app.get('/api/pocket/stocks/base/markets', readLimiter, async (req,res)=>{
   try {
     const all=await baseMarkets()
     const items=req.query.catalog==='full'?all:all.filter(item=>item.symbol==='NVDAc'||item.symbol==='AAPLc')
-    if(!items.some(item=>item.usd!==null))return res.status(503).json({error:'Prices unavailable.'})
+    if(items.every(item=>item.usd===null&&item.priceStatus==='unavailable'))return res.status(503).json({error:'Prices unavailable.'})
     res.setHeader('Cache-Control','public, max-age=10')
     return res.json({items})
   } catch {return res.status(503).json({error:'Prices unavailable.'})}

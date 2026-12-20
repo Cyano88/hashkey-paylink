@@ -103,3 +103,25 @@ test('CoinGecko references never represent a live trade or include stale data',a
   assert.equal(items[0].lastTradeAt,null)
   assert.equal(items[0].volume,null)
 })
+
+test('empty valid history is distinct from malformed provider responses',()=>{
+ const payload=list=>({meta:{base:{address:asset.address}},data:{attributes:{ohlcv_list:list}}})
+ const parse=list=>parseStockCandles(payload(list),asset.address,'1D',1700000000000)
+ assert.deepEqual(parse([]).points,[])
+ assert.equal(parse([]).complete,false)
+ assert.throws(()=>parse([[null]]))
+ assert.throws(()=>parse(undefined))
+})
+test('empty price batches, outages and recovery remain distinct',async()=>{
+ let now=1700000000000,down=true
+ const feed=baseStockFeed(async url=>down&&url.includes(asset.address)?new Response(null,{status:429}):
+  Response.json({data:{type:'simple_token_price',attributes:{token_prices:{}}}}),()=>now)
+ const read=()=>baseMarkets(()=>feed('mock'),async()=>({}))
+ const items=await read()
+ assert.equal(items[0].priceStatus,'unavailable')
+ assert.equal(items[80].priceStatus,'no_recent_trade')
+ assert.ok(items.every(q=>q.usd===null))
+ down=false
+ now+=61000
+ assert.equal((await read())[0].priceStatus,'no_recent_trade')
+})
