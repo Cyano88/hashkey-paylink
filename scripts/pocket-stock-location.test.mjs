@@ -17,18 +17,18 @@ async function edge(path,country){
 function run(path,headers,action='confirm'){
  let status=200
  const res={setHeader(){},status(s){status=s;return this},json(body){assert.equal(body.executable,false);return status}}
- const kind=path===order||path==='/api/pocket/stocks/base/cash-buy'?'order':path===legacy?'legacy':'quote'
+ const kind=path===order?'order':path===legacy?'legacy':'quote'
  return stockLocationGuard(kind)({get:k=>headers.get(k),originalUrl:path,method:'POST',body:{action,country:'NG'}},res,()=>204)
 }
 test('US and territories, North Korea, Iran and Myanmar cannot initiate or approve trades',async()=>{
  for(const country of ['US','PR','AS','GU','MP','UM','VI','KP','IR','MM']){
-  for(const path of ['/api/pocket/stocks/base/cash-buy',buy,sell,legacy,order])assert.equal(run(path,await edge(path,country),path===legacy?'quote':'confirm'),403)
+  for(const path of [buy,sell,legacy,order])assert.equal(run(path,await edge(path,country),path===legacy?'quote':'confirm'),403)
   assert.equal(run(order,await edge(order,country),'signed'),403)
  }
 })
 test('other known countries pass the location check on every trading route',async()=>{
  for(const country of ['NG','KE','UG','TZ','GH','RW','ZA','GB','KR','IE','MY','CA','BR','AU']){
-  for(const path of ['/api/pocket/stocks/base/cash-buy',buy,sell,legacy,order])assert.equal(run(path,await edge(path,country)),204,country)
+  for(const path of [buy,sell,legacy,order])assert.equal(run(path,await edge(path,country)),204,country)
  }
 })
 test('missing and unreliable location cannot start trades',async()=>{
@@ -45,7 +45,6 @@ test('missing and unreliable location cannot start trades',async()=>{
 test('unavailable location never blocks cancellation, history checks or legacy verification',()=>{
  for(const action of ['status','cancel','check'])assert.equal(run(order,new Headers(),action),204)
  assert.equal(run(legacy,new Headers(),'verify'),204)
- assert.equal(run('/api/pocket/stocks/base/cash-buy',new Headers(),'status'),204)
 })
 test('expired location and missing origin secret fail closed',async()=>{
  const now=Date.now

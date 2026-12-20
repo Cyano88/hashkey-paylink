@@ -152,7 +152,7 @@ import pocketAgentAskHandler from './api/pocket/agent-ask.js'
 import pocketSupportCasesHandler, { startPocketSupportLifecycle } from './api/pocket/support-cases.js'
 import { readPocketOperationsHealth } from './api/pocket/operations-health.js'
 import baseEarn from './api/pocket/base-earn.js'
-import {stockLocationGuard} from './api/pocket/stock-location.js'
+import {stockPurchaseLocation} from './api/pocket/stock-purchase-location.js'
 import {gatewayReviewHandler,drainGatewayRecovery,gatewayReady} from './api/pocket/gateway-review.js'
 import { drainPocketReconciliation, pocketReconciliationHandler } from './api/pocket/reconciliation-worker.js'
 import { drainPocketMoneyPushWorker } from './api/pocket/money-push-worker.js'
@@ -450,7 +450,7 @@ app.all('/api/pocket/xstocks/xpay', qrLimiter, pocketXPayHandler)
 app.all('/api/pocket/earn/earnings', readLimiter, pocketEarnEarningsHandler)
 app.all('/api/pocket/xstocks/notifications', (req,res,next) => (req.method === 'GET' ? readLimiter : strictLimiter)(req,res,next), pocketStockNotificationsHandler)
 let stockPurchaseRoute: Promise<ReturnType<typeof import('./api/pocket/base-stock-single-route.mjs').stockPurchaseRoute>>|undefined
-app.post('/api/pocket/stocks/base/cash-buy',strictLimiter,stockLocationGuard('order'),async(req,res)=>{
+app.post('/api/pocket/stocks/base/cash-buy',strictLimiter,stockPurchaseLocation(),async(req,res)=>{
   try{
     stockPurchaseRoute??=import('./api/pocket/base-stock-single-route.mjs').then(m=>m.stockPurchaseRoute())
     await (await stockPurchaseRoute)(req,res)

@@ -24,7 +24,7 @@ export async function quoteNvidia(rpc,net){
 }
 export function configured(env){
  return env.POCKET_BASE_STOCK_CASH_BUYS==='true'&&env.POCKET_BASE_STOCK_RECONCILIATION==='true'&&
-  env.POCKET_STOCK_EDGE_SECRET?.length>=32&&!!env.PRIVATE_RPC_URL?.startsWith('https://')&&
+  /^[a-f0-9]{64}$/.test(env.POCKET_STOCK_LOCATION_V1||'')&&!!env.PRIVATE_RPC_URL?.startsWith('https://')&&
   [env.POCKET_STOCKS_CDP_KEY_ID,env.POCKET_STOCKS_CDP_KEY_SECRET,env.POCKET_STOCKS_CDP_WALLET_SECRET].every(v=>!!v?.trim())&&
   env.POCKET_BASE_STOCK_WRAPPER?.toLowerCase()===pins.wrapper.toLowerCase()&&
   env.POCKET_BASE_STOCK_POLICY?.toLowerCase()===pins.policy.toLowerCase()

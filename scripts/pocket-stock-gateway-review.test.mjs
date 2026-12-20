@@ -333,7 +333,7 @@ test('production configuration and background recovery use the deployed NVDAc co
  const {configured,attachCashDelivery,stockPurchaseRoute}=await import('../api/pocket/base-stock-single-route.mjs')
  const {pins}=await import('../contracts/stock-lab/nvidia-pins.mjs')
  const env={POCKET_BASE_STOCK_CASH_BUYS:'true',POCKET_BASE_STOCK_RECONCILIATION:'true',PRIVATE_RPC_URL:'https://example.invalid',
-  POCKET_STOCK_EDGE_SECRET:'x'.repeat(32),POCKET_STOCKS_CDP_KEY_ID:'test',POCKET_STOCKS_CDP_KEY_SECRET:'test',
+  POCKET_STOCK_LOCATION_V1:'a'.repeat(64),POCKET_STOCKS_CDP_KEY_ID:'test',POCKET_STOCKS_CDP_KEY_SECRET:'test',
   POCKET_STOCKS_CDP_WALLET_SECRET:'test',POCKET_BASE_STOCK_WRAPPER:pins.wrapper,POCKET_BASE_STOCK_POLICY:pins.policy}
  assert.equal(configured(env),true)
  for(const k of Object.keys(env))assert.ok(!configured({...env,[k]:undefined}),k)
