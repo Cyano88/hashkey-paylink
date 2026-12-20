@@ -449,7 +449,7 @@ app.all('/api/pocket/xpay', qrLimiter, pocketUnifiedXPayHandler)
 app.all('/api/pocket/xstocks/xpay', qrLimiter, pocketXPayHandler)
 app.all('/api/pocket/earn/earnings', readLimiter, pocketEarnEarningsHandler)
 app.all('/api/pocket/xstocks/notifications', (req,res,next) => (req.method === 'GET' ? readLimiter : strictLimiter)(req,res,next), pocketStockNotificationsHandler)
-let stockPurchaseRoute: Promise<import('express').RequestHandler>|undefined
+let stockPurchaseRoute: Promise<ReturnType<typeof import('./api/pocket/base-stock-single-route.mjs').stockPurchaseRoute>>|undefined
 app.post('/api/pocket/stocks/base/cash-buy',strictLimiter,stockLocationGuard('order'),async(req,res)=>{
   try{
     stockPurchaseRoute??=import('./api/pocket/base-stock-single-route.mjs').then(m=>m.stockPurchaseRoute())
