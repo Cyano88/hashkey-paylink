@@ -125,3 +125,16 @@ test('empty price batches, outages and recovery remain distinct',async()=>{
  now+=61000
  assert.equal((await read())[0].priceStatus,'no_recent_trade')
 })
+
+test('Estimate only for a recent displayed price and verified matching basis',async()=>{
+  const prices=async()=>({live:{},display:{[asset.address]:{usd:140,lastTradeAt:Date.now()-131000}}})
+  const result=await baseStockPortfolio('me',{...deps,prices})
+  assert.equal(result.pnl,null)
+  assert.equal(result.estimatedPnl?.usd,20)
+  assert.equal(result.positions[0].estimatedPnl?.percent,40)
+  for(const extra of [{actions:async()=>[]},{holdings:async()=>[{asset,units:1n,decimals:8}]},{prices:async()=>({live:{},display:marks})}]){
+    const missing=await baseStockPortfolio('me',{...deps,prices,...extra})
+    assert.equal(missing.estimatedPnl,null)
+    assert.equal(missing.positions[0].estimatedPnl,null)
+  }
+})

@@ -133,14 +133,24 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
     journal.then(rows=>rows?basisFor(owner,wallet,rows):null).catch(()=>null)
   ])
   const snapshot={complete:true,holdings}
+  // Indicative only. Never change live marks, execution quotes or verified basis checks.
+  const now=Date.now()
+  const recent=Object.fromEntries(Object.entries(prices.display).filter(([,p])=>
+    Number.isFinite(p.usd)&&p.usd>0&&p.lastTradeAt<=now&&now-p.lastTradeAt<86400000))
+  function estimate(address?:string){
+    const value=stockUnrealizedPnl(snapshot,basis,recent,address)
+    return value&&!value.partial?value:null
+  }
   const positions=holdings.map(({asset,units,decimals,shares})=>{
     const mark=prices.display[asset.address],quantity=formatUnits(units,decimals)
     return {symbol:asset.symbol,quantity,shares:shares==null?null:formatUnits(shares,decimals),usd:mark?Number(quantity)*mark.usd:null,
       lastTradeAt:mark?.lastTradeAt??null,live:!!prices.live[asset.address],
+      estimatedPnl:prices.live[asset.address]?null:estimate(asset.address),
       pnl:stockUnrealizedPnl(snapshot,basis,prices.live,asset.address)}
   })
   return {state:'ready',pendingSales:recoverable(await journal),chainId:8453,source:'CoinGecko',positions,
     valueUsd:positions.every(p=>p.usd!==null)?positions.reduce((sum,p)=>sum+p.usd!,0):null,
+    estimatedPnl:positions.some(p=>!p.live)?estimate():null,
     pnl:stockUnrealizedPnl(snapshot,basis,prices.live)} as const
 }
 
