@@ -1,7 +1,7 @@
 import {salesEnabled,walletBuysEnabled} from './base-stock-execution.js'
 import type {Request,Response} from 'express'
-import {coinbaseHoldings,coinbaseStockUnits} from './coinbase-stock-holdings.js'
-import {formatUnits,isAddress,zeroAddress,type Address} from 'viem'
+import {coinbaseHoldings,coinbaseStockUnits,ratios} from './coinbase-stock-holdings.js'
+import {formatUnits,parseUnits,isAddress,zeroAddress,type Address} from 'viem'
 import {listCirclePocketActions,type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
 import {verifiedPrivyUser} from '../local-currency-profile.js'
 import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
@@ -52,7 +52,7 @@ const readUnits=cachedBaseHoldings(coinbaseStockUnits)
 function holdingsFor(wallet:Address,summary:boolean):Promise<Holding[]>{
   return coinbaseHoldings(wallet,readUnits,summary?async()=>new Map<string,bigint>():undefined)
 }
-const defaults={link:readCircleLink,holdings:holdingsFor,prices:readBaseStockPrices,actions:listCirclePocketActions}
+const defaults={link:readCircleLink,holdings:holdingsFor,prices:readBaseStockPrices,actions:listCirclePocketActions,ratios}
 async function portfolioLink(owner:string,d:typeof defaults){
   if(!owner)throw Error('Missing account')
   const link=await d.link(circleLinkKey(owner,'base','payment'))
@@ -62,7 +62,7 @@ async function portfolioLink(owner:string,d:typeof defaults){
   return link
 }
 
-// Settled trades only. No provider calls or raw journal data in the response.
+// Settled trades only. Share equivalents use the same current corporate-action metadata as Holdings.
 export async function baseTradeActivity(owner:string,deps:Partial<typeof defaults>={}){
   const d={...defaults,...deps}
   const link=await portfolioLink(owner,d)
@@ -70,7 +70,7 @@ export async function baseTradeActivity(owner:string,deps:Partial<typeof default
   const wallet=link.circleWalletAddress.toLowerCase()
   const rows=await d.actions(owner,500,action,false)
   const seen=new Set<string>()
-  const trades:{symbol:string;side:string;amount:string;at:number}[]=[]
+  const trades:{symbol:string;side:string;amount:string;at:number;quantity:string;fee:string|null;txHash:string;shares:string|null}[]=[]
   for(const row of rows){
     const m=row.metadata
     if(row.ownerId!==owner||row.action!==action||row.status!=='completed'||m?.network!=='base'||
@@ -82,7 +82,19 @@ export async function baseTradeActivity(owner:string,deps:Partial<typeof default
     const hash=m.txHash.toLowerCase()
     if(seen.has(hash))continue
     seen.add(hash)
-    trades.push({symbol:m.symbol,side:m.side,amount:formatUnits(BigInt(m.settledUsdcUnits),6),at:Number(m.settledAt)})
+    const asset=baseStocks[m.symbol]
+    const fee=/^(0|[1-9]\d{0,24})$/.test(m.platformFeeUsdcUnits)?formatUnits(BigInt(m.platformFeeUsdcUnits),6):null
+    trades.push({symbol:m.symbol,side:m.side,amount:formatUnits(BigInt(m.settledUsdcUnits),6),at:Number(m.settledAt),
+      quantity:formatUnits(BigInt(m.filledStockUnits),asset.decimals),fee,txHash:hash,shares:null})
+  }
+  if(trades.length){
+    const marks=await d.ratios().catch(()=>new Map<string,bigint>())
+    for(const trade of trades){
+      const asset=baseStocks[trade.symbol],ratio=marks.get(asset.address)
+      if(!ratio||ratio<=0n)continue
+      const units=parseUnits(trade.quantity,asset.decimals)*ratio/10n**18n
+      if(units>0n)trade.shares=formatUnits(units,asset.decimals)
+    }
   }
   return {trades:trades.sort((a,b)=>b.at-a.at)}
 }

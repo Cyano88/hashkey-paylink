@@ -69,7 +69,7 @@ export async function stockRatios(request=fetch){
   throw Error('Incomplete metadata')
 }
 let cache:{until:number;work:Promise<Map<string,bigint>>}|undefined
-function ratios(){
+export function ratios(){
   if(!cache||cache.until<=Date.now()){
     const work=stockRatios()
     cache={until:Date.now()+60000,work}
