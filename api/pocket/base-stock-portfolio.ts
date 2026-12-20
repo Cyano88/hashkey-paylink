@@ -53,13 +53,44 @@ function holdingsFor(wallet:Address,summary:boolean):Promise<Holding[]>{
   return coinbaseHoldings(wallet,readUnits,summary?async()=>new Map<string,bigint>():undefined)
 }
 const defaults={link:readCircleLink,holdings:holdingsFor,prices:readBaseStockPrices,actions:listCirclePocketActions}
-export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaults>={},summary=false){
+async function portfolioLink(owner:string,d:typeof defaults){
   if(!owner)throw Error('Missing account')
-  const d={...defaults,...deps}
   const link=await d.link(circleLinkKey(owner,'base','payment'))
-  if(!link)return {state:'unlinked'} as const
+  if(!link)return null
   if(link.privyUserId!==owner||link.chain!=='base'||link.purpose!=='payment'||link.circleBlockchain!=='BASE'||
     !link.circleWalletId||!isAddress(link.circleWalletAddress)||link.circleWalletAddress===zeroAddress)throw Error('Invalid Base wallet')
+  return link
+}
+
+// Settled trades only. No provider calls or raw journal data in the response.
+export async function baseTradeActivity(owner:string,deps:Partial<typeof defaults>={}){
+  const d={...defaults,...deps}
+  const link=await portfolioLink(owner,d)
+  if(!link)return {trades:[]}
+  const wallet=link.circleWalletAddress.toLowerCase()
+  const rows=await d.actions(owner,500,action,false)
+  const seen=new Set<string>()
+  const trades:{symbol:string;side:string;amount:string;at:number}[]=[]
+  for(const row of rows){
+    const m=row.metadata
+    if(row.ownerId!==owner||row.action!==action||row.status!=='completed'||m?.network!=='base'||
+      m.walletId!==link.circleWalletId||m.walletAddress?.toLowerCase()!==wallet||
+      !assets.some(asset=>asset.symbol===m.symbol&&asset.address===m.stockAddress?.toLowerCase())||
+      !['buy','sell'].includes(m.side)||!/^0x[a-f0-9]{64}$/i.test(m.txHash)||
+      !/^[1-9]\d{0,35}$/.test(m.filledStockUnits)||!/^[1-9]\d{0,24}$/.test(m.settledUsdcUnits)||
+      !/^[1-9]\d{12}$/.test(m.settledAt))continue
+    const hash=m.txHash.toLowerCase()
+    if(seen.has(hash))continue
+    seen.add(hash)
+    trades.push({symbol:m.symbol,side:m.side,amount:formatUnits(BigInt(m.settledUsdcUnits),6),at:Number(m.settledAt)})
+  }
+  return {trades:trades.sort((a,b)=>b.at-a.at)}
+}
+
+export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaults>={},summary=false){
+  const d={...defaults,...deps}
+  const link=await portfolioLink(owner,d)
+  if(!link)return {state:'unlinked'} as const
   const wallet=link.circleWalletAddress.toLowerCase() as Address
   const holdings=await d.holdings(wallet,summary)
   const held=holdings.map(h=>h.asset.address)
@@ -105,6 +136,7 @@ export default async function handler(req:Request,res:Response){
   res.setHeader('Cache-Control','private, no-store')
   try{
     const {userId}=await verifiedPrivyUser(req)
+    if(req.query?.view==='activity')return res.json(await baseTradeActivity(userId))
     const summary=req.query?.view==='balance'
     const portfolio=await baseStockPortfolio(userId,{},summary)
     if(summary)return res.json(portfolio)
