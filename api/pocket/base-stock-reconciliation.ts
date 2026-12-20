@@ -1,0 +1,45 @@
+import {createPublicClient,http} from 'viem'
+import {base} from 'viem/chains'
+import {commitBaseStockCheck,type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
+import {checkBasePurchase,checkBaseSale} from './base-stock-sale-proof.js'
+import {baseStocks} from './base-stock-assets.js'
+
+type Reader=Parameters<typeof checkBaseSale>[1]
+function baseReader():Reader{
+ const rpc=createPublicClient({chain:base,transport:http(process.env.PRIVATE_RPC_URL?.trim()||'https://mainnet.base.org',{timeout:5500,retryCount:0})})
+ return {getChainId:()=>rpc.getChainId(),getTransactionReceipt:q=>rpc.getTransactionReceipt(q),getBlock:q=>rpc.getBlock(q)}
+}
+
+// Reconcile only an already submitted Circle operation. No signing, funding or resubmission.
+export async function reconcileBaseStock(row:CirclePocketActionRecord,deps:{wrapper?:string;reader?:Reader;commit?:typeof commitBaseStockCheck;now?:number}={}){
+ const m=row.metadata,now=deps.now??Date.now()
+ if(row.action!=='wallet.base-stock'||row.status!=='submitted'||!row.ownerId||m?.network!=='base'||
+   !['buy','sell'].includes(m.side)||!m.walletAddress||!m.stockAddress||
+   baseStocks[m.symbol]?.address!==m.stockAddress.toLowerCase()||
+   ![m.txHash,m.funding==='gateway-stock'?m.cashOrderId:m.userOpHash].every(h=>/^0x[0-9a-f]{64}$/i.test(h))||
+   ![m.inputUnits,m.minimumOutputUnits].every(v=>/^[1-9]\d{0,35}$/.test(v))||
+   (m.funding==='gateway-stock'?m.side!=='buy':m.side==='buy'&&!m.feeTreasury))return 'review'
+ if(Number(m.nextStockCheck)>now)return 'unchanged'
+ const reader=deps.reader??baseReader()
+ if(m.funding==='gateway-stock'){
+   const wrapper=deps.wrapper??process.env.POCKET_BASE_STOCK_WRAPPER
+   const commit=deps.commit??commitBaseStockCheck
+   let fill
+   try{
+     const {readCashPurchase}=await import('./base-stock-cash-proof.mjs')
+     if(wrapper)fill=await readCashPurchase(reader,m.txHash,m,wrapper)
+   }catch{ /* Missing or inconsistent evidence must never trigger another debit. */ }
+   if(fill?.state!=='completed'||!fill.settledAt||!fill.received||!fill.fee)return commit(row,null,now)
+   return commit(row,{filledStockUnits:fill.received,settledUsdcUnits:m.inputUnits,settledAt:fill.settledAt,platformFeeUsdcUnits:fill.fee},now)
+ }
+ const common={wallet:m.walletAddress,stock:m.stockAddress,txHash:m.txHash,userOpHash:m.userOpHash,inputUnits:m.inputUnits}
+ const fill=m.side==='buy'
+   ?await checkBasePurchase({...common,minimumStockUnits:m.minimumOutputUnits,feeTreasury:m.feeTreasury},reader)
+   :await checkBaseSale({...common,minimumUsdcUnits:m.minimumOutputUnits},reader)
+ const commit=deps.commit??commitBaseStockCheck
+ if(fill.state==='unverified'||!fill.settledAt){
+   return commit(row,null,now)
+ }
+ return commit(row,{filledStockUnits:fill.filledStockUnits,settledUsdcUnits:fill.settledUsdcUnits,settledAt:fill.settledAt,
+   platformFeeUsdcUnits:fill.side==='buy'?fill.platformFeeUsdcUnits:'0'},now)
+}

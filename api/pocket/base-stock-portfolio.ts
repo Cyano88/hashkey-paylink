@@ -94,7 +94,10 @@ export default async function handler(req:Request,res:Response){
   res.setHeader('Cache-Control','private, no-store')
   try{
     const {userId}=await verifiedPrivyUser(req)
-    return res.json(await baseStockPortfolio(userId))
+    const portfolio=await baseStockPortfolio(userId)
+    if(process.env.POCKET_BASE_STOCK_CASH_BUYS!=='true'||portfolio.state==='unlinked')return res.json(portfolio)
+    const cashBuys=await import('./base-stock-single-route.mjs').then(m=>m.configured(process.env)).catch(()=>false)
+    return res.json({...portfolio,cashBuys})
   }catch(error){
     const status=(error as {status?:number})?.status
     return res.status(status===401||status===403?status:503).json({error:'Base holdings unavailable.'})

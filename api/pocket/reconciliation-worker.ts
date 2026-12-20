@@ -8,6 +8,7 @@ import {reconcileNativeSolanaSwap} from './native-solana-swap-reconciliation.js'
 import {reconcileNativeEvmSwap} from './native-evm-swap-reconciliation.js'
 import {reconcileCashConversion} from './cash-conversion-reconciliation.js'
 import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
+import {reconcileBaseStock} from './base-stock-reconciliation.js'
 import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
 import {reconcileNativeSend} from './native-send-reconciliation.js'
 import {reconcileXLayerOutboundBridge} from './xlayer-sponsorship.js'
@@ -42,6 +43,7 @@ type Dependencies = {
   reconcileBsc:typeof reconcileBscSwaps
   reconcileCash:typeof reconcileCashConversion
   reconcileWorldCashWithdrawal:typeof reconcileWorldCashWithdrawalRecord
+  reconcileBaseStock:typeof reconcileBaseStock
   reconcileWorldOrder:typeof reconcileWorldOrder
   reconcileSolanaSwap:typeof reconcileNativeSolanaSwap
   reconcileNativeSwap: typeof reconcileNativeEvmSwap
@@ -313,6 +315,7 @@ export async function runPocketReconciliation(overrides: Partial<Dependencies> =
     reconcileBsc:reconcileBscSwaps,
     reconcileCash:reconcileCashConversion,
     reconcileWorldCashWithdrawal:reconcileWorldCashWithdrawalRecord,
+    reconcileBaseStock,
     reconcileWorldOrder:reconcileWorldOrder,
     reconcileSolanaSwap:reconcileNativeSolanaSwap,
     reconcileNativeSwap:reconcileNativeEvmSwap,
@@ -362,6 +365,24 @@ export async function runPocketReconciliation(overrides: Partial<Dependencies> =
     if(record.action!=='wallet.world-cash-withdrawal')continue
     try{const result=await dependencies.reconcileWorldCashWithdrawal(record);results.push({id:record.id,kind:'world_cash_withdrawal',result:['completed','failed','not_submitted'].includes(result.status)?'reconciled':'unchanged'})}
     catch(error){results.push({id:record.id,kind:'world_cash_withdrawal',result:'error',message:errorText(error)})}
+  }
+  if(process.env.POCKET_BASE_STOCK_RECONCILIATION==='true'||overrides.reconcileBaseStock){
+    try{
+      const rows=await dependencies.listBridges('wallet.base-stock',1000)
+      const waiting=rows.filter(r=>r.action==='wallet.base-stock'&&r.status==='started'&&r.metadata?.funding==='gateway-stock')
+      if(waiting.length){
+        const {attachCashDelivery}=await import('./base-stock-single-route.mjs')
+        for(const row of waiting.slice(0,limit)){
+          try{await attachCashDelivery(row)}
+          catch{results.push({id:row.id,kind:'base_stock',result:'error',message:'Stock delivery check unavailable.'})}
+        }
+      }
+      const due=rows.filter(r=>r.action==='wallet.base-stock'&&r.status==='submitted'&&!(Number(r.metadata?.nextStockCheck)>Date.now()))
+      await Promise.all(due.slice(0,Math.min(limit,3)).map(async record=>{
+        try{results.push({id:record.id,kind:'base_stock',result:await dependencies.reconcileBaseStock(record)})}
+        catch{results.push({id:record.id,kind:'base_stock',result:'error',message:'Stock settlement check unavailable.'})}
+      }))
+    }catch{results.push({id:'base-stock',kind:'base_stock',result:'error',message:'Stock journal unavailable.'})}
   }
   for(const record of await dependencies.listBridges('wallet.world-order',Math.min(limit,20))){
     if(record.action!=='wallet.world-order'||record.metadata?.network!=='solana')continue

@@ -347,3 +347,74 @@ export async function findCirclePocketAction(ownerId: string, idempotencyKey: st
   const store = await readStore()
   return Object.values(store.actions).find(record => record.ownerId === ownerId && record.idempotencyKey === idempotencyKey && record.action === action) ?? null
 }
+
+// The proof was read outside the journal lock. Recheck the full snapshot before committing it.
+export async function commitBaseStockCheck(snapshot:CirclePocketActionRecord,fill:null|{
+  filledStockUnits:string;settledUsdcUnits:string;settledAt:string;platformFeeUsdcUnits:string
+},now:number):Promise<'unchanged'|'reconciled'|'review'>{
+ return mutateActionStore(store=>applyBaseStockCheck(store,snapshot,fill,now))
+}
+export function applyBaseStockCheck(store:ActionStore,snapshot:CirclePocketActionRecord,
+ fill:Parameters<typeof commitBaseStockCheck>[1],now:number):'unchanged'|'reconciled'|'review'{
+   const current=store.actions[snapshot.id],m=current?.metadata
+   if(!current||current.action!=='wallet.base-stock'||current.status!=='submitted'||!m||
+      current.updatedAt!==snapshot.updatedAt||current.ownerId!==snapshot.ownerId||
+      current.idempotencyKey!==snapshot.idempotencyKey||!snapshot.metadata||
+      Object.keys(m).length!==Object.keys(snapshot.metadata).length||
+      Object.keys(m).some(key=>m[key]!==snapshot.metadata?.[key]))return 'unchanged'
+   const attempts=Math.min(10,Number(m.stockChecks||0)+1)
+   const duplicate=fill&&Object.values(store.actions).some(other=>other.id!==current.id&&
+     other.action===current.action&&other.status==='completed'&&
+     (m.funding==='gateway-stock'
+       ? other.metadata?.cashOrderId?.toLowerCase()===m.cashOrderId.toLowerCase()
+       : other.metadata?.userOpHash?.toLowerCase()===m.userOpHash.toLowerCase()))
+   if(!fill||duplicate){
+     current.metadata={...m,stockChecks:String(attempts),nextStockCheck:String(now+Math.min(1800000,30000*2**(attempts-1)))}
+     current.updatedAt=now
+     return duplicate||attempts>=6?'review':'unchanged'
+   }
+   current.metadata={...m,...fill}
+   delete current.metadata.nextStockCheck
+   delete current.metadata.stockChecks
+   if(m.side==='sell')current.metadata.cashReturnStatus='awaiting-deposit'
+   current.status='completed'
+   current.updatedAt=now
+   return 'reconciled'
+}
+
+// Stock reviews are private to the server. Never persist a Circle session or signed permit.
+type CashStockEvent={owner:string;orderId:string;metadata:Record<string,string>;txHash?:string}
+export function applyCashStockEvent(store:ActionStore,event:CashStockEvent,now:number){
+ const {owner,orderId,metadata:m,txHash}=event
+ const key='base-stock:'+orderId
+ if(!owner||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(orderId)||
+    m.funding!=='gateway-stock'||m.side!=='buy'||m.network!=='base'||!m.walletId||!m.walletAddress||
+    !/^0x[0-9a-f]{64}$/i.test(m.cashOrderId)||m.txHash||m.userOpHash)return false
+ const rows=Object.values(store.actions).filter(r=>r.action==='wallet.base-stock')
+ const row=rows.find(r=>r.idempotencyKey===key)
+ if(txHash!==undefined){
+   if(!row||row.ownerId!==owner||!row.metadata||row.metadata.cashOrderId!==m.cashOrderId||
+      !/^0x[0-9a-f]{64}$/i.test(txHash)||BigInt(txHash)===0n)return false
+   if(row.status!=='started')return ['submitted','completed'].includes(row.status)&&row.metadata.txHash===txHash
+   if(row.metadata.txHash||Object.keys(row.metadata).length!==Object.keys(m).length||
+      Object.keys(m).some(k=>row.metadata?.[k]!==m[k]))return false
+   row.metadata.txHash=txHash
+   row.status='submitted'
+   row.updatedAt=now
+   return true
+ }
+ if(row||!Number.isSafeInteger(Number(m.cashDeadline))||Number(m.cashDeadline)*1000<=now)return false
+ const hashes=new Set<string>(JSON.parse(m.cashLegs).map((leg:{hash:string})=>leg.hash))
+ if(rows.some(r=>r.metadata?.funding==='gateway-stock'&&(r.metadata.cashOrderId===m.cashOrderId||
+   JSON.parse(r.metadata.cashLegs).some((leg:{hash:string})=>hashes.has(leg.hash)))))return false
+ const scope={ownerId:owner,network:'base',address:m.walletAddress}
+ assertNoKitReservation(store,scope)
+ if(Object.values(store.actions).some(r=>pending(r)&&sameWallet(scope,actionScope(r))))return false
+ const id=crypto.randomUUID()
+ store.actions[id]={id,ownerId:owner,idempotencyKey:key,action:'wallet.base-stock',status:'started',
+   createdAt:now,updatedAt:now,metadata:{...m}}
+ return true
+}
+export function cashStockEvent(event:CashStockEvent){
+ return mutateActionStore(store=>applyCashStockEvent(store,event,Date.now()))
+}
