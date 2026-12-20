@@ -29,7 +29,10 @@ export function singleApprovalPurchase(deps){
  async function prepare(owner,symbol,inputUnits){
    if(!owner||symbol!=='NVDAc'||!signedEligibility||!isAddress(wrapper)||!await checks.deploymentReady())return unavailable
    const r=await reviews.prepare(owner,inputUnits)
-   if(r.state!=='preview')return {state:r.state}
+   if(r.state!=='preview'){
+    if(['ineligible','policy-unavailable','expired'].includes(r.state))deps.report?.(r.state)
+    return {state:r.state}
+   }
    const {saved}=r
    await reconstruct(saved)
    const id=await orders.save(owner,structuredClone(saved))

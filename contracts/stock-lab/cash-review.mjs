@@ -33,10 +33,13 @@ export function stockCashReview(deps){
   return prepare(owner,saved.order.inputUnits,saved)
  }
  async function prepare(owner,gross,saved){
+  let stage='eligibility'
   try{
    if(!owner||await canBuy(owner)!==true)return denied('ineligible')
+   stage='wrapper'
    if(!/^[1-9]\d{0,14}$/.test(gross)||typeof gross!=='string'||!await verifyWrapper())return denied('unavailable')
    if(saved&&clock()>=saved.order.deadline)return denied('expired')
+   stage='balances'
    const cash=await sources(owner)
    if(saved&&(!isAddressEqual(cash.wallet,saved.order.wallet)||
       !cash.rows.some(r=>r.domain===(saved.order.chain==='base'?6:26)&&isAddressEqual(r.depositor,saved.order.source))))return denied('wallet-changed')
@@ -49,6 +52,7 @@ export function stockCashReview(deps){
    if(!possible.length)return denied('separate-authorization-required')
    let smallestDebit
    const now=clock(),deadline=now+120
+   stage='price'
    const shares=await quote(amount-fee)
    if(typeof shares!=='bigint'||shares<=0n)return denied('unavailable')
    for(const row of possible.sort((a,b)=>b.domain-a.domain)){
@@ -56,9 +60,11 @@ export function stockCashReview(deps){
     const order=saved?.order??{symbol:'NVDAc',wallet:cash.wallet,source:row.depositor,chain:row.domain===26?'arc':'base',
      inputUnits:gross,minimumOutputUnits:String((shares*99n+99n)/100n),expectedOutputUnits:String(shares),
      deadline,salt:'0x'+randomBytes(32).toString('hex')}
+    stage='spec'
     let spec=stockCashSpec(order,wrapper,now)
     const id=directHash(spec)
     if(saved&&(saved.id!==id||shares<BigInt(order.minimumOutputUnits)))return denied('expired')
+    stage='policy'
     const decision=await policy(id,cash.wallet,order.symbol)
     if(decision==='pending'){
      const handle={}
@@ -69,11 +75,23 @@ export function stockCashReview(deps){
     let proof
     if(signed!==undefined){
      if(clock()>=order.deadline||await canBuy(owner)!==true)return denied('unavailable')
+     stage='reviewer'
      proof=await signed.issue(owner,structuredClone(order),eligibilityData(id,signed.policy))
      spec=await attachEligibility(spec,proof,signed)
      if(clock()>=order.deadline)return denied('expired')
     }
-    const {limit,cost,height}=await estimateDirect(spec,request)
+    stage='estimate'
+    const {limit,cost,height}=await estimateDirect(spec,async (...args)=>{
+     const response=await request(...args)
+     if(!response.ok){
+      const reason=(await response.clone().json().catch(()=>null))?.forwardingFailure
+      if(reason?.unestimableReason==='SIMULATION_REVERTED'){
+       stage=reason.revertData==='0xaf610693'?'wrapper-invalid-order':'simulation-reverted'
+      }else stage='estimate-rejected'
+     }
+     return response
+    })
+    stage='intent'
     if(clock()>=order.deadline)return denied('expired')
     if(!smallestDebit||amount+limit<smallestDebit)smallestDebit=amount+limit
     if(row.cash<amount+limit){
@@ -87,7 +105,10 @@ export function stockCashReview(deps){
       saved:{owner,order,id,proof,transferHash:directHash(spec),limit:String(limit),height,digest}}
    }
    return denied(cash.total>=smallestDebit?'separate-authorization-required':'insufficient')
-  }catch{return denied('unavailable')}
+  }catch{
+   deps.report?.(stage)
+   return denied('unavailable')
+  }
  }
  async function validate(saved,session){
   try{
