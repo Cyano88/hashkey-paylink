@@ -371,7 +371,7 @@ export async function runPocketReconciliation(overrides: Partial<Dependencies> =
       const rows=await dependencies.listBridges('wallet.base-stock',1000)
       const waiting=rows.filter(r=>r.action==='wallet.base-stock'&&r.status==='started'&&r.metadata?.funding==='gateway-stock')
       if(waiting.length){
-        const {attachCashDelivery}=await import('./base-stock-single-route.mjs')
+        const {attachCashDelivery}=await import('./base-stock-legacy.mjs')
         for(const row of waiting.slice(0,limit)){
           try{await attachCashDelivery(row)}
           catch{results.push({id:row.id,kind:'base_stock',result:'error',message:'Stock delivery check unavailable.'})}

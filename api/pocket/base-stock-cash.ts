@@ -1,10 +1,10 @@
 import {stockStatus} from './base-stock-registry.js'
-import {saleBatch,salePrice} from './base-stock-direct-sale.js'
+import {purchaseBatch,purchaseFee,saleBatch,salePrice} from './base-stock-direct-sale.js'
 import {generateJwt} from '@coinbase/cdp-sdk/auth'
 import {createPublicClient,http,keccak256,isAddress,zeroAddress,parseAbi,type Address} from 'viem'
 import {base as baseChain} from 'viem/chains'
 import {requireCircleGasStationEvmWallet} from '../circle-evm-gas-station.js'
-import {linkedSources} from './gateway-unified.js'
+import {readCircleLink,circleLinkKey} from '../privy-circle-link.js'
 
 const usdc='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
 import {baseStocks} from './base-stock-assets.js'
@@ -14,12 +14,12 @@ async function getSigner(address:Address){
   if(await client.getChainId()!==8453)throw Error('Wrong stock network')
   return client.readContract({address,abi:parseAbi(['function getNativeOwner() view returns (address)']),functionName:'getNativeOwner'})
 }
-async function readSalePosition(wallet:Address,token:Address){
+async function readSalePosition(wallet:Address,token:Address,buy=false){
   const client=createPublicClient({chain:baseChain,transport:http(process.env.PRIVATE_RPC_URL?.trim()||'https://mainnet.base.org',{timeout:5000,retryCount:0})})
   if(await client.getChainId()!==baseChain.id)throw Error('Wrong stock network')
   const abi=parseAbi(['function balanceOf(address) view returns (uint256)','function uiMultiplier() view returns (uint256)'])
   const [balance,multiplier]=await client.multicall({allowFailure:false,contracts:[
-    {address:token,abi,functionName:'balanceOf',args:[wallet]},
+    {address:buy?usdc:token,abi,functionName:'balanceOf',args:[wallet]},
     {address:token,abi,functionName:'uiMultiplier'}
   ]})
   return {balance,multiplier}
@@ -30,6 +30,22 @@ async function readWallet(token:string,id:string){
   const {readCircleUserWallet}=await import('../circle-solana-email.js')
   return readCircleUserWallet(token,'base',id)
 }
+async function stockWallet(owner:string,userToken:string,deps:Dependencies){
+  const link=await (deps.read??readCircleLink)(circleLinkKey(owner,'base','payment'))
+  if(link&&(link.privyUserId!==owner||link.chain!=='base'||link.purpose!=='payment'||link.circleBlockchain!=='BASE'||
+    !link.circleWalletId||!isAddress(link.circleWalletAddress)||link.circleWalletAddress===zeroAddress))throw Error('Invalid stock wallet')
+  const base=link?{id:link.circleWalletId,depositor:link.circleWalletAddress.toLowerCase()}:null
+  if(!base)return {state:'base-wallet-required'} as const
+  if(!userToken||userToken.length>8000)throw Error('Unlock Pocket to continue')
+  const owned=await (deps.readWallet??readWallet)(userToken,base.id)
+  if(owned?.state!=='LIVE')return {state:'base-wallet-required'} as const
+  const wallet=requireCircleGasStationEvmWallet({chain:'base',walletId:base.id,walletAddress:base.depositor,wallets:[owned]})
+  deps.onWallet?.(base.id)
+  const signerAddress=await (deps.signer??getSigner)(wallet.address)
+  if(!isAddress(signerAddress)||signerAddress===zeroAddress||signerAddress.toLowerCase()===base.depositor)
+    throw Error('Could not verify stock signer')
+  return {wallet,base,signerAddress,state:null} as const
+}
 type PriceRequest={taker:string;signerAddress:string;fromToken:string;toToken:string;fromAmount:string}
 type Dependencies={
   status?:typeof stockStatus
@@ -38,7 +54,7 @@ type Dependencies={
   readWallet?:typeof readWallet
   signer?:typeof getSigner
   salePosition?:typeof readSalePosition
-  read?:Parameters<typeof linkedSources>[1]
+  read?:typeof readCircleLink
   gateway?:typeof fetch
   price?:(input:PriceRequest)=>Promise<unknown>
 }
@@ -113,16 +129,9 @@ async function priceStock(owner:string,order:Order,userToken:string,deps:Depende
   if(!isAddress(stock.address))throw Error('Invalid stock address')
   const status=await (deps.status??stockStatus)(symbol,stock)
   if(status!=='active')return {state:status==='paused'?'stock-paused':'stock-unavailable'} as const
-  const {base}=await linkedSources(owner,deps.read)
-  if(!base)return {state:'base-wallet-required'} as const
-  if(!userToken||userToken.length>8000)throw Error('Unlock Pocket to continue')
-  const owned=await (deps.readWallet??readWallet)(userToken,base.id)
-  if(owned?.state!=='LIVE')return {state:'base-wallet-required'} as const
-  const wallet=requireCircleGasStationEvmWallet({chain:'base',walletId:base.id,walletAddress:base.depositor,wallets:[owned]})
-  deps.onWallet?.(base.id)
-  const signerAddress=await (deps.signer??getSigner)(wallet.address)
-  if(!isAddress(signerAddress)||signerAddress===zeroAddress||signerAddress.toLowerCase()===base.depositor)
-    throw Error('Could not verify stock signer')
+  const identity=await stockWallet(owner,userToken,deps)
+  if(identity.state)return identity
+  const {wallet,base,signerAddress}=identity
   const amount=BigInt(inputUnits)
   const position=await (deps.salePosition??readSalePosition)(wallet.address,stock.address)
   if(position&&position.balance<amount)return {state:'insufficient-stock'} as const
@@ -154,6 +163,37 @@ async function priceStock(owner:string,order:Order,userToken:string,deps:Depende
 export async function reviewBaseStock(owner:string,order:Order,userToken:string,deps:Dependencies&{
     retain?:(quote:unknown,request:PriceRequest&{permitHash:string;calldataHash:string;minimumOutputUnits:string;expectedOutputUnits:string})=>void
   }){
+  if(order.side==='buy'){
+    const {symbol,side,inputUnits}=order
+    if(!owner||typeof symbol!=='string'||symbol!=='NVDAc'||!Object.hasOwn(baseStocks,symbol)||
+      side!=='buy'||!positive(inputUnits)||inputUnits.length>18)throw Error('Invalid stock request')
+    if(await deps.eligible(owner,symbol,side)!==true)return {state:'ineligible'} as const
+    const stock=baseStocks[symbol]
+    if(!isAddress(stock.address))throw Error('Invalid stock address')
+    const status=await (deps.status??stockStatus)(symbol,stock)
+    if(status!=='active')return {state:status==='paused'?'stock-paused':'stock-unavailable'} as const
+    const identity=await stockWallet(owner,userToken,deps)
+    if(identity.state)return identity
+    const {wallet,base,signerAddress}=identity
+    const amount=BigInt(inputUnits)
+
+    const {balance,multiplier}=await (deps.salePosition??readSalePosition)(wallet.address,stock.address,true)
+    if(balance<amount)return {state:'insufficient-usdc',shortfallUnits:String(amount-balance)} as const
+    const fee=purchaseFee(amount),net=amount-fee
+    const out=await salePrice(net,true),minimum=(out*99n+99n)/100n
+    if(shareUnits(minimum,multiplier)<=0n)return {state:'no-liquidity'} as const
+    const deadline=Math.floor(Date.now()/1000)+60
+    const callData=purchaseBatch(wallet.address,amount,minimum,deadline)
+    const {estimateCircleOwnedEvmBatch}=await import('../circle-solana-email.js')
+    const gas=await estimateCircleOwnedEvmBatch({chain:'base',userToken,walletId:base.id,walletAddress:wallet.address,callData})
+    if(!Number.isFinite(Number(gas))||Number(gas)<=0||deadline*1000<=Date.now()+5000)throw Error('Buy estimate unavailable')
+    deps.retain?.({route:'nvda-direct-buy-v1',deadline},{taker:base.depositor,signerAddress,fromToken:usdc,toToken:stock.address,
+      fromAmount:String(net),permitHash:'',calldataHash:keccak256(callData),minimumOutputUnits:String(minimum),expectedOutputUnits:String(out)})
+    return {state:'preview',side,symbol,inputUnits,approvalUnits:String(net),swapInputUnits:String(net),executable:false,
+      reviewedEnvelope:true,signatureVerified:false,simulationIncomplete:false,platformFeeUsdcUnits:String(fee),
+      quotedFeeUsdcUnits:String(fee),saleShareUnits:null,expectedOutputUnits:String(shareUnits(out,multiplier)),
+      minimumOutputUnits:String(shareUnits(minimum,multiplier)),permitDeadlineSeconds:String(deadline),output:'stock',maxDebitUnits:inputUnits} as const
+  }
   let walletId=""
   let request:PriceRequest|undefined
   const result=await priceStock(owner,order,userToken,{...deps,onWallet:id=>{walletId=id;deps.onWallet?.(id)},price:async input=>{

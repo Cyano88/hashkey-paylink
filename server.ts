@@ -453,13 +453,7 @@ app.all('/api/pocket/xstocks/notifications', (req,res,next) => (req.method === '
 const baseSales=baseStockSales(process.env)
 app.post('/api/pocket/stocks/base/sell-preview',strictLimiter,stockPurchaseLocation(undefined,'sell'),baseSales.preview)
 app.post('/api/pocket/stocks/base/order',strictLimiter,stockPurchaseLocation(undefined,'order'),baseSales.order)
-let stockPurchaseRoute: Promise<ReturnType<typeof import('./api/pocket/base-stock-single-route.mjs').stockPurchaseRoute>>|undefined
-app.post('/api/pocket/stocks/base/cash-buy',strictLimiter,stockPurchaseLocation(),async(req,res)=>{
-  try{
-    stockPurchaseRoute??=import('./api/pocket/base-stock-single-route.mjs').then(m=>m.stockPurchaseRoute())
-    await (await stockPurchaseRoute)(req,res)
-  }catch{stockPurchaseRoute=undefined;res.status(503).json({state:'unavailable'})}
-})
+app.post('/api/pocket/stocks/base/buy-preview',strictLimiter,stockPurchaseLocation(undefined,'buy'),baseSales.buyPreview)
 app.get('/api/pocket/stocks/base/history', readLimiter, baseStockHistory)
 app.get('/api/pocket/stocks/base/portfolio', readLimiter, baseStockPortfolio)
 app.get('/api/pocket/stocks/base/markets', readLimiter, async (req,res)=>{

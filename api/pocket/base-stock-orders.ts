@@ -39,7 +39,7 @@ export function stockOrders(controls:Controls){
        quotedFeeUsdcUnits:r.quotedFeeUsdcUnits,stage:'review',
        display:{expectedOutputUnits:r.expectedOutputUnits,minimumOutputUnits:r.minimumOutputUnits,
          quotedFeeUsdcUnits:r.quotedFeeUsdcUnits,
-         ...(r.saleShareUnits?{shareUnits:r.saleShareUnits}:{})}}
+         ...(r.saleShareUnits?{shareUnits:r.saleShareUnits}:{maxDebitUnits:r.inputUnits})}}
      if(!await event(owner,orderId,{kind:'save',review:saved}))throw Error('Review unavailable')
      return {orderId,expiresAt}
    }
@@ -102,8 +102,9 @@ export function stockOrders(controls:Controls){
       session.signature=body.signature
       session.challengeId=body.challengeId
     }
-    if(saved.side==='buy'&&!await controls.funded(structuredClone(saved)))return res.json({state:'funding-required'})
-    const direct=saved.side==='sell'&&(saved.review as {route?:string})?.route==='nvda-direct-v1'
+    const walletBuy=saved.side==='buy'&&saved.symbol==='NVDAc'&&(saved.review as {route?:string})?.route==='nvda-direct-buy-v1'
+    if(saved.side==='buy'&&!walletBuy&&!await controls.funded(structuredClone(saved)))return res.json({state:'funding-required'})
+    const direct=walletBuy||saved.side==='sell'&&(saved.review as {route?:string})?.route==='nvda-direct-v1'
     if(direct&&(action!=='confirm'||saved.stage!=='review'))return res.status(409).json({state:'unavailable'})
     const result=await controls.step(saved,session,{eligible:controls.eligible,reserve:async(binding,stage)=>{
       if(binding.owner!==owner||binding.orderId!==id||binding.operationKey!==saved.operationKey||

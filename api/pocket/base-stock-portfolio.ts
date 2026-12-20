@@ -1,4 +1,4 @@
-import {salesEnabled} from './base-stock-execution.js'
+import {salesEnabled,walletBuysEnabled} from './base-stock-execution.js'
 import type {Request,Response} from 'express'
 import {base} from 'viem/chains'
 import {createPublicClient,erc20Abi,parseAbi,formatUnits,http,isAddress,zeroAddress,type Address} from 'viem'
@@ -79,11 +79,11 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
   const recoverable=(rows:Awaited<typeof journal>)=>(rows??[]).flatMap(row=>{
     const m=row.metadata
     if(row.ownerId!==owner||row.action!==action||!['started','submitted'].includes(row.status)||
-       m?.network!=='base'||m.side!=='sell'||m.walletId!==link.circleWalletId||
+       m?.network!=='base'||(m.side!=='sell'&&(m.side!=='buy'||m.funding==='gateway-stock'))||m.walletId!==link.circleWalletId||
        m.walletAddress?.toLowerCase()!==wallet||
        !assets.some(a=>a.symbol===m.symbol&&a.address===m.stockAddress?.toLowerCase())||
        !/^base-stock:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(row.idempotencyKey))return []
-    return [{orderId:row.idempotencyKey.slice('base-stock:'.length),symbol:m.symbol}]
+    return [{orderId:row.idempotencyKey.slice('base-stock:'.length),...(m.side==='buy'?{side:'buy'}:{}),symbol:m.symbol}]
   })
   if(!holdings.length)return {state:'empty',pendingSales:recoverable(await journal)} as const
   const [prices,basis]=await Promise.all([
@@ -107,9 +107,8 @@ export default async function handler(req:Request,res:Response){
   try{
     const {userId}=await verifiedPrivyUser(req)
     const portfolio=await baseStockPortfolio(userId)
-    const cashBuys=portfolio.state!=='unlinked'&&process.env.POCKET_BASE_STOCK_CASH_BUYS==='true'&&
-      await import('./base-stock-single-route.mjs').then(m=>m.configured(process.env)).catch(()=>false)
-    return res.json({...portfolio,cashBuys,salesEnabled:portfolio.state==='ready'&&salesEnabled(process.env)})
+    const walletBuys=portfolio.state!=='unlinked'&&walletBuysEnabled(process.env)
+    return res.json({...portfolio,walletBuys,salesEnabled:portfolio.state==='ready'&&salesEnabled(process.env)})
   }catch(error){
     const status=(error as {status?:number})?.status
     return res.status(status===401||status===403?status:503).json({error:'Base holdings unavailable.'})

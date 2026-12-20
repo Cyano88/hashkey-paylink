@@ -1,3 +1,4 @@
+import {EVM_PLATFORM_TREASURY} from '../../src/lib/platformFees.js'
 import {createPublicClient,http,parseAbi,encodeFunctionData,keccak256,isAddress,zeroAddress,type Address} from 'viem'
 import {base} from 'viem/chains'
 import type {Controls} from './base-stock-orders.js'
@@ -18,16 +19,17 @@ const abi=parseAbi([
  'function allowance(address,address) view returns (uint256)',
  'function quoteExactInputSingle((address,address,uint256,int24,uint160)) returns (uint256,uint160,uint32,uint256)',
  'function exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160)) payable returns (uint256)',
+ 'function transfer(address,uint256) returns (bool)',
  'function approve(address,uint256) returns (bool)',
  'function executeBatch((address target,uint256 value,bytes data)[] calls)'
 ])
 function check(v:unknown):asserts v{if(!v)throw Error('Sale unavailable')}
-export async function salePrice(amount:bigint){
+export async function salePrice(amount:bigint,buy=false){
  const rpc=createPublicClient({chain:base,transport:http(process.env.PRIVATE_RPC_URL,{retryCount:0,timeout:5500})})
  check(amount>0n&&baseStocks.NVDAc.address===stock&&await rpc.getChainId()===8453)
  const [[owner,market],quote]=await Promise.all([rpc.multicall({allowFailure:false,contracts:[
    {address:router,abi,functionName:'factory'},{address:factory,abi,functionName:'getPool',args:[stock,usdc,10]}
- ]}),rpc.simulateContract({address:quoter,abi,functionName:'quoteExactInputSingle',args:[[stock,usdc,amount,10,0n]]})])
+ ]}),rpc.simulateContract({address:quoter,abi,functionName:'quoteExactInputSingle',args:[[buy?usdc:stock,buy?stock:usdc,amount,10,0n]]})])
  check(owner.toLowerCase()===factory&&market.toLowerCase()===pool&&quote.result[0]>0n)
  return quote.result[0]
 }
@@ -39,22 +41,36 @@ export function saleBatch(wallet:Address,amount:bigint,minimum:bigint,deadline:n
  return encodeFunctionData({abi,functionName:'executeBatch',args:[[approve(0n),approve(amount),{target:router,value:0n,data:swap},approve(0n)]]})
 }
 
+export function purchaseFee(gross:bigint){return gross*30n/10000n}
+
+export function purchaseBatch(wallet:Address,gross:bigint,minimum:bigint,deadline:number){
+ check(isAddress(wallet)&&wallet!==zeroAddress&&gross>0n&&minimum>0n&&Number.isSafeInteger(deadline))
+ const fee=purchaseFee(gross),net=gross-fee
+ const token=(data:ReturnType<typeof encodeFunctionData>)=>({target:usdc as Address,value:0n,data})
+ const approve=(value:bigint)=>token(encodeFunctionData({abi,functionName:'approve',args:[router,value]}))
+ const swap=encodeFunctionData({abi,functionName:'exactInputSingle',args:[[usdc,stock,10,wallet,BigInt(deadline),net,minimum,0n]]})
+ const calls=[approve(0n),approve(net),{target:router as Address,value:0n,data:swap},approve(0n)]
+ if(fee)calls.push(token(encodeFunctionData({abi,functionName:'transfer',args:[EVM_PLATFORM_TREASURY,fee]})))
+ return encodeFunctionData({abi,functionName:'executeBatch',args:[calls]})
+}
+
 export const directSale:Controls['step']=async(saved,session,{reserve,eligible})=>{
  const {owner,walletId,expected:e,operationKey,symbol,side,inputUnits}=saved
  const wallet=e.taker,amount=BigInt(inputUnits),min=BigInt(e.minimumOutputUnits),out=BigInt(e.expectedOutputUnits)
  const review=saved.review as {route:string;deadline:number}
- check(review.route==='nvda-direct-v1'&&saved.stage==='review'&&session.owner===owner&&session.userToken&&!session.signature&&
-  symbol==='NVDAc'&&side==='sell'&&isAddress(wallet)&&e.fromToken===stock&&e.toToken===usdc&&e.fromAmount===inputUnits&&
-  saved.platformFeeUsdcUnits==='0'&&saved.quotedFeeUsdcUnits==='0'&&min<=out&&min*100n>=out*99n&&
+ const buy=side==='buy',fee=buy?purchaseFee(amount):0n
+ check(review.route===(buy?'nvda-direct-buy-v1':'nvda-direct-v1')&&saved.stage==='review'&&session.owner===owner&&session.userToken&&!session.signature&&
+  symbol==='NVDAc'&&(buy||side==='sell')&&isAddress(wallet)&&e.fromToken===(buy?usdc:stock)&&e.toToken===(buy?stock:usdc)&&e.fromAmount===String(amount-fee)&&
+  saved.platformFeeUsdcUnits===String(fee)&&saved.quotedFeeUsdcUnits===String(fee)&&min<=out&&min*100n>=out*99n&&
   review.deadline*1000>=saved.expiresAt&&review.deadline*1000<=Date.now()+65000&&Date.now()<saved.expiresAt)
- const data=saleBatch(wallet,amount,min,review.deadline)
+ const data=(buy?purchaseBatch:saleBatch)(wallet,amount,min,review.deadline)
  check(keccak256(data)===e.calldataHash&&await eligible(owner,symbol,side))
  const link=await readCircleLink(circleLinkKey(owner,'base','payment'))
  check(link?.privyUserId===owner&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'&&
    link.circleWalletId===walletId&&link.circleWalletAddress.toLowerCase()===wallet.toLowerCase())
  const {estimateCircleOwnedEvmBatch,createCircleGasStationEvmChallenge}=await import('../circle-solana-email.js')
  const args={userToken:session.userToken,walletId,walletAddress:wallet,chain:'base' as const,callData:data}
- const [gas,price]=await Promise.all([estimateCircleOwnedEvmBatch(args),salePrice(amount)])
+ const [gas,price]=await Promise.all([estimateCircleOwnedEvmBatch(args),salePrice(amount-fee,buy)])
  check(Number.isFinite(Number(gas))&&Number(gas)>0&&price>=min&&Date.now()+5000<saved.expiresAt)
  check(await reserve({owner,operationKey,orderId:saved.orderId},'execution'))
  const response=await createCircleGasStationEvmChallenge({...args,refId:'stock:'+operationKey,idempotencyKey:operationKey})

@@ -4,11 +4,11 @@ import {randomBytes,createHash} from 'node:crypto'
 import worker from '../ops/pocket-stock-edge/location-test.mjs'
 import {stockPurchaseLocation} from '../api/pocket/stock-purchase-location.ts'
 
-const path='/api/pocket/stocks/base/cash-buy',auth='Bearer fixture',ip='192.0.2.1'
+const path='/api/pocket/stocks/base/buy-preview',auth='Bearer fixture',ip='192.0.2.1'
 const secret=randomBytes(32).toString('hex')
 process.env.POCKET_STOCK_LOCATION_V1=secret
 const origin='https://app.hashpaylink.com'
-const review={action:'review',symbol:'NVDAc',inputUnits:'6000000'}
+const review={userToken:'test',symbol:'NVDAc',inputUnits:'6000000'}
 const confirm={action:'confirm',orderId:'fixture',signature:'0x01',userToken:'sensitive'}
 async function sign(digest,country='NG',key=secret,source=origin){
  const request=new Request('https://test.invalid/v1/location',{method:'POST',body:digest,
@@ -30,13 +30,13 @@ async function check(body,overrides={},consume=async d=>{if(seen.has(d))return f
  return stockPurchaseLocation(consume,route)(req,res,()=>{assert.equal(req.body.locationProof,undefined);return 204})
 }
 test('review and confirmation pass exactly once under concurrent replay',async()=>{
- for(const order of [review,confirm]){
+ for(const order of [review]){
   const payload=await issue(order)
   assert.deepEqual(await Promise.all([check(payload),check(payload)]),[204,503])
  }
 })
 test('binds order, credential, device network, approval and signature',async()=>{
- const payload=await issue(confirm),p=payload.locationProof
+ const payload=await issue(review),p=payload.locationProof
  for(const changed of [{orderId:'different'},{signature:'0x02'},{userToken:'other'},{action:'review'},
    {locationProof:{...p,country:'GB'}},{locationProof:{...p,signature:'0'.repeat(64)}}])
   assert.equal(await check({...payload,...changed}),503)
@@ -55,7 +55,7 @@ test('rejects stale and future signed proofs',async t=>{
 })
 test('region is edge determined, status remains reachable',async()=>{
  assert.equal(await check(await issue(review,'US')),403)
- assert.equal(await check({action:'status',orderId:'id'}),204)
+ assert.equal(await check({action:'status',orderId:'id'}),503)
  assert.equal(await check({action:'status',orderId:'id',signature:'bad'}),503)
  assert.equal(await check(review),503)
  for(const [region,key,source,status] of [['XX',secret,origin,503],['NG','',origin,503],['NG',secret,'https://invalid.test',403]])

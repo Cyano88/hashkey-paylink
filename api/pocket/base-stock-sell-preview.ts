@@ -26,15 +26,16 @@ function createPreview(side:Order["side"],eligible:Check,verify=verifiedPrivyUse
         return res.json({state:result.state,symbol:order.symbol,inputUnits:order.inputUnits,
           suggestedInputUnits:result.suggestedInputUnits,suggestedShareUnits:result.suggestedShareUnits,executable:false})
       }
+      if(result.state==='insufficient-usdc')return res.json({state:result.state,shortfallUnits:result.shortfallUnits,executable:false})
       if(result.state!=='preview')return res.json({state:result.state,executable:false})
       if(result.reviewedEnvelope!==true||result.signatureVerified!==false||result.executable!==false||
          result.side!==side||result.symbol!==order.symbol||result.inputUnits!==order.inputUnits||
          result.approvalUnits!==result.swapInputUnits||result.quotedFeeUsdcUnits===null)
         return res.status(503).json({state:'unavailable'})
-      if(result.simulationIncomplete||!result.saleShareUnits||result.output!=='base-usdc')
+      if(result.simulationIncomplete||(side==='buy'?result.output!=='stock':!result.saleShareUnits||result.output!=='base-usdc'))
         return res.status(503).json({state:'unavailable'})
       return res.json({...await prepared?.save(result),state:'preview',symbol:order.symbol,inputUnits:order.inputUnits,executable:false,
-        shareUnits:result.saleShareUnits,quotedFeeUsdcUnits:result.quotedFeeUsdcUnits,expectedOutputUnits:result.expectedOutputUnits,
+        ...(side==="buy"?{maxDebitUnits:order.inputUnits}:{shareUnits:result.saleShareUnits}),quotedFeeUsdcUnits:result.quotedFeeUsdcUnits,expectedOutputUnits:result.expectedOutputUnits,
         minimumOutputUnits:result.minimumOutputUnits})
     }catch(e){
       const status=(e as {status?:number})?.status
@@ -44,3 +45,5 @@ function createPreview(side:Order["side"],eligible:Check,verify=verifiedPrivyUse
 }
 
 export const createSalePreview=createPreview.bind(null,'sell')
+
+export const createBuyPreview=createPreview.bind(null,'buy')

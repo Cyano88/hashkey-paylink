@@ -171,3 +171,69 @@ test('direct batch caps NVDAc, pins minimum and wallet, clears allowance',()=>{
   [stock,'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',10,wallet,1900000000n,123n,456n,0n])
  assert.throws(()=>saleBatch(wallet,100n,0n,1900000000))
 })
+
+test('wallet purchase is one execution without a Gateway transfer',async()=>{
+ const ctx=fixture('buy'),wallet='0x'+'1'.repeat(40)
+ const {deps,run,start,store}=ctx
+ const old=deps.review
+ deps.review=async(...args)=>{
+   const r=await old(...args)
+   args[3].retain({route:'nvda-direct-buy-v1'},{taker:wallet,fromToken:'usdc',toToken:'stock',permitHash:'',minimumOutputUnits:'99'})
+   return {...r,output:'stock',saleShareUnits:null,quotedFeeUsdcUnits:'0'}
+ }
+ let issued=0
+ deps.funded=async()=>{throw Error('Unexpected Gateway funding')}
+ deps.step=async(row,session,{reserve})=>{
+  assert.ok(await reserve(row,'execution'))
+  issued++
+  return {state:'trade-approval',challengeId:'only'}
+ }
+ const id=await start()
+ assert.equal((await run({action:'status',orderId:id})).maxDebitUnits,'100')
+ assert.equal((await run(confirm(id))).state,'trade-approval')
+ assert.equal(issued,1)
+ assert.equal(store.stockReviews[id].stage,'trade-approval')
+})
+test('buy batch spends gross once and clears exact allowance',async()=>{
+ const wallet='0x'+'1'.repeat(40)
+ const {purchaseBatch,purchaseFee}=await import('../api/pocket/base-stock-direct-sale.ts')
+ const {decodeFunctionData,parseAbi}=await import('viem')
+ const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)','function approve(address,uint256)','function transfer(address,uint256)','function exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160)) payable returns (uint256)'])
+ const decode=data=>decodeFunctionData({abi,data})
+ const calls=decode(purchaseBatch(wallet,10000000n,99n,123)).args[0]
+ const parts=calls.map(c=>decode(c.data))
+ assert.deepEqual(parts.map(x=>x.functionName),['approve','approve','exactInputSingle','approve','transfer'])
+ assert.equal(parts[1].args[1],9970000n)
+ assert.equal(parts[3].args[1],0n)
+ assert.equal(parts[4].args[1],30000n)
+ assert.equal(parts[4].args[0].toLowerCase(),'0xce5df9e1115f81a2fc2f65941b20b820d508e753')
+ assert.equal(parts[2].args[0][3].toLowerCase(),wallet.toLowerCase())
+ assert.deepEqual(parts[2].args[0].slice(4),[123n,9970000n,99n,0n])
+ assert.equal(purchaseFee(333n),0n)
+})
+
+test('Base wallet shortfall is exact and cannot issue an approval or save a trade',async()=>{
+ const {createBuyPreview}=await import('../api/pocket/base-stock-sell-preview.ts')
+ const {reviewBaseStock}=await import('../api/pocket/base-stock-cash.ts')
+ const {deps,res,store}=fixture('buy')
+ const address='0x'+'1'.repeat(40)
+ let reads=0
+ deps.review=(owner,order,token,d)=>reviewBaseStock(owner,order,token,{
+  ...d,status:async()=> 'active',
+  read:async()=>{reads++;return {chain:'base',purpose:'payment',privyUserId:owner,circleBlockchain:'BASE',circleWalletId:'wallet',circleWalletAddress:address}},
+  readWallet:async()=>({state:'LIVE',id:'wallet',address,blockchain:'BASE',accountType:'SCA'}),
+  signer:async()=> '0x'+'2'.repeat(40),
+  salePosition:async(wallet,asset,buy)=>{
+   assert.equal(wallet,address)
+   assert.equal(buy,true)
+   return {balance:3000000n,multiplier:10n**18n}
+  }
+ })
+ const orders=stockOrders(deps)
+ const preview=createBuyPreview(deps.eligible,deps.verify,undefined,orders)
+ const result=await preview({body:{symbol:'NVDAc',inputUnits:'10000000',userToken:'fixture'}},res)
+ assert.deepEqual(result,{state:'insufficient-usdc',shortfallUnits:'7000000',executable:false})
+ assert.equal(reads,1)
+ assert.deepEqual(store.actions,{})
+ assert.equal(Object.keys(store.stockReviews??{}).length,0)
+})
