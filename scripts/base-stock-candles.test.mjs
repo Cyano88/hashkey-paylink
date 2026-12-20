@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseStockCandles,extendStockHistory} from '../api/pocket/base-stock-history.ts'
+import {parseStockCandles,extendStockHistory,intervalPage} from '../api/pocket/base-stock-history.ts'
 
 const now=1700000000000, address='0x'+'1'.repeat(40)
 const parse=rows=>parseStockCandles({meta:{base:{address}},data:{attributes:{ohlcv_list:rows}}},address,'1D',now).points
@@ -50,4 +50,26 @@ test('provider failure retains newer prices without claiming complete history',a
  const result=await extendStockHistory(h,async()=>{throw Error('offline')})
  assert.equal(result.archivePartial,true)
  assert.deepEqual(result.points,h.points)
+})
+
+test('intraday pages keep the same resolution and exclude the adjacent boundary',async()=>{
+ for(const [interval,minutes] of [['5m',5],['15m',15],['1h',60],['4h',240]]){
+  let count=0
+  const load=async path=>{
+   count++
+   const url=new URL('https://example.org/'+path)
+   const agg=Number(url.searchParams.get('aggregate')),n=Number(url.searchParams.get('limit'))
+   const step=minutes*60
+   assert.equal(agg*(url.pathname.endsWith('hour')?60:1),minutes)
+   assert.ok(n<=1000&&n>=120)
+   const end=Math.floor(Number(url.searchParams.get('before_timestamp')||now/1000)/step)*step
+   return {meta:{base:{address}},data:{attributes:{ohlcv_list:Array.from({length:n},(_,i)=>[end-i*step,3,4,2,3,1])}}}
+  }
+  const first=await intervalPage(address,interval,0,now,load)
+  const older=await intervalPage(address,interval,first.before,now,load)
+  assert.equal(first.points[0].time-older.points.at(-1).time,minutes*60000)
+  assert.ok(older.before<first.before)
+  await assert.rejects(intervalPage(address,interval,first.before-1,now,load))
+  assert.equal(count,2)
+ }
 })

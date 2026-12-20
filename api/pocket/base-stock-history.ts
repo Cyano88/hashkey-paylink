@@ -43,6 +43,83 @@ function cachedArchive<T>(key:string,request:()=>Promise<T>):Promise<T>{
   return result
 }
 type ArchiveRead=(path:string)=>Promise<any>
+async function earliestMarket(address:string,read:ArchiveRead):Promise<{pool:string;start:number}|undefined>{
+    const response=await cachedArchive(address+':markets',()=>read('tokens/'+address+'/pools'))
+    if(!Array.isArray(response?.data))throw Error('Missing pool history')
+    const candidates=response.data.flatMap((p:any)=>{
+      const pool=String(p?.attributes?.address).toLowerCase()
+      const start=Date.parse(p?.attributes?.pool_created_at)
+      const base=p?.relationships?.base_token?.data?.id?.toLowerCase()
+      const quote=p?.relationships?.quote_token?.data?.id?.toLowerCase()
+      if(base!=='base_'+address||quote!==stable||!/^0x[a-f0-9]{40}$/.test(pool)||!Number.isFinite(start)||start>=Date.now())return []
+      return [{pool,start:Math.floor(start/DAY)*DAY}]
+    }).sort((a:{start:number},b:{start:number})=>a.start-b.start)
+    return candidates[0]
+}
+const steps={'5m':['minute',5,3],'15m':['minute',15,7],'1h':['hour',1,28],'4h':['hour',4,112]} as const
+type Interval=keyof typeof steps
+type Slice=History&{interval:Interval;before:number|null}
+const slices=new Map<string,{until:number;job:Promise<Slice>}>()
+
+// UTC day boundaries keep older pages immutable and shared across customers.
+export async function intervalPage(address:string,interval:Interval,before:number,now:number,read:ArchiveRead):Promise<Slice>{
+ const [frame,aggregate,days]=steps[interval]
+ const today=Math.floor(now/DAY)
+ if(!Number.isSafeInteger(before)||before<0||before>today||before&&(before%days!==0||before*DAY<=trackingStart))throw Error('Invalid page')
+ const step=(frame==='hour'?3600000:60000)*aggregate
+ const block=today-today%days
+ const startDay=before?before-days:block-(now-block*DAY<120*step?days:0)
+ const end=before?before*DAY:now+1
+ const start=Math.max(startDay*DAY,trackingStart)
+ const primary=pools.get(address)
+ async function load(pool:string|undefined,stop:number){
+  const path=(pool?'pools/'+pool:'tokens/'+address)+'/ohlcv/'+frame+
+   '?currency=usd&'+(pool?'token=base&':'')+'aggregate='+aggregate+'&limit='+Math.ceil((stop-start)/step)+
+   (stop<=now?'&before_timestamp='+Math.floor((stop-1)/1000):'')
+  const raw=await read(path)
+  return parseStockCandles(raw,address,'ALL',stop-1).points.filter(p=>p.time>=start&&p.time<stop&&p.time%step===0)
+ }
+ const points=await load(primary,end)
+ const first=points[0]?.time??end
+ let done=start<=trackingStart
+ if(first-start>=step){
+  const oldest=await earliestMarket(address,read)
+  if(oldest&&oldest.pool!==primary&&first>oldest.start){
+   points.unshift(...await load(oldest.pool,first))
+  }
+  if(!points.length&&!oldest)done=true
+  if(oldest&&start<=oldest.start&&(!points.length||points[0].time>=oldest.start))done=true
+ }
+ return {address,range:'ALL',interval,points,before:done?null:startDay,source:'CoinGecko',fetchedAt:now,complete:points.length>=2}
+}
+async function serveInterval(req:Request,res:Response,address:string){
+ const interval=req.query.interval,raw=req.query.before??'0',now=Date.now()
+ if(typeof interval!=='string'||!Object.hasOwn(steps,interval)||typeof raw!=='string'||!/^\d{1,5}$/.test(raw))return res.status(400).json({ok:false})
+ const key=address+':'+interval+':'+Number(raw)
+ let hit=slices.get(key)
+ if(!hit||hit.until<=now){
+  const signal=AbortSignal.timeout(12500)
+  const job=intervalPage(address,interval as Interval,Number(raw),now,async path=>{
+   const token=process.env.COINGECKO_PRO_API_KEY?.trim()
+   if(!token)throw Error('No pricing service')
+   const r=await fetch('https://pro-api.coingecko.com/api/v3/onchain/networks/base/'+path,{signal,redirect:'error',headers:{'x-cg-pro-api-key':token}})
+   if(!r.ok)throw Error('Prices unavailable')
+   return r.json()
+  })
+  hit={until:now+(Number(raw)?12*3600000:60000),job}
+  slices.set(key,hit)
+  if(slices.size>128)slices.delete(slices.keys().next().value!)
+ }
+ try{
+  const history=await hit.job
+  res.setHeader('Cache-Control',Number(raw)?'public, max-age=3600':'public, max-age=15')
+  return res.json({ok:true,history})
+ }catch(e){
+  if(e instanceof Error&&e.message==='Invalid page'){slices.delete(key);return res.status(400).json({ok:false})}
+  hit.until=Math.min(hit.until,now+15000)
+  return res.status(503).json({ok:false})
+ }
+}
 export async function extendStockHistory(history:History,read:ArchiveRead){
   const {address,points}=history
   if(!points.length||!['6M','1Y','ALL'].includes(history.range))return history
@@ -64,17 +141,7 @@ export async function extendStockHistory(history:History,read:ArchiveRead){
       if(previous.length<180&&previous[previous.length-1].time-cursor<169*DAY)break
     }
     if(cursor<=floor)return {...history,points:all,complete:all.length>=2}
-    const response=await cachedArchive(address+':markets',()=>read('tokens/'+address+'/pools'))
-    if(!Array.isArray(response?.data))throw Error('Missing pool history')
-    const candidates=response.data.flatMap((p:any)=>{
-      const pool=String(p?.attributes?.address).toLowerCase()
-      const start=Date.parse(p?.attributes?.pool_created_at)
-      const base=p?.relationships?.base_token?.data?.id?.toLowerCase()
-      const quote=p?.relationships?.quote_token?.data?.id?.toLowerCase()
-      if(base!=='base_'+address||quote!==stable||!/^0x[a-f0-9]{40}$/.test(pool)||!Number.isFinite(start)||start>=cursor)return []
-      return [{pool,start:Math.floor(start/DAY)*DAY}]
-    }).sort((a:{start:number},b:{start:number})=>a.start-b.start)
-    const oldest=candidates[0]
+    const oldest=await earliestMarket(address,read)
     if(!oldest)return {...history,points:all,complete:all.length>=2}
     // Keep the primary market intact. Backfill strictly earlier UTC days only.
     const min=Math.max(floor,oldest.start)
@@ -99,6 +166,7 @@ export async function baseStockHistory(req:Request,res:Response){
   const address=typeof req.query.address==='string'?req.query.address.toLowerCase():''
   const pool=pools.get(address),range=req.query.range
   if(!Object.values(baseStocks).some(s=>s.address===address)||typeof range!=='string'||!Object.hasOwn(windows,range))return res.status(400).json({ok:false})
+  if(req.query.interval!==undefined)return serveInterval(req,res,address)
   const archive=req.query.archive==='1'&&['6M','1Y','ALL'].includes(range)
   const key=address+':'+range+(archive?':archive':''),period=range as Range
   const now=Date.now()
