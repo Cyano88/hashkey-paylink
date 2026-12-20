@@ -1,6 +1,6 @@
 import {salesEnabled,walletBuysEnabled} from './base-stock-execution.js'
 import type {Request,Response} from 'express'
-import {coinbaseHoldings} from './coinbase-stock-holdings.js'
+import {coinbaseHoldings,coinbaseStockUnits} from './coinbase-stock-holdings.js'
 import {formatUnits,isAddress,zeroAddress,type Address} from 'viem'
 import {listCirclePocketActions,type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
 import {verifiedPrivyUser} from '../local-currency-profile.js'
@@ -13,8 +13,8 @@ const assets=Object.entries(baseStocks).map(([symbol,stock])=>({symbol,...stock}
 const action='wallet.base-stock'
 type Holding={asset:typeof assets[number];units:bigint;decimals:number;shares?:bigint}
 
-export function cachedBaseHoldings(read:(wallet:Address)=>Promise<Holding[]>=coinbaseHoldings,now=Date.now){
-  const entries=new Map<string,{at:number;work:Promise<Holding[]>}>()
+export function cachedBaseHoldings<T>(read:(wallet:Address)=>Promise<T>,now=Date.now){
+  const entries=new Map<string,{at:number;work:Promise<T>}>()
   return (wallet:Address)=>{
     const at=now(),entry=entries.get(wallet)
     if(entry&&at-entry.at<30000)return entry.work
@@ -48,8 +48,12 @@ function basisFor(owner:string,wallet:Address,rows:CirclePocketActionRecord[]){
   return {wallet,positions:buildStockBasis(notices,assets,costs)}
 }
 
-const defaults={link:readCircleLink,holdings:cachedBaseHoldings(),prices:readBaseStockPrices,actions:listCirclePocketActions}
-export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaults>={}){
+const readUnits=cachedBaseHoldings(coinbaseStockUnits)
+function holdingsFor(wallet:Address,summary:boolean):Promise<Holding[]>{
+  return coinbaseHoldings(wallet,readUnits,summary?async()=>new Map<string,bigint>():undefined)
+}
+const defaults={link:readCircleLink,holdings:holdingsFor,prices:readBaseStockPrices,actions:listCirclePocketActions}
+export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaults>={},summary=false){
   if(!owner)throw Error('Missing account')
   const d={...defaults,...deps}
   const link=await d.link(circleLinkKey(owner,'base','payment'))
@@ -57,7 +61,18 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
   if(link.privyUserId!==owner||link.chain!=='base'||link.purpose!=='payment'||link.circleBlockchain!=='BASE'||
     !link.circleWalletId||!isAddress(link.circleWalletAddress)||link.circleWalletAddress===zeroAddress)throw Error('Invalid Base wallet')
   const wallet=link.circleWalletAddress.toLowerCase() as Address
-  const holdings=await d.holdings(wallet)
+  const holdings=await d.holdings(wallet,summary)
+  const held=holdings.map(h=>h.asset.address)
+  if(summary){
+    if(!holdings.length)return {state:'empty'} as const
+    const {display}=await d.prices(held)
+    const positions=holdings.map(({asset,units,decimals})=>{
+      const mark=display[asset.address]
+      if(!mark)throw Error('Stock valuation unavailable')
+      return {symbol:asset.symbol,usd:Number(formatUnits(units,decimals))*mark.usd}
+    })
+    return {state:'ready',positions,valueUsd:positions.reduce((sum,p)=>sum+p.usd,0)} as const
+  }
   // A full sale can empty the wallet before its submitted transaction settles.
   const journal=d.actions(owner,500,action,!holdings.length).catch(()=>null)
   const recoverable=(rows:Awaited<typeof journal>)=>(rows??[]).flatMap(row=>{
@@ -71,7 +86,7 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
   })
   if(!holdings.length)return {state:'empty',pendingSales:recoverable(await journal)} as const
   const [prices,basis]=await Promise.all([
-    d.prices().catch(():Awaited<ReturnType<typeof readBaseStockPrices>>=>({display:{},live:{},unavailable:holdings.map(h=>h.asset.address)})),
+    d.prices(held).catch(():Awaited<ReturnType<typeof readBaseStockPrices>>=>({display:{},live:{},unavailable:holdings.map(h=>h.asset.address)})),
     journal.then(rows=>rows?basisFor(owner,wallet,rows):null).catch(()=>null)
   ])
   const snapshot={complete:true,holdings}
@@ -90,7 +105,9 @@ export default async function handler(req:Request,res:Response){
   res.setHeader('Cache-Control','private, no-store')
   try{
     const {userId}=await verifiedPrivyUser(req)
-    const portfolio=await baseStockPortfolio(userId)
+    const summary=req.query?.view==='balance'
+    const portfolio=await baseStockPortfolio(userId,{},summary)
+    if(summary)return res.json(portfolio)
     const walletBuys=portfolio.state!=='unlinked'&&walletBuysEnabled(process.env)
     return res.json({...portfolio,walletBuys,salesEnabled:portfolio.state==='ready'&&salesEnabled(process.env)})
   }catch(error){

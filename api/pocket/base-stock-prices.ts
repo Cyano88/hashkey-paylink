@@ -60,15 +60,17 @@ export function baseStockFeed(request:typeof fetch=fetch,now=Date.now){
   // One hot batch for the featured list. Reuse the long tail across all viewers.
   const groups=Array.from({length:Math.ceil(addresses.length/80)},(_,i)=>
     stockBatch(addresses.slice(i*80,i*80+80),i===0?30000:240000,request,now))
-  return async(key:string)=>{
-    const parts=await Promise.all(groups.map(group=>group(key)))
+  return async(key:string,held?:readonly string[])=>{
+    const wanted=held&&new Set(held)
+    const selected=wanted?groups.filter((_,i)=>addresses.slice(i*80,i*80+80).some(a=>wanted.has(a))):groups
+    const parts=await Promise.all(selected.map(group=>group(key)))
     const display:Marks={},live:Marks={}
     for(const part of parts){Object.assign(display,part.display);Object.assign(live,part.live)}
     return {display,live,unavailable:parts.flatMap(part=>part.unavailable)}
   }
 }
 const current=baseStockFeed()
-export const readBaseStockPrices=()=>current(process.env.COINGECKO_PRO_API_KEY??'')
+export const readBaseStockPrices=(held?:readonly string[])=>current(process.env.COINGECKO_PRO_API_KEY??'',held)
 
 type Reference={usd:number;change:number|null;updatedAt:number}
 export function parseReferences(data:unknown,batch:string[],now:number){

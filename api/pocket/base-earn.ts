@@ -37,6 +37,22 @@ export async function run(owner:string,b:Record<string,string>,deps=services){
  const link=await readCircleLink(circleLinkKey(owner,'base','payment'))
  check(link&&link.privyUserId===owner&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'&&link.circleWalletId&&isAddress(link.circleWalletAddress)&&link.circleWalletAddress!==zeroAddress)
  const wallet=link.circleWalletAddress.toLowerCase() as Address
+ async function holding(address:Address,blockNumber:bigint){
+   const shares=await rpc.readContract({abi,address,blockNumber,functionName:'balanceOf',args:[wallet]})
+   const units=shares?await rpc.readContract({abi,address,blockNumber,functionName:'previewRedeem',args:[shares]}):0n
+   return {shares,units}
+ }
+ if(b.action==='overview'&&b.view==='balance'){
+  // Home needs only redeemable USDC at one verified Base block.
+  const [chain,blockNumber]=await Promise.all([rpc.getChainId(),rpc.getBlockNumber()])
+  check(chain===8453)
+  const items=await Promise.all(keys.map(async vault=>{
+   const address=vaults[vault]
+   const {units}=await holding(address,blockNumber)
+   return {vault,units:String(units)}
+  }))
+  return {items,wallet}
+ }
  const input={chain:'base' as const,walletId:link.circleWalletId,walletAddress:wallet,userToken:b.userToken}
  init??=sql(`CREATE TABLE IF NOT EXISTS pocket_base_earn_v1(
  id uuid primary key,owner text not null,active text unique,wallet text not null,vault text not null,gross text not null,
@@ -55,8 +71,7 @@ export async function run(owner:string,b:Record<string,string>,deps=services){
   ])
   const items=await Promise.all(keys.map(async vault=>{
    const address=vaults[vault],v=list.find(x=>eligible(x,vault))
-   const shares=await rpc.readContract({abi,address,blockNumber,functionName:'balanceOf',args:[wallet]})
-   const units=shares?await rpc.readContract({abi,address,blockNumber,functionName:'previewRedeem',args:[shares]}):0n
+   const {shares,units}=await holding(address,blockNumber)
    return {vault,apy:v?.currentApy??null,units:String(units),...performance(history.rows.filter(x=>x.vault===vault),shares,units)}
   }))
   return {items,wallet,active:current?{id:current.id,state:current.state,vault:current.vault,gross:current.gross,withdraw:current.withdraw}:null}
