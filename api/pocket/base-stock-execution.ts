@@ -21,8 +21,8 @@ export function saleControls(env:NodeJS.ProcessEnv,consume=consumePocketPaymentA
   }
   const step:Controls['step']=async(saved,session,services)=>{
     if(saved.side!=='sell'||!salesEnabled(env))throw Error('Sale unavailable')
-    const {circleBaseStockStep}=await import('./base-stock-approval.mjs')
-    return circleBaseStockStep(saved,session,services)
+    const {directSale}=await import('./base-stock-direct-sale.js')
+    return directSale(saved,session,services)
   }
   // A Base wallet balance is never evidence of a Pocket Cash delivery.
   return {eligible,authorize,step,funded:async()=>false}

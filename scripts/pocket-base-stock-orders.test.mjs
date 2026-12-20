@@ -134,3 +134,40 @@ test('disabling new sales still allows owner status, checking and cancellation',
  assert.equal((await second.run({...confirm(other),action:'check'})).state,'submitted')
  assert.equal(second.calls(),2)
 })
+
+import {saleBatch} from '../api/pocket/base-stock-direct-sale.ts'
+import {decodeFunctionData,parseAbi} from 'viem'
+test('direct sale has a single execution reservation even on concurrent taps',async()=>{
+ const f=fixture(),id=await f.start()
+ f.store.stockReviews[id].review={route:'nvda-direct-v1'}
+ let count=0
+ f.deps.step=async(row,session,{reserve})=>{
+   if(!await reserve(row,'execution'))throw Error()
+   count++
+   return {state:'trade-approval',challengeId:'direct'}
+ }
+ await f.run(confirm(id),{pin:false})
+ assert.equal(count,0)
+ await Promise.all([f.run(confirm(id)),f.run(confirm(id))])
+ assert.equal(count,1)
+ assert.equal(f.store.stockReviews[id].stage,'trade-approval')
+ assert.equal((await f.run({action:'check',orderId:id,userToken:'fixture'})).state,'submitted')
+})
+test('direct batch caps NVDAc, pins minimum and wallet, clears allowance',()=>{
+ const wallet='0x'+'1'.repeat(40),router='0x698cb2b6dd822994581fea6ea4fc755d1363a92f',stock='0xb20000000000000000000078ee7ce2fe4908108c'
+ const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)','function approve(address,uint256)','function exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160))'])
+ const data=saleBatch(wallet,123n,456n,1900000000)
+ const [calls]=decodeFunctionData({abi,data}).args
+ assert.deepEqual(calls.map(c=>c.target.toLowerCase()),[stock,stock,router,stock])
+ assert.ok(calls.every(c=>c.value===0n))
+ const decoded=calls.map(c=>decodeFunctionData({abi,data:c.data}))
+ for(const i of [0,1,3]){
+  assert.equal(decoded[i].functionName,'approve')
+  assert.equal(decoded[i].args[0].toLowerCase(),router)
+  assert.equal(decoded[i].args[1],i===1?123n:0n)
+ }
+ const [input,output,tick,recipient,deadline,amount,min,limit]=decoded[2].args[0]
+ assert.deepEqual([input.toLowerCase(),output.toLowerCase(),tick,recipient,deadline,amount,min,limit],
+  [stock,'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',10,wallet,1900000000n,123n,456n,0n])
+ assert.throws(()=>saleBatch(wallet,100n,0n,1900000000))
+})

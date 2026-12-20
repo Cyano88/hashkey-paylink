@@ -1,5 +1,5 @@
 import {stockStatus} from './base-stock-registry.js'
-import {inspectStockReview} from './base-stock-review.js'
+import {saleBatch,salePrice} from './base-stock-direct-sale.js'
 import {generateJwt} from '@coinbase/cdp-sdk/auth'
 import {createPublicClient,http,keccak256,isAddress,zeroAddress,parseAbi,type Address} from 'viem'
 import {base as baseChain} from 'viem/chains'
@@ -68,18 +68,6 @@ function record(value:unknown):value is Record<string,unknown>{
   return !!value&&typeof value==='object'&&!Array.isArray(value)
 }
 
-function quotedUsdcFee(quote:unknown,platform:bigint){
-  if(!record(quote)||!record(quote.fees))return null
-  let total=platform
-  for(const fee of [quote.fees.protocolFee,quote.fees.gasFee]){
-    if(fee===null)continue
-    if(!record(fee)||typeof fee.amount!=='string'||!/^(0|[1-9]\d{0,35})$/.test(fee.amount))return null
-    if(fee.amount==='0')continue
-    if(typeof fee.token!=='string'||fee.token.toLowerCase()!==usdc)return null
-    total+=BigInt(fee.amount)
-  }
-  return String(total)
-}
 function validatePrice(quote:unknown,request:PriceRequest): asserts quote is {
   toAmount:string;minToAmount:string;issues:{balance:unknown;allowance:unknown;simulationIncomplete:boolean}
 }{
@@ -150,7 +138,7 @@ async function priceStock(owner:string,order:Order,userToken:string,deps:Depende
   }
   validatePrice(quote,request)
   if(quote.issues.balance!==null)return {state:'insufficient-stock'} as const
-  const quotedFeeUsdcUnits=quotedUsdcFee(quote,fee)
+  const quotedFeeUsdcUnits='0'
 
   const funding=null
   return {
@@ -163,36 +151,34 @@ async function priceStock(owner:string,order:Order,userToken:string,deps:Depende
   } as const
 }
 
-export async function reviewBaseStock(owner:string,order:Order,userToken:string,deps:Omit<Dependencies,'price'>&{
-    review?:NonNullable<Dependencies['price']>
-    indicative?:NonNullable<Dependencies['price']>
-    // Internal retention only. The HTTP preview never receives the unsigned transaction.
+export async function reviewBaseStock(owner:string,order:Order,userToken:string,deps:Dependencies&{
     retain?:(quote:unknown,request:PriceRequest&{permitHash:string;calldataHash:string;minimumOutputUnits:string;expectedOutputUnits:string})=>void
-    readState?:Parameters<typeof inspectStockReview>[2]
   }){
-  let envelope:{quote:unknown;request:PriceRequest}|undefined
-  let checked:Awaited<ReturnType<typeof inspectStockReview>>|undefined
-  const result=await priceStock(owner,order,userToken,{...deps,price:async input=>{
-    const quote=deps.review?await deps.review({...input}):await coinbasePrice(input,true)
-    if(record(quote)&&quote.liquidityAvailable===true){
-      envelope={quote:structuredClone(quote),request:{...input}}
-      checked=await inspectStockReview(envelope.quote,input,deps.readState)
-      return envelope.quote
-    }
-    return quote
-  }},deps.indicative??coinbasePrice)
+  let walletId=""
+  let request:PriceRequest|undefined
+  const result=await priceStock(owner,order,userToken,{...deps,onWallet:id=>{walletId=id;deps.onWallet?.(id)},price:async input=>{
+    request={...input}
+    return (deps.price??coinbasePrice)(input)
+  }},deps.price??coinbasePrice)
   if(result.state!=='preview')return result
-  if(!checked||checked.approvalUnits!==result.swapInputUnits||result.quotedFeeUsdcUnits===null)
-    throw Error('Incomplete Base stock review')
-  if(order.side==='sell'&&checked.needsFunding)return {state:'insufficient-stock'} as const
-  if(BigInt(checked.permitDeadlineSeconds)<=BigInt(Math.floor(Date.now()/1000)))return {state:'expired'} as const
-  if(envelope&&deps.retain){
-    const q=envelope.quote
-    if(!record(q)||!record(q.permit2)||typeof q.permit2.hash!=='string'||!record(q.transaction)||
-       typeof q.transaction.data!=='string')throw Error('Incomplete Base stock review')
-    deps.retain(q,{...envelope.request,permitHash:q.permit2.hash,calldataHash:keccak256(q.transaction.data as `0x${string}`),
-      minimumOutputUnits:result.minimumOutputUnits,expectedOutputUnits:result.expectedOutputUnits})
-  }
-  return {...result,...checked,reviewedEnvelope:true,signatureVerified:false,
+  if(!request||!isAddress(request.taker))throw Error('Missing sale wallet')
+  // Only use the provider price as a benchmark. Never execute provider-supplied calldata.
+  const amount=BigInt(order.inputUnits)
+  const out=await salePrice(amount)
+  const floor=(out*99n+99n)/100n
+  const reference=BigInt(result.minimumOutputUnits)
+  const minimum=floor>reference?floor:reference
+  if(out<minimum||minimum===0n)return {state:'no-liquidity'} as const
+  const deadline=Math.floor(Date.now()/1000)+60
+  const callData=saleBatch(request.taker,amount,minimum,deadline)
+  const {estimateCircleOwnedEvmBatch}=await import('../circle-solana-email.js')
+  const gas=await estimateCircleOwnedEvmBatch({chain:'base',userToken,walletId,walletAddress:request.taker,callData})
+  if(!Number.isFinite(Number(gas))||Number(gas)<=0||deadline*1000<=Date.now()+5000)throw Error('Sale estimate unavailable')
+  const calldataHash=keccak256(callData)
+  deps.retain?.({route:'nvda-direct-v1',deadline},{...request,permitHash:'',calldataHash,
+    minimumOutputUnits:String(minimum),expectedOutputUnits:String(out)})
+  return {...result,expectedOutputUnits:String(out),minimumOutputUnits:String(minimum),
+    approvalUnits:order.inputUnits,quotedFeeUsdcUnits:'0',simulationIncomplete:false,
+    permitDeadlineSeconds:String(deadline),reviewedEnvelope:true,signatureVerified:false,
     needsFunding:false,fundingSource:'base-stock'} as const
 }

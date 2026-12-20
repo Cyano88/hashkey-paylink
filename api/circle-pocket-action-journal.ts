@@ -437,7 +437,8 @@ export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:S
    return true
  }
  if(event.kind==='execution'){
-   if(record||active.stage!=='permit-approval'||active.expiresAt<=now)return false
+   const direct=active.side==='sell'&&active.symbol==='NVDAc'&&(active.review as {route?:string})?.route==='nvda-direct-v1'
+   if(record||active.stage!==(direct?'review':'permit-approval')||active.expiresAt<=now)return false
    const scope={ownerId:owner,network:'base',address:active.expected.taker}
    assertNoKitReservation(store,scope)
    if(Object.values(store.actions).some(row=>pending(row)&&sameWallet(scope,actionScope(row))))busy()

@@ -103,13 +103,15 @@ export function stockOrders(controls:Controls){
       session.challengeId=body.challengeId
     }
     if(saved.side==='buy'&&!await controls.funded(structuredClone(saved)))return res.json({state:'funding-required'})
+    const direct=saved.side==='sell'&&(saved.review as {route?:string})?.route==='nvda-direct-v1'
+    if(direct&&(action!=='confirm'||saved.stage!=='review'))return res.status(409).json({state:'unavailable'})
     const result=await controls.step(saved,session,{eligible:controls.eligible,reserve:async(binding,stage)=>{
       if(binding.owner!==owner||binding.orderId!==id||binding.operationKey!==saved.operationKey||
-        stage!==(action==='signed'?'execution':'permit'))return false
+        stage!==(direct||action==='signed'?'execution':'permit'))return false
       return event(owner,id,{kind:stage})
     }})
     if(result.state==='insufficient-stock'||result.state==='funding-required')return res.json({state:result.state})
-    const kind=action==='confirm'?'permit-approval':'trade-approval'
+    const kind=!direct&&action==='confirm'?'permit-approval':'trade-approval'
     if(kind!==result.state||!result.challengeId||!await event(owner,id,{kind,challengeId:result.challengeId}))
       return res.json({state:'pending'})
     return res.json({state:kind,challengeId:result.challengeId})
