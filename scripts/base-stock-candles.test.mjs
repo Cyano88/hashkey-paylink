@@ -15,3 +15,10 @@ test('a valid close with an invalid wick stays line-only',()=>{
   assert.deepEqual(parse([[1700000000,...row]]),[{time:now,usd:2}])
  }
 })
+
+test('volume is optional, with genuine zero distinct from missing',()=>{
+ const read=v=>parse([[1700000000,2,4,1,3,v]])[0].volume
+ assert.equal(read(0),0)
+ assert.equal(read(3.25),3.25)
+ for(const v of [-1,NaN,Infinity,null,undefined,'1'])assert.equal(read(v),undefined)
+})

@@ -14,14 +14,15 @@ export function parseStockCandles(raw:any,address:string,range:Range,now:number)
   const list=raw?.data?.attributes?.ohlcv_list
   if(raw?.meta?.base?.address?.toLowerCase()!==address||!Array.isArray(list)||list.length>1000)throw Error('Unexpected stock history')
   const min=now-windows[range][3]*86400000
-  const series=new Map<number,{time:number;usd:number;open?:number;high?:number;low?:number}>()
+  const series=new Map<number,{time:number;usd:number;open?:number;high?:number;low?:number;volume?:number}>()
   for(const row of list){
     if(!Array.isArray(row))continue
     const time=row[0]*1000,usd=row[4]
     if(!Number.isSafeInteger(time)||time<min||time>now||!Number.isFinite(usd)||usd<=0)continue
     const [,open,high,low]=row
     const valid=[open,high,low].every(Number.isFinite)&&low>0&&low<=Math.min(open,usd)&&high>=Math.max(open,usd)
-    series.set(time,valid?{time,usd,open,high,low}:{time,usd})
+    const volume=Number.isFinite(row[5])&&row[5]>=0?{volume:row[5] as number}:{}
+    series.set(time,valid?{time,usd,open,high,low,...volume}:{time,usd})
   }
   const points=[...series.values()].sort((a,b)=>a.time-b.time)
   if(!points.length&&list.length&&!list.some(row=>Array.isArray(row)&&Number.isSafeInteger(row[0])&&row[0]>0&&row[0]*1000<min&&Number.isFinite(row[4])&&row[4]>0))throw Error('Invalid market history')
