@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseStockCandles} from '../api/pocket/base-stock-history.ts'
+import {parseStockCandles,extendStockHistory} from '../api/pocket/base-stock-history.ts'
 
 const now=1700000000000, address='0x'+'1'.repeat(40)
 const parse=rows=>parseStockCandles({meta:{base:{address}},data:{attributes:{ohlcv_list:rows}}},address,'1D',now).points
@@ -21,4 +21,33 @@ test('volume is optional, with genuine zero distinct from missing',()=>{
  assert.equal(read(0),0)
  assert.equal(read(3.25),3.25)
  for(const v of [-1,NaN,Infinity,null,undefined,'1'])assert.equal(read(v),undefined)
+})
+
+test('older USDC pools only supply earlier days, paged and cached',async()=>{
+ const day=86400000,first=Date.UTC(2026,10,1)
+ const history={address,range:'ALL',points:[{time:first,usd:20}],fetchedAt:first+day,source:'CoinGecko'}
+ const pool='0x'+'2'.repeat(40)
+ const markets={data:[{attributes:{address:pool,pool_created_at:new Date(first-185*day).toISOString()},relationships:{base_token:{data:{id:'base_'+address}},quote_token:{data:{id:'base_0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'}}}}]}
+ let calls=0
+ const result=await extendStockHistory(history,async path=>{
+   calls++
+   if(path.endsWith('/pools'))return markets
+   assert.ok(path.startsWith('pools/'+pool+'/'))
+   const until=Number(path.split('before_timestamp=')[1])
+   const t=calls===2?first-180*day:first-185*day
+   assert.equal(until,(calls===2?first:first-180*day)/1000-1)
+   return {meta:{base:{address}},data:{attributes:{ohlcv_list:[[first/1000,3,4,2,3,1],[t/1000,4,5,3,4,8]]}}}
+ })
+ assert.equal(calls,3)
+ assert.deepEqual(result.points.map(p=>p.time),[first-185*day,first-180*day,first])
+ assert.equal(result.points.at(-1).usd,20)
+ assert.equal(result.archivePartial,false)
+ const hit=await extendStockHistory(history,async()=>{throw Error('unexpected fetch')})
+ assert.deepEqual(hit,result)
+})
+test('provider failure retains newer prices without claiming complete history',async()=>{
+ const h={address:'0x'+'5'.repeat(40),range:'ALL',points:[{time:now,usd:20}],fetchedAt:now}
+ const result=await extendStockHistory(h,async()=>{throw Error('offline')})
+ assert.equal(result.archivePartial,true)
+ assert.deepEqual(result.points,h.points)
 })
