@@ -349,3 +349,12 @@ test('production configuration and background recovery use the deployed NVDAc co
  assert.equal(await attachCashDelivery(row,journal,{read:async()=>({owner:'other'})},save),false)
  assert.equal(await attachCashDelivery({...row,status:'completed'},journal,orders,save),false)
 })
+
+test('diagnose failed forwarding without exposing order or provider data',async()=>{
+ const {deps}=fixture(),original=deps.request,events=[]
+ deps.report=stage=>events.push(stage)
+ deps.request=async(url,init)=>url.endsWith('/balances')?original(url,init):
+  Response.json({message:'private',forwardingFailure:{unestimableReason:'SIMULATION_REVERTED',revertData:'0xaf610693'}},{status:400})
+ assert.deepEqual(await stockCashReview(deps).prepare('user','1000000'),{state:'unavailable',executable:false})
+ assert.deepEqual(events,['wrapper-invalid-order'])
+})

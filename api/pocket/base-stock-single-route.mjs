@@ -38,7 +38,7 @@ export function stockPurchaseRoute(env=process.env,init=managedPurchaseHandler){
   const bytecode=await rpc.getCode({address:pins.wrapper,blockNumber:head.number})
   if(!bytecode||keccak256(bytecode)!==pins.codeHash)throw Error('Awaiting deployment')
   const runtime=bankGatewayRuntime
-  return init({...pins,env,rpc,clock,request:fetch,verify:verifiedPrivyUser,readLink:readCircleLink,
+  return init({...pins,env,rpc,clock,report:stage=>console.warn('[stock-review]',stage),request:fetch,verify:verifiedPrivyUser,readLink:readCircleLink,
    query:queryDurablePostgres,consume:consumePocketPaymentApproval,quote:amount=>quoteNvidia(rpc,amount),
    eligible:async(owner,symbol,side)=>!!owner?.trim()&&side==='buy'&&symbol==='NVDAc'&&configured(env)&&
     runtime().ready&&await stockStatus(symbol,baseStocks.NVDAc)==='active',
