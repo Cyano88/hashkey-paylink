@@ -1,3 +1,4 @@
+import {EVM_PLATFORM_TREASURY} from '../src/lib/platformFees.js'
 import {assertNoCrossBridgeReservation,walletReservationActions as walletActions} from './pocket/cross-bridge-reservation-guard.js'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -383,6 +384,98 @@ export function applyBaseStockCheck(store:ActionStore,snapshot:CirclePocketActio
 }
 
 // Stock reviews are private to the server. Never persist a Circle session or signed permit.
+export type StockReview = {
+ owner:string; orderId:string; operationKey:string; walletId:string; symbol:string; side:'buy'|'sell'
+ inputUnits:string; platformFeeUsdcUnits:string; quotedFeeUsdcUnits:string; expiresAt:number
+ expected:{taker:string;fromToken:string;toToken:string;fromAmount:string;signerAddress:string;minimumOutputUnits:string;expectedOutputUnits:string;calldataHash:string;permitHash:string}
+ display:Record<string,string>; review:unknown; permitChallengeId?:string; executionChallengeId?:string
+ stage:'review'|'issuing-permit'|'permit-approval'|'issuing-execution'|'trade-approval'
+}
+type StockEvent={kind:'correlate';challengeId:string;proof:{state:'not-submitted'}|{state:'submitted';txHash:string;userOpHash:string}}|{kind:'save';review:StockReview}|{kind:'cancel'|'permit'|'execution'}|
+ {kind:'permit-approval'|'trade-approval';challengeId:string}
+type ReviewStore=ActionStore & {stockReviews?:Record<string,StockReview>}
+
+export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:StockEvent,now:number){
+ if(!owner||!/^[0-9a-f-]{36}$/.test(id))throw Error('Invalid stock order')
+ const reviews=store.stockReviews??={}
+ const active=reviews[id]
+ const key='base-stock:'+id
+ const record=Object.values(store.actions).find(r=>r.action==='wallet.base-stock'&&r.ownerId===owner&&r.idempotencyKey===key)
+ if(event.kind==='save'){
+   const r=event.review
+   for(const item of Object.values(reviews)){
+     if(item.expiresAt<=now&&!['issuing-execution','trade-approval'].includes(item.stage))delete reviews[item.orderId]
+   }
+   if(active||record||r.owner!==owner||r.orderId!==id||r.stage!=='review'||r.expiresAt<=now||
+     Object.values(reviews).filter(v=>v.owner===owner).length>=20)throw Error('Stock review unavailable')
+   reviews[id]=structuredClone(r)
+   return true
+ }
+ if(!active||active.owner!==owner)return false
+ if(event.kind==='correlate'){
+   if(active.stage!=='trade-approval'||!event.challengeId||record?.status!=='started'||!record.metadata||
+     record.metadata.challengeId!==event.challengeId||active.executionChallengeId!==event.challengeId)return false
+   const proof=event.proof
+   if(proof.state==='submitted'){
+     if(![proof.txHash,proof.userOpHash].every(h=>/^0x[0-9a-f]{64}$/i.test(h)))return false
+     record.metadata.txHash=proof.txHash
+     record.metadata.userOpHash=proof.userOpHash
+     record.status='submitted'
+   }else record.status='not_submitted'
+   record.updatedAt=now
+   delete reviews[id]
+   return true
+ }
+ if(event.kind==='cancel'){
+   if(!['review','permit-approval'].includes(active.stage))return false
+   delete reviews[id]
+   return true
+ }
+ if(event.kind==='permit'){
+   if(active.stage!=='review'||active.expiresAt<=now||record)return false
+   active.stage='issuing-permit'
+   return true
+ }
+ if(event.kind==='execution'){
+   if(record||active.stage!=='permit-approval'||active.expiresAt<=now)return false
+   const scope={ownerId:owner,network:'base',address:active.expected.taker}
+   assertNoKitReservation(store,scope)
+   if(Object.values(store.actions).some(row=>pending(row)&&sameWallet(scope,actionScope(row))))busy()
+   const actionId=crypto.randomUUID()
+   store.actions[actionId]={id:actionId,action:'wallet.base-stock',ownerId:owner,status:'started',
+    idempotencyKey:key,createdAt:now,updatedAt:now,metadata:{
+     network:'base',symbol:active.symbol,side:active.side,walletId:active.walletId,walletAddress:active.expected.taker,
+     stockAddress:active.side==='buy'?active.expected.toToken:active.expected.fromToken,
+     inputUnits:active.inputUnits,minimumOutputUnits:active.expected.minimumOutputUnits,
+     operationKey:active.operationKey,permitHash:active.expected.permitHash,feeTreasury:EVM_PLATFORM_TREASURY
+    }}
+   active.stage='issuing-execution'
+   return true
+ }
+ if(!('challengeId' in event)||!event.challengeId||event.challengeId.length>256)return false
+ if(event.kind==='permit-approval'){
+   if(active.stage!=='issuing-permit'||active.expiresAt<=now)return false
+   active.permitChallengeId=event.challengeId
+ }else{
+   if(active.stage!=='issuing-execution'||record?.status!=='started'||!record.metadata)return false
+   active.executionChallengeId=event.challengeId
+   record.metadata.challengeId=event.challengeId
+   record.updatedAt=now
+ }
+ active.stage=event.kind
+ return true
+}
+
+export function stockEvent(owner:string,id:string,event:StockEvent){
+ return mutateActionStore(store=>applyStockEvent(store,owner,id,event,Date.now()))
+}
+export async function readStockReview(owner:string,id:string){
+ const store:ReviewStore=await readStore()
+ const review=store.stockReviews?.[id]
+ return review?.owner===owner?review:null
+}
+
+// Private server path for Gateway stock purchases. Never accept a receipt or specs from the app.
 type CashStockEvent={owner:string;orderId:string;metadata:Record<string,string>;txHash?:string}
 export function applyCashStockEvent(store:ActionStore,event:CashStockEvent,now:number){
  const {owner,orderId,metadata:m,txHash}=event

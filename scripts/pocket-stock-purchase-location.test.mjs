@@ -16,18 +16,18 @@ async function sign(digest,country='NG',key=secret,source=origin){
  request.cf={country}
  return worker.fetch(request,{POCKET_STOCK_LOCATION_V1:key})
 }
-async function issue(order,country){
+async function issue(order,country,url=path){
  const nonce=randomBytes(16).toString('hex')
- const digest=createHash('sha256').update(JSON.stringify(['pocket-stock-location-v1','POST',path,nonce,auth,'pin',order])).digest('hex')
+ const digest=createHash('sha256').update(JSON.stringify(['pocket-stock-location-v1','POST',url,nonce,auth,'pin',order])).digest('hex')
  const reply=await sign(digest,country)
  assert.equal(reply.headers.get('access-control-allow-origin'),origin)
  return {...order,locationProof:{nonce,...await reply.json()}}
 }
 const seen=new Set()
-async function check(body,overrides={},consume=async d=>{if(seen.has(d))return false;seen.add(d);return true}){
+async function check(body,overrides={},consume=async d=>{if(seen.has(d))return false;seen.add(d);return true},route="buy"){
  const req={body,ip,method:'POST',originalUrl:path,get:k=>k==='authorization'?auth:'pin',...overrides}
  const res={setHeader(){},status(code){return {json:()=>code}}}
- return stockPurchaseLocation(consume)(req,res,()=>{assert.equal(req.body.locationProof,undefined);return 204})
+ return stockPurchaseLocation(consume,route)(req,res,()=>{assert.equal(req.body.locationProof,undefined);return 204})
 }
 test('review and confirmation pass exactly once under concurrent replay',async()=>{
  for(const order of [review,confirm]){
@@ -70,4 +70,18 @@ test('only trust the immediate client behind a verified edge proxy',async()=>{
  assert.equal(await check(signed,via(ip,ip+', '+peer,'192.0.2.17')),503)
  assert.equal(await check(signed,via(ip,ip+', 192.0.2.17, '+peer)),503)
  assert.equal(await check(signed,via(ip,ip+', '+peer)),204)
+})
+
+test('sale proof binds each route and stage, recovery does not require a new trade',async()=>{
+ const sell='/api/pocket/stocks/base/sell-preview',order='/api/pocket/stocks/base/order'
+ const body={symbol:'NVDAc',inputUnits:'123',userToken:'fixture'}
+ for(const [url,route,payload] of [[sell,'sell',body],[order,'order',confirm],[order,'order',{...confirm,action:'signed'}]]){
+  const signed=await issue(payload,'NG',url)
+  const run=(p)=>check(p,{originalUrl:url},undefined,route)
+  assert.equal(await run(await issue(payload,'NG',path)),503)
+  assert.equal(await run(await issue(payload,'US',url)),403)
+  assert.equal(await run(signed),204)
+  assert.equal(await run(signed),503)
+ }
+ for(const action of ['check','cancel','status'])assert.equal(await check({action,orderId:'abc'},{originalUrl:order},undefined,'order'),204)
 })

@@ -1,3 +1,4 @@
+import {baseStockSales} from './api/pocket/base-stock-execution.js'
 import {createQrRateLimit} from './api/pocket/qr-rate-limit.js'
 import {createMarketplaceSellerRouter} from './api/marketplace/seller-http.js'
 import {createMarketplaceOperationsHandler} from './api/marketplace/operations.js'
@@ -449,6 +450,9 @@ app.all('/api/pocket/xpay', qrLimiter, pocketUnifiedXPayHandler)
 app.all('/api/pocket/xstocks/xpay', qrLimiter, pocketXPayHandler)
 app.all('/api/pocket/earn/earnings', readLimiter, pocketEarnEarningsHandler)
 app.all('/api/pocket/xstocks/notifications', (req,res,next) => (req.method === 'GET' ? readLimiter : strictLimiter)(req,res,next), pocketStockNotificationsHandler)
+const baseSales=baseStockSales(process.env)
+app.post('/api/pocket/stocks/base/sell-preview',strictLimiter,stockPurchaseLocation(undefined,'sell'),baseSales.preview)
+app.post('/api/pocket/stocks/base/order',strictLimiter,stockPurchaseLocation(undefined,'order'),baseSales.order)
 let stockPurchaseRoute: Promise<ReturnType<typeof import('./api/pocket/base-stock-single-route.mjs').stockPurchaseRoute>>|undefined
 app.post('/api/pocket/stocks/base/cash-buy',strictLimiter,stockPurchaseLocation(),async(req,res)=>{
   try{

@@ -29,7 +29,7 @@ function clientAddress(req:Request){
 }
 
 const audience='pocket-stock-location-v1'
-const path='/api/pocket/stocks/base/cash-buy'
+const paths={buy:'/api/pocket/stocks/base/cash-buy',sell:'/api/pocket/stocks/base/sell-preview',order:'/api/pocket/stocks/base/order'}
 let ready:Promise<unknown>|undefined
 async function claim(digest:string,issuedAt:number){
  ready??=queryDurablePostgres('CREATE TABLE IF NOT EXISTS pocket_stock_locations (digest text PRIMARY KEY, expires_at timestamptz NOT NULL)').catch(e=>{ready=undefined;throw e})
@@ -42,13 +42,18 @@ async function claim(digest:string,issuedAt:number){
  return result.rowCount===1
 }
 
-export function stockPurchaseLocation(consume=claim):RequestHandler{
+export function stockPurchaseLocation(consume=claim,route:keyof typeof paths="buy"):RequestHandler{
  return async(req,res,next)=>{
   res.setHeader('Cache-Control','private, no-store')
   const unavailable=()=>res.status(503).json({state:'location-unavailable',executable:false})
   const body=req.body
-  if(body?.action==='status'&&typeof body.orderId==='string'&&Object.keys(body).length===2)return next()
-  if(req.method!=='POST'||req.originalUrl!==path||!['review','confirm'].includes(body?.action))return unavailable()
+  const path=paths[route]
+  if(req.method!=='POST'||req.originalUrl!==path||!body||typeof body!=='object'||Array.isArray(body))return unavailable()
+  if(route==='order'&&['status','check','cancel'].includes(body.action))return next()
+  if(route==='buy'&&body.action==='status'&&typeof body.orderId==='string'&&Object.keys(body).length===2)return next()
+  if(route==='buy'&&!['review','confirm'].includes(body.action)||
+     route==='order'&&!['confirm','signed'].includes(body.action)||
+     route==='sell'&&body.action!==undefined)return unavailable()
   const {locationProof,...order}=body
   const {nonce,country,issuedAt,signature}=locationProof||{}
   const secret=process.env.POCKET_STOCK_LOCATION_V1

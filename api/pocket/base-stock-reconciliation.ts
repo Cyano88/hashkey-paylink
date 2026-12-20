@@ -1,7 +1,7 @@
 import {createPublicClient,http} from 'viem'
 import {base} from 'viem/chains'
-import {commitBaseStockCheck,type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
-import {checkBasePurchase,checkBaseSale} from './base-stock-sale-proof.js'
+import {commitBaseStockCheck,type StockReview,type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
+import {baseStockOperation,checkBasePurchase,checkBaseSale} from './base-stock-sale-proof.js'
 import {baseStocks} from './base-stock-assets.js'
 
 type Reader=Parameters<typeof checkBaseSale>[1]
@@ -42,4 +42,21 @@ export async function reconcileBaseStock(row:CirclePocketActionRecord,deps:{wrap
  }
  return commit(row,{filledStockUnits:fill.filledStockUnits,settledUsdcUnits:fill.settledUsdcUnits,settledAt:fill.settledAt,
    platformFeeUsdcUnits:fill.side==='buy'?fill.platformFeeUsdcUnits:'0'},now)
+}
+
+export async function correlateStockChallenge(saved:StockReview,userToken:string){
+ const {readCircleEvmChallenge}=await import('../circle-solana-email.js')
+ if(!saved.executionChallengeId)return {state:'pending'} as const
+ const result=await readCircleEvmChallenge({chain:'base',userToken,walletId:saved.walletId,
+   walletAddress:saved.expected.taker,challengeId:saved.executionChallengeId})
+ if(result.status==='awaiting_approval')return {state:'awaiting'} as const
+ if(result.status==='failed'&&'notSubmitted' in result&&result.notSubmitted)return {state:'not-submitted'} as const
+ if(!('txHash' in result)||!result.txHash||!/^0x[a-f0-9]{64}$/i.test(result.txHash))return {state:'pending'} as const
+ const reader=baseReader()
+ if(await reader.getChainId()!==8453)return {state:'pending'} as const
+ const receipt=await reader.getTransactionReceipt({hash:result.txHash as `0x${string}`})
+ if(receipt.transactionHash.toLowerCase()!==result.txHash.toLowerCase())return {state:'pending'} as const
+ const userOpHash=baseStockOperation(receipt,saved.expected.taker)
+ if(!userOpHash)return {state:'pending'} as const
+ return {state:'submitted',txHash:result.txHash,userOpHash} as const
 }

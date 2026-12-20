@@ -262,6 +262,13 @@ export async function verifyCircleSolanaSigningWallet(
   return wallet
 }
 
+export async function createStockPermitChallenge(input:{userToken:string;walletId:string;data:string;memo:string}){
+  return circleJson<{challengeId?:string}>('/v1/w3s/user/sign/typedData',{
+    method:'POST',userToken:input.userToken,apiKey:circleApiKey({chain:'base'}),
+    body:JSON.stringify({walletId:input.walletId,data:input.data,memo:input.memo})
+  })
+}
+
 export async function createCircleGasStationEvmChallenge(input: {
   userToken: string
   walletId: string

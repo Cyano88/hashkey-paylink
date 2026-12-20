@@ -1,0 +1,136 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {applyStockEvent} from '../api/circle-pocket-action-journal.ts'
+import {stockOrders} from '../api/pocket/base-stock-orders.ts'
+import {createSalePreview} from '../api/pocket/base-stock-sell-preview.ts'
+function fixture(side='sell'){
+ const store={actions:{}},owner='alice',wallet='0x'+'1'.repeat(40)
+ let calls=0
+ const deps={
+  verify:async req=>({userId:req.owner??owner}),eligible:async()=>true,authorize:async(_,__,req)=>req.pin===true,
+  correlate:async()=>({state:'submitted',txHash:'0x'+'2'.repeat(64),userOpHash:'0x'+'3'.repeat(64)}),
+  funded:async()=>false,
+  find:async(user,key,action)=>Object.values(store.actions).find(r=>r.ownerId===user&&r.idempotencyKey===key&&r.action===action),
+  event:async(...args)=>applyStockEvent(store,...args,Date.now()),
+  read:async(_,id)=>structuredClone(store.stockReviews[id]),
+  review:async(_,order,token,d)=>{
+   d.onWallet('circle-id')
+   d.retain({transaction:{data:'unsigned'}},{taker:wallet,fromToken:'stock',toToken:'cash',permitHash:'digest',minimumOutputUnits:'99'})
+   return {...order,state:'preview',reviewedEnvelope:true,executable:false,signatureVerified:false,output:'base-usdc',approvalUnits:'100',swapInputUnits:'100',
+     expectedOutputUnits:'100',minimumOutputUnits:'99',saleShareUnits:'100',quotedFeeUsdcUnits:'1',platformFeeUsdcUnits:'0',permitDeadlineSeconds:String(Math.floor(Date.now()/1000)+120)}
+  },
+  step:async(row,session,{reserve})=>{
+    const exec=!!session.signature
+    if(!await reserve(row,exec?'execution':'permit'))throw Error()
+    calls++
+    return exec?{state:'trade-approval',challengeId:'exec'}:{state:'permit-approval',challengeId:'permit'}
+  }}
+ const orders=stockOrders(deps)
+ const res={setHeader(){},status(){return this},json:x=>x}
+ const order={symbol:'NVDAc',inputUnits:'100',side}
+ const run=(body,options={})=>orders.handle({body,pin:true,get:()=>undefined,...options},res)
+ const start=async()=>{
+   const p=await orders.prepare(owner,order,'secret-session')
+   return (await p.save(p.result)).orderId
+ }
+ return {deps,store,run,start,res,orders,calls:()=>calls}
+}
+const confirm=orderId=>({action:'confirm',orderId,userToken:'secret-session'})
+const signed=orderId=>({...confirm(orderId),action:'signed',challengeId:'permit',signature:'0x1234'})
+test('preview retains server order only, rejects impersonation and unapproved changes',async()=>{
+ const f=fixture()
+ const preview=createSalePreview(f.deps.eligible,f.deps.verify,undefined,f.orders)
+ const r=await preview({body:{symbol:'NVDAc',inputUnits:'100',userToken:'secret-session'}},f.res)
+ assert.ok(r.orderId)
+ assert.equal(r.review,undefined)
+ assert.equal((await f.run(confirm(r.orderId),{pin:false})).state,'unavailable')
+ assert.equal((await f.run(confirm(r.orderId),{owner:'bob'})).state,'unavailable')
+ assert.equal((await f.run({...confirm(r.orderId),inputUnits:'999'})).state,'invalid')
+ assert.equal(f.calls(),0)
+})
+test('concurrent taps, restart and replay issue each challenge once',async()=>{
+ const f=fixture(),id=await f.start()
+ await Promise.all([f.run(confirm(id)),f.run(confirm(id))])
+ assert.equal(f.calls(),1)
+ const resumed=stockOrders(f.deps)
+ const restored=await resumed.handle({body:{action:'status',orderId:id}},f.res)
+ assert.equal(restored.state,'permit-approval')
+ assert.equal(restored.inputUnits,'100')
+ assert.equal(restored.review,undefined)
+ assert.equal((await f.run({...signed(id),challengeId:'wrong'})).state,'unavailable')
+ await Promise.all([f.run(signed(id)),f.run(signed(id))])
+ assert.equal(f.calls(),2)
+ assert.equal((await f.run(signed(id))).state,'pending')
+ assert.equal((await f.run({action:'cancel',orderId:id})).state,'pending')
+ assert.equal(Object.keys(f.store.actions).length,1)
+ assert.equal((await f.run({...confirm(id),action:'check',txHash:'forged'})).state,'invalid')
+ assert.equal((await f.run({...confirm(id),action:'check'})).state,'submitted')
+ assert.equal(Object.values(f.store.actions)[0].status,'submitted')
+ assert.equal(f.store.stockReviews[id],undefined)
+ assert.deepEqual(await f.run({action:'status',orderId:id}),{state:'submitted',orderId:id})
+ assert.equal((await f.run({action:'status',orderId:id},{owner:'other'})).state,'unavailable')
+ Object.values(f.store.actions)[0].status='completed'
+ assert.deepEqual(await f.run({action:'check',orderId:id}),{state:'completed',orderId:id})
+ assert.equal(f.calls(),2)
+ assert.doesNotMatch(JSON.stringify(f.store),/secret-session|0x1234/)
+})
+test('permit cancellation and expired orders leave no wallet reservation',async()=>{
+ const f=fixture(),id=await f.start()
+ await f.run(confirm(id))
+ assert.equal((await f.run({action:'cancel',orderId:id})).state,'cancelled')
+ assert.equal((await f.run(signed(id))).state,'unavailable')
+ const other=await f.start()
+ f.store.stockReviews[other].expiresAt=1
+ assert.equal((await f.run(confirm(other))).state,'expired')
+ assert.equal(Object.keys(f.store.actions).length,0)
+})
+test('buy cannot spend unrelated Base funds',async()=>{
+ const f=fixture('buy'),id=await f.start()
+ assert.equal((await f.run(confirm(id))).state,'funding-required')
+ assert.equal(f.calls(),0)
+})
+
+import {salesEnabled,saleControls} from '../api/pocket/base-stock-execution.ts'
+import {baseStocks} from '../api/pocket/base-stock-assets.ts'
+test('sale adapter requires location configuration, reconciliation, active symbol and owner approval',async()=>{
+ const env={POCKET_BASE_STOCK_SALES:'true',POCKET_BASE_STOCK_RECONCILIATION:'true',POCKET_STOCK_LOCATION_V1:'a'.repeat(64),POCKET_STOCKS_CDP_KEY_ID:'fixture',POCKET_STOCKS_CDP_KEY_SECRET:'fixture'}
+ for(const key of Object.keys(env))assert.equal(salesEnabled({...env,[key]:undefined}),false)
+ const symbol='NVDAc'
+ let calls=0
+ const controls=saleControls(env,async(token,owner)=>{calls++;return token==='valid'&&owner==='alice'},async()=>'active')
+ assert.equal(await controls.eligible('alice',symbol,'sell'),true)
+ assert.equal(await controls.eligible('alice',symbol,'buy'),false)
+ assert.equal(await controls.eligible('alice','missing','sell'),false)
+ assert.equal(await controls.funded({}),false)
+ const f=fixture()
+ f.deps.authorize=controls.authorize
+ const id=await f.start()
+ assert.equal((await f.run(confirm(id))).state,'unavailable')
+ const headers={get:name=>name==='x-pocket-payment-approval'?'valid':undefined}
+ assert.equal((await f.run({...confirm(id),approval:'valid'})).state,'invalid')
+ assert.equal((await f.run({...confirm(id),userToken:''},headers)).state,'invalid')
+ assert.equal(calls,0)
+ assert.equal((await f.run(confirm(id),headers)).state,'permit-approval')
+ assert.equal(calls,1)
+ assert.equal((await f.run({...signed(id),approval:'valid'})).state,'invalid')
+ assert.equal((await f.run(signed(id))).state,'trade-approval')
+ assert.equal(calls,1)
+ env.POCKET_BASE_STOCK_SALES='false'
+ assert.equal(await controls.eligible('alice',symbol,'sell'),false)
+})
+
+test('disabling new sales still allows owner status, checking and cancellation',async()=>{
+ const f=fixture(),id=await f.start()
+ await f.run(confirm(id))
+ f.deps.eligible=async()=>false
+ assert.equal((await f.run({action:'status',orderId:id})).state,'permit-approval')
+ assert.equal((await f.run(signed(id))).state,'unavailable')
+ assert.equal((await f.run({action:'cancel',orderId:id})).state,'cancelled')
+ const second=fixture(),other=await second.start()
+ await second.run(confirm(other))
+ await second.run(signed(other))
+ second.deps.eligible=async()=>false
+ assert.equal((await second.run({action:'status',orderId:other})).state,'trade-approval')
+ assert.equal((await second.run({...confirm(other),action:'check'})).state,'submitted')
+ assert.equal(second.calls(),2)
+})
