@@ -226,7 +226,10 @@ export default async function withdraw(req:Request,res:Response){
       if(sent.stage==='sent'){
        try{
         const {queueStockReceipt}=await import('./base-stock-received.js')
-        await queueStockReceipt(sent.address,sent.asset,receipt.transactionHash,Date.now())
+        await Promise.all([
+         queueStockReceipt(sent.address,sent.asset,receipt.transactionHash,Date.now()),
+         queueStockReceipt(sent.sender,sent.asset,receipt.transactionHash,Date.now(),true),
+        ])
        }catch{console.warn('[stock-withdrawal] receipt notification deferred to wallet event')}
       }
       return res.json(view(sent))

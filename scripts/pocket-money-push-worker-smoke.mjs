@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { runPocketMoneyPushWorker as runWorker } from '../api/pocket/money-push-worker.ts'
 
-const runPocketMoneyPushWorker = overrides => runWorker({readEventPushes:async()=>[],acknowledgeEventPushes:async()=>{},readDeferred:async()=>[],saveDeferred:async()=>{},...overrides})
+const runPocketMoneyPushWorker = overrides => runWorker({stockFees:async()=>new Set(['0x'+'a'.repeat(64)]),readEventPushes:async()=>[],acknowledgeEventPushes:async()=>{},readDeferred:async()=>[],saveDeferred:async()=>{},...overrides})
 
 const now = 2_000_000
 const incomingHash = `0x${'1'.repeat(64)}`
@@ -34,6 +34,7 @@ const result = await runPocketMoneyPushWorker({
   readContext: async()=>[],
   listOwners: async () => ['owner-1'],
   readActivity: async () => [
+    row({txHash:'0x'+'a'.repeat(64),direction:'out',amount:'0.003567'}),
     row({ txHash: incomingHash, direction: 'in', payer: '0xexternal' }),
     row({ txHash: outgoingHash, direction: 'out', recipient: '0xrecipient' }),
     row({ txHash: internalHash, direction: 'out', recipient: '0xownwallet' }),

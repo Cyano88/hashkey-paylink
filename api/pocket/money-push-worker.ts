@@ -44,6 +44,7 @@ type Dependencies = {
   findEvm: typeof findEvmUsdcTransfer
   findSolana: typeof findSolanaUsdcTransfer
   sendPush: typeof sendPocketPush
+  stockFees(owner:string):Promise<Set<string>>
   cashEvents(owner:string):Promise<Record<string,unknown>[]>
   readContext: typeof readPocketNotificationActivity
   reconcileUsdt: typeof reconcileUsdtBridge
@@ -86,6 +87,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
     findEvm: findEvmUsdcTransfer,
     findSolana: findSolanaUsdcTransfer,
     sendPush: sendPocketPush,
+    stockFees:async owner=>(await import('./base-stock-received.js')).readStockFeeHashes(owner),
     cashEvents:async owner=>overrides.readContext||process.env.POCKET_GATEWAY_ARC_DEPOSIT!=='true'?[]:(await import('./gateway-base-deposits.js')).baseDeposits.cashEvents(owner),
     readContext: readPocketNotificationActivity,
     reconcileUsdt: reconcileUsdtBridge,
@@ -247,7 +249,10 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       }
       requests.filter(item => item.status === 'paid' && item.transactionHash).forEach(item => ignoredHashes.add(item.transactionHash!.toLowerCase()))
       const waiting: typeof rows = []
+      const stockFees=rows.some(row=>row.chain==='base'&&row.direction==='out'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&isConfirmedMoney(row)&&!ignoredHashes.has(row.txHash!.toLowerCase()))
+        ?await dependencies.stockFees(ownerId):undefined
       const confirmed = rows.filter(row => {
+        if(row.chain==='base'&&row.direction==='out'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&row.txHash&&stockFees?.has(row.txHash.toLowerCase()))return false
         if (!isConfirmedMoney(row) || !row.txHash) return false
         // Allow durable purchase registration to catch up with chain indexing.
         const disposition=exchangeTransferDisposition(row,currentActions,notificationContext)

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {toEventSelector,padHex} from 'viem'
-import {incomingStocks,stockNotice} from '../../api/pocket/base-stock-received.js'
+import {incomingStocks,stockNotice,stockFeeHashes} from '../../api/pocket/base-stock-received.js'
 const wallet='0x'+'1'.repeat(40),sender='0x'+'2'.repeat(40),hash='0x'+'3'.repeat(64),block='0x'+'4'.repeat(64)
 const asset='0xb20000000000000000000078ee7ce2fe4908108c'
 const topic=toEventSelector('Transfer(address,address,uint256)')
@@ -14,4 +14,14 @@ test('matching incoming shares only, excludes purchases, unrelated transfers and
  const notice=stockNotice({hash,address:wallet,asset,at:1})
  assert.equal(notice?.body,'You received NVIDIA shares.')
  assert.equal(notice?.eventId,stockNotice({hash,address:wallet,asset,at:2})?.eventId)
+})
+
+test('sender and recipient notifications are distinct and only verified fees match',()=>{
+ const item={hash,address:sender,asset,at:1,sent:true}
+ const notice=stockNotice(item)
+ assert.equal(notice?.body,'You sent NVIDIA shares.')
+ assert.notEqual(notice?.eventId,stockNotice({...item,sent:false})?.eventId)
+ const sent={hash,owner:'me',fee:'3567',stage:'sent'}
+ assert.deepEqual([...stockFeeHashes('me',{...sent,stage:'review',previous:[sent]})],[hash])
+ for(const row of [{...sent,fee:'0'},{...sent,stage:'approval'},{...sent,owner:'other'}])assert.equal(stockFeeHashes('me',row).size,0)
 })

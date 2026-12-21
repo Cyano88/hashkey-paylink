@@ -4,7 +4,7 @@ import {mutateDurableJson,readDurableJson} from '../render-durable-store.js'
 const names=new Map(tokens.map(t=>[t.address.toLowerCase(),t.name.replace(/,?\s+(Corporation|Inc\.?|Ltd\.?|Incorporated)$/i,'')]))
 const transfer=toEventSelector('Transfer(address,address,uint256)')
 type Log={address:string;topics:string[];data:string;removed?:boolean;transactionHash:string;blockHash:string}
-type Item={address:string;asset:string;hash:string;at:number;retryAt?:number;attempt?:number}
+type Item={address:string;asset:string;hash:string;at:number;sent?:boolean;retryAt?:number;attempt?:number}
 const key='pocket:base-stock-received:v1'
 type Queue=Record<string,Item>
 // Only canonical, successful Base receipts from the verified wallet event worker.
@@ -25,11 +25,15 @@ export function incomingStocks(address:string,hash:string,blockHash:string,logs:
 export function stockNotice(item:Item){
  const name=names.get(item.asset)
  if(!name)return
+ if(item.sent){
+  const eventId='stock-sent:'+item.hash+':'+item.asset
+  return {eventId,title:'Shares sent',body:'You sent '+name+' shares.',path:'/xstocks/portfolio',tag:eventId,occurredAt:item.at}
+ }
  const eventId='stock-received:'+item.hash+':'+item.asset
  return {eventId,title:'Stock received',body:'You received '+name+' shares.',path:'/xstocks/portfolio',tag:eventId,occurredAt:item.at}
 }
-export async function queueStockReceipt(address:string,asset:string,hash:string,at:number){
- const item={address:address.toLowerCase(),asset:asset.toLowerCase(),hash:hash.toLowerCase(),at}
+export async function queueStockReceipt(address:string,asset:string,hash:string,at:number,sent=false){
+ const item={sent,address:address.toLowerCase(),asset:asset.toLowerCase(),hash:hash.toLowerCase(),at}
  const notice=stockNotice(item)
  if(!notice||!/^0x[0-9a-f]{64}$/.test(item.hash)||!/^0x[0-9a-f]{40}$/.test(item.address))return
  const id=notice.eventId+':'+item.address
@@ -62,4 +66,15 @@ export async function drainStockReceipts(){
   }
   return next
  })
+}
+
+// A completed transfer can include a USDC reimbursement in the same Base transaction.
+type TransferRecord={stage:string;owner:string;hash?:string;fee:string}
+export function stockFeeHashes(owner:string,journal?:TransferRecord&{previous?:TransferRecord[]}){
+ return new Set((journal?[journal,...(journal.previous??[])]:[])
+  .filter(r=>r.owner===owner&&r.stage==='sent'&&Number(r.fee)>0&&/^0x[0-9a-f]{64}$/i.test(r.hash??''))
+  .map(r=>r.hash!.toLowerCase()))
+}
+export async function readStockFeeHashes(owner:string){
+ return stockFeeHashes(owner,await readDurableJson<TransferRecord&{previous?:TransferRecord[]}>('stocks:withdrawal:base:v1:'+owner))
 }
