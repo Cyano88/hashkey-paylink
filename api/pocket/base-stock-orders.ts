@@ -1,3 +1,4 @@
+import {stockDisplay} from './base-stock-display.js'
 import {correlateStockChallenge} from './base-stock-reconciliation.js'
 import type {Request,Response} from 'express'
 import {randomUUID} from 'node:crypto'
@@ -61,6 +62,13 @@ export function stockOrders(controls:Controls){
       if(row?.ownerId===owner&&row.action==='wallet.base-stock'&&row.idempotencyKey===key){
         const state=row.status==='not_submitted'?'not-submitted':
           ['submitted','completed','failed'].includes(row.status)?row.status:'pending'
+        const m=stockDisplay(row)
+        if(m?.network==='base'&&/^[1-9]\d{0,35}$/.test(m.filledStockUnits)&&['buy','sell'].includes(m.side)&&
+           /^[1-9]\d{0,35}$/.test(m.settledUsdcUnits)&&/^(0|[1-9]\d{0,35})$/.test(m.platformFeeUsdcUnits)&&
+           /^0x[0-9a-f]{64}$/i.test(m.txHash)&&/^\d{13}$/.test(m.settledAt)){
+          return res.json({orderId:id,state,...(state==='submitted'?{execution:'filled'}:{}),receipt:{side:m.side,symbol:m.symbol,filledStockUnits:m.filledStockUnits,settledUsdcUnits:m.settledUsdcUnits,
+            platformFeeUsdcUnits:m.platformFeeUsdcUnits,txHash:m.txHash,settledAt:m.settledAt}})
+        }
         return res.json({orderId:id,state})
       }
     }

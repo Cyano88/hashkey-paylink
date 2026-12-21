@@ -1,7 +1,8 @@
+import {EVM_PLATFORM_TREASURY} from '../../src/lib/platformFees.js'
 import {createPublicClient,http} from 'viem'
 import {base} from 'viem/chains'
 import {commitBaseStockCheck,type StockReview,type CirclePocketActionRecord} from '../circle-pocket-action-journal.js'
-import {baseStockOperation,checkBasePurchase,checkBaseSale} from './base-stock-sale-proof.js'
+import {includedStockFill,baseStockOperation,checkBasePurchase,checkBaseSale} from './base-stock-sale-proof.js'
 import {baseStocks} from './base-stock-assets.js'
 
 type Reader=Parameters<typeof checkBaseSale>[1]
@@ -33,12 +34,14 @@ export async function reconcileBaseStock(row:CirclePocketActionRecord,deps:{wrap
    return commit(row,{filledStockUnits:fill.received,settledUsdcUnits:m.inputUnits,settledAt:fill.settledAt,platformFeeUsdcUnits:fill.fee},now)
  }
  const common={wallet:m.walletAddress,stock:m.stockAddress,txHash:m.txHash,userOpHash:m.userOpHash,inputUnits:m.inputUnits}
+ let observation:Awaited<ReturnType<typeof includedStockFill>>|null
+ const observe=(x:typeof observation)=>{observation=x}
  const fill=m.side==='buy'
-   ?await checkBasePurchase({...common,minimumStockUnits:m.minimumOutputUnits,feeTreasury:m.feeTreasury},reader)
-   :await checkBaseSale({...common,minimumUsdcUnits:m.minimumOutputUnits},reader)
+   ?await checkBasePurchase({...common,minimumStockUnits:m.minimumOutputUnits,feeTreasury:m.feeTreasury},reader,observe)
+   :await checkBaseSale({...common,minimumUsdcUnits:m.minimumOutputUnits},reader,observe)
  const commit=deps.commit??commitBaseStockCheck
  if(fill.state==='unverified'||!fill.settledAt){
-   return commit(row,null,now)
+   return commit(row,null,now,observation)
  }
  return commit(row,{filledStockUnits:fill.filledStockUnits,settledUsdcUnits:fill.settledUsdcUnits,settledAt:fill.settledAt,
    platformFeeUsdcUnits:fill.side==='buy'?fill.platformFeeUsdcUnits:'0'},now)
@@ -58,5 +61,11 @@ export async function correlateStockChallenge(saved:StockReview,userToken:string
  if(receipt.transactionHash.toLowerCase()!==result.txHash.toLowerCase())return {state:'pending'} as const
  const userOpHash=baseStockOperation(receipt,saved.expected.taker)
  if(!userOpHash)return {state:'pending'} as const
- return {state:'submitted',txHash:result.txHash,userOpHash} as const
+ const common={wallet:saved.expected.taker,txHash:result.txHash,userOpHash,inputUnits:saved.inputUnits}
+ const order=saved.side==='buy'
+   ?{...common,stock:saved.expected.toToken,minimumStockUnits:saved.expected.minimumOutputUnits,feeTreasury:EVM_PLATFORM_TREASURY}
+   :{...common,stock:saved.expected.fromToken,minimumUsdcUnits:saved.expected.minimumOutputUnits}
+ const execution=baseStocks[saved.symbol]?.address===order.stock.toLowerCase()
+   ?await includedStockFill(order,receipt,reader,8453).catch(()=>undefined):undefined
+ return {state:'submitted',txHash:result.txHash,userOpHash,execution} as const
 }

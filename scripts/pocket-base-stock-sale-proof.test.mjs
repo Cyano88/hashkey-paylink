@@ -132,3 +132,40 @@ test('Circle transaction must contain exactly one successful operation for this 
  assert.equal(baseStockOperation(receipt(start,op(),op(hex('77',32))),wallet),null)
  assert.equal(baseStockOperation(receipt(start,op(userOpHash,wallet,false)),wallet),null)
 })
+
+import {stockDisplay} from '../api/pocket/base-stock-display.ts'
+test('verified buy visible before finality without completing the journal or posting twice',async()=>{
+ const {row,store,opts}=setup(),feeTreasury=hex('55')
+ Object.assign(row.metadata,{side:'buy',feeTreasury,inputUnits:'1000000',minimumOutputUnits:'702397'})
+ store.actions.s=structuredClone(row)
+ opts.reader.getTransactionReceipt=async()=>receipt(start,move(stock,pool,wallet,709111n),move(usdc,wallet,pool,997000n),move(usdc,wallet,feeTreasury,3000n),op())
+ const block=opts.reader.getBlock
+ opts.reader.getBlock=async q=>q.blockTag?{number:99n}:block(q)
+ assert.equal(stockDisplay(row),undefined)
+ assert.equal(await reconcileBaseStock(row,opts),'unchanged')
+ const first=structuredClone(store.actions.s)
+ assert.equal(first.status,'submitted')
+ assert.equal(first.metadata.settledAt,undefined)
+ assert.equal(stockDisplay(first).filledStockUnits,'709111')
+ assert.equal(stockDisplay(first).settledUsdcUnits,'1000000')
+ assert.equal(stockDisplay(first).platformFeeUsdcUnits,'3000')
+ opts.reader.getBlock=block
+ opts.now+=31000
+ assert.equal(await reconcileBaseStock(first,opts),'reconciled')
+ assert.equal(store.actions.s.status,'completed')
+ assert.equal(stockDisplay(store.actions.s).filledStockUnits,'709111')
+ assert.equal(await reconcileBaseStock(first,opts),'unchanged')
+})
+test('sale shown after inclusion, withdrawn from display on conflicting block',async()=>{
+ const {row,store,opts}=setup()
+ opts.reader.getBlock=async q=>q.blockTag?{number:99n}:{number:100n,hash:blockHash,timestamp:1700000000n}
+ await reconcileBaseStock(row,opts)
+ const first=structuredClone(store.actions.s)
+ assert.equal(stockDisplay(first).side,'sell')
+ assert.equal(first.metadata.cashReturnStatus,undefined)
+ opts.now+=31000
+ opts.reader.getBlock=async()=>({number:100n,hash:'0x'+'af'.repeat(32),timestamp:1700000000n})
+ await reconcileBaseStock(first,opts)
+ assert.equal(stockDisplay(store.actions.s),undefined)
+ assert.equal(store.actions.s.status,'submitted')
+})

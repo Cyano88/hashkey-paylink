@@ -8,6 +8,7 @@ const incomingHash = `0x${'1'.repeat(64)}`
 const outgoingHash = `0x${'2'.repeat(64)}`
 const internalHash = `0x${'3'.repeat(64)}`
 const requestHash = `0x${'4'.repeat(64)}`
+const tradeHash='0x'+'8'.repeat(64)
 const bridgeHash = `0x${'5'.repeat(64)}`
 const oldHash = `0x${'6'.repeat(64)}`
 const acceptedHash = `0x${'7'.repeat(64)}`
@@ -37,12 +38,14 @@ const result = await runPocketMoneyPushWorker({
     row({ txHash: outgoingHash, direction: 'out', recipient: '0xrecipient' }),
     row({ txHash: internalHash, direction: 'out', recipient: '0xownwallet' }),
     row({ txHash: requestHash, direction: 'out', recipient: '0xrequester' }),
+    row({txHash:tradeHash,direction:'out',amount:'0.997',recipient:'pool'}),
+    row({txHash:tradeHash,eventId:'trade-fee',direction:'out',amount:'0.003',recipient:'treasury'}),
     row({ txHash: bridgeHash, direction: 'out', recipient: '0xbridge' }),
     row({ txHash: oldHash, direction: 'in', payer: '0xold', ts: now - 11 * 60_000 }),
     row({ txHash: acceptedHash, direction: 'out', recipient: '0xrequester', amount: '3' }),
   ],
   readWallets: async () => [{ network: 'base', walletAddress: '0xownwallet' }],
-  listActions: async () => [{ action: 'wallet.bridge', resourceId: bridgeHash, metadata: {}, ownerId: 'owner-1' }],
+  listActions: async () => [{action:'wallet.base-stock',ownerId:'owner-1',status:'completed',metadata:{network:'base',txHash:tradeHash,settledAt:String(now-31000),symbol:'NVDAc',side:'buy',filledStockUnits:'714398'}},{ action: 'wallet.bridge', resourceId: bridgeHash, metadata: {}, ownerId: 'owner-1' }],
   listRequests: async () => [
     { id: 'paid-request', status: 'paid', transactionHash: requestHash },
     { id: 'accepted-request', status: 'accepted', recipientId: 'owner-1', senderId: 'requester-1', senderAddress: '0xrequester', amount: '3', updatedAt: now - 32_000 },
@@ -51,14 +54,14 @@ const result = await runPocketMoneyPushWorker({
     paidRequests.push({ ownerId, requestId, txHash })
     return { id: requestId, senderId: 'requester-1', recipientId: ownerId, amount: '3' }
   },
-  sendPush: async (ownerId, eventId, input) => { pushes.push({ ownerId, eventId, input }) },
+  sendPush: async (ownerId, eventId, input) => { pushes.push({ ownerId, eventId, input });return true },
   now: () => now,
 })
 
-assert.deepEqual(result, { ok: true, owners: 1, notifications: 4, errors: 0 })
+assert.deepEqual(result, { ok: true, owners: 1, notifications: 5, errors: 0 })
 assert.deepEqual(paidRequests, [{ ownerId: 'owner-1', requestId: 'accepted-request', txHash: acceptedHash }])
-assert.equal(pushes.length, 4)
-assert.deepEqual(pushes.map(item => item.input.title).sort(), ['Request paid', 'Request paid', 'USDC received', 'USDC sent'])
+assert.equal(pushes.length, 5)
+assert.deepEqual(pushes.map(item => item.input.title).sort(), ['Request paid', 'Request paid', 'Stock purchased', 'USDC received', 'USDC sent'])
 assert.ok(pushes.every(item => item.input.path.startsWith('/activity')))
 assert.ok(pushes.every(item => item.input.tag.startsWith('pocket-')))
 assert.ok(pushes.some(item => item.eventId.includes(incomingHash)))

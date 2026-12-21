@@ -84,27 +84,51 @@ type ReceiptReader={
  getTransactionReceipt(input:{hash:`0x${string}`}):Promise<TransactionReceipt>
  getBlock(input:{blockTag:'finalized'}|{blockNumber:bigint}):Promise<{number:bigint|null;hash:string|null;timestamp?:bigint}>
 }
-async function canonical(sale:StoredSale|StoredPurchase,client:ReceiptReader){
+// For displaying a fill only. Settlement still requires the finalized head below.
+export async function includedStockFill(sale:StoredSale|StoredPurchase,receipt:TransactionReceipt,client:ReceiptReader,chainId:number){
+ return readExecution(inspectFill(sale,receipt,chainId),receipt,client)
+}
+async function readExecution(proof:ReturnType<typeof inspectFill>,receipt:TransactionReceipt,client:ReceiptReader){
+ if(proof.state==='unverified')return
+ const block=await client.getBlock({blockNumber:receipt.blockNumber})
+ if(block.number!==receipt.blockNumber||!block.hash||block.hash!==receipt.blockHash||!block.timestamp)return
+ const executedAt=String(block.timestamp*1000n)
+ if(!/^\d{13}$/.test(executedAt))return
+ return {executedAt,executionBlock:block.hash,executionStock:proof.filledStockUnits,executionUsdc:proof.settledUsdcUnits,
+   executionFee:proof.side==='buy'?proof.platformFeeUsdcUnits:'0'}
+}
+type ObserveFill=(execution:Awaited<ReturnType<typeof includedStockFill>>|null)=>void
+async function canonical(sale:StoredSale|StoredPurchase,client:ReceiptReader,observe?:ObserveFill){
  try{
   if(!/^0x[0-9a-f]{64}$/i.test(sale.txHash)||await client.getChainId()!==8453)return pending
   const receipt=await client.getTransactionReceipt({hash:sale.txHash as `0x${string}`})
   const proof=inspectFill(sale,receipt,8453)
-  if(proof.state==='unverified')return pending
+  if(proof.state==='unverified'){observe?.(null);return pending}
+  let included
+  if(observe){
+    included=await readExecution(proof,receipt,client)
+    observe(included??null)
+    if(!included)return pending
+  }
   const head=await client.getBlock({blockTag:'finalized'})
   if(head.number===null||receipt.blockNumber>head.number)return pending
+  if(included)return {...proof,settledAt:included.executedAt}
   const block=await client.getBlock({blockNumber:receipt.blockNumber})
   if(block.number!==receipt.blockNumber||!block.hash||block.hash!==receipt.blockHash)return pending
   const settledAt=block.timestamp&&block.timestamp>0n?String(block.timestamp*1000n):undefined
   return settledAt&&settledAt.length<=14?{...proof,settledAt}:pending
- }catch{return pending}
+ }catch(error){
+  if((error as {name?:string})?.name==='TransactionReceiptNotFoundError')observe?.(null)
+  return pending
+ }
 }
 
-export async function checkBaseSale(sale:StoredSale,client:ReceiptReader){
- const proof=await canonical(sale,client)
+export async function checkBaseSale(sale:StoredSale,client:ReceiptReader,observe?:ObserveFill){
+ const proof=await canonical(sale,client,observe)
  return proof.state==='base-proceeds-verified'?proof:pending
 }
-export async function checkBasePurchase(order:StoredPurchase,client:ReceiptReader){
- const proof=await canonical(order,client)
+export async function checkBasePurchase(order:StoredPurchase,client:ReceiptReader,observe?:ObserveFill){
+ const proof=await canonical(order,client,observe)
  return proof.state==='base-purchase-verified'?proof:pending
 }
 

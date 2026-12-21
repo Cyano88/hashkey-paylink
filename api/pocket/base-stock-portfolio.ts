@@ -1,3 +1,4 @@
+import {stockDisplay} from './base-stock-display.js'
 import {salesEnabled,walletBuysEnabled} from './base-stock-execution.js'
 import type {Request,Response} from 'express'
 import {coinbaseHoldings,coinbaseStockUnits,ratios} from './coinbase-stock-holdings.js'
@@ -62,7 +63,7 @@ async function portfolioLink(owner:string,d:typeof defaults){
   return link
 }
 
-// Settled trades only. Share equivalents use the same current corporate-action metadata as Holdings.
+// Display verified fills while final settlement runs. Share equivalents use the same current corporate-action metadata as Holdings.
 export async function baseTradeActivity(owner:string,deps:Partial<typeof defaults>={}){
   const d={...defaults,...deps}
   const link=await portfolioLink(owner,d)
@@ -72,8 +73,8 @@ export async function baseTradeActivity(owner:string,deps:Partial<typeof default
   const seen=new Set<string>()
   const trades:{symbol:string;side:string;amount:string;at:number;quantity:string;fee:string|null;txHash:string;shares:string|null}[]=[]
   for(const row of rows){
-    const m=row.metadata
-    if(row.ownerId!==owner||row.action!==action||row.status!=='completed'||m?.network!=='base'||
+    const m=stockDisplay(row)
+    if(row.ownerId!==owner||row.action!==action||m?.network!=='base'||
       m.walletId!==link.circleWalletId||m.walletAddress?.toLowerCase()!==wallet||
       !assets.some(asset=>asset.symbol===m.symbol&&asset.address===m.stockAddress?.toLowerCase())||
       !['buy','sell'].includes(m.side)||!/^0x[a-f0-9]{64}$/i.test(m.txHash)||
@@ -120,7 +121,7 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
   const journal=d.actions(owner,500,action,!holdings.length).catch(()=>null)
   const recoverable=(rows:Awaited<typeof journal>)=>(rows??[]).flatMap(row=>{
     const m=row.metadata
-    if(row.ownerId!==owner||row.action!==action||!['started','submitted'].includes(row.status)||
+    if(stockDisplay(row)||row.ownerId!==owner||row.action!==action||!['started','submitted'].includes(row.status)||
        m?.network!=='base'||(m.side!=='sell'&&(m.side!=='buy'||m.funding==='gateway-stock'))||m.walletId!==link.circleWalletId||
        m.walletAddress?.toLowerCase()!==wallet||
        !assets.some(a=>a.symbol===m.symbol&&a.address===m.stockAddress?.toLowerCase())||

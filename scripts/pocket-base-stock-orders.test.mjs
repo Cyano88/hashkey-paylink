@@ -193,6 +193,22 @@ test('wallet purchase is one execution without a Gateway transfer',async()=>{
  assert.equal((await run(confirm(id))).state,'trade-approval')
  assert.equal(issued,1)
  assert.equal(store.stockReviews[id].stage,'trade-approval')
+ assert.equal((await run({...confirm(id),action:'check'})).state,'submitted')
+ const record=Object.values(store.actions)[0]
+ const receipt={side:'buy',symbol:'NVDAc',filledStockUnits:'99',settledUsdcUnits:'100',platformFeeUsdcUnits:'0',txHash:record.metadata.txHash,settledAt:String(Date.now())}
+ Object.assign(record.metadata,receipt)
+ const status={action:'status',orderId:id}
+ assert.equal((await run(status)).receipt,undefined)
+ Object.assign(record.metadata,{executionBlock:'0x'+'aa'.repeat(32),executedAt:receipt.settledAt,
+   executionStock:'99',executionUsdc:'100',executionFee:'0',minimumOutputUnits:'98'})
+ const filled=await run(status)
+ assert.equal(filled.state,'submitted')
+ assert.equal(filled.execution,'filled')
+ assert.deepEqual(filled.receipt,receipt)
+ assert.equal((await run(status,{owner:'mallory'})).receipt,undefined)
+ record.status='completed'
+ assert.deepEqual((await run(status)).receipt,receipt)
+ assert.equal((await run(status,{owner:'mallory'})).receipt,undefined)
 })
 test('buy batch spends gross once and clears exact allowance',async()=>{
  const wallet='0x'+'1'.repeat(40)

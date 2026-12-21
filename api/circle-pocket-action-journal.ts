@@ -350,13 +350,14 @@ export async function findCirclePocketAction(ownerId: string, idempotencyKey: st
 }
 
 // The proof was read outside the journal lock. Recheck the full snapshot before committing it.
+type StockExecution={executedAt:string;executionBlock:string;executionStock:string;executionUsdc:string;executionFee:string}
 export async function commitBaseStockCheck(snapshot:CirclePocketActionRecord,fill:null|{
   filledStockUnits:string;settledUsdcUnits:string;settledAt:string;platformFeeUsdcUnits:string
-},now:number):Promise<'unchanged'|'reconciled'|'review'>{
- return mutateActionStore(store=>applyBaseStockCheck(store,snapshot,fill,now))
+},now:number,observation?:StockExecution|null):Promise<'unchanged'|'reconciled'|'review'>{
+ return mutateActionStore(store=>applyBaseStockCheck(store,snapshot,fill,now,observation))
 }
 export function applyBaseStockCheck(store:ActionStore,snapshot:CirclePocketActionRecord,
- fill:Parameters<typeof commitBaseStockCheck>[1],now:number):'unchanged'|'reconciled'|'review'{
+ fill:Parameters<typeof commitBaseStockCheck>[1],now:number,observation?:StockExecution|null):'unchanged'|'reconciled'|'review'{
    const current=store.actions[snapshot.id],m=current?.metadata
    if(!current||current.action!=='wallet.base-stock'||current.status!=='submitted'||!m||
       current.updatedAt!==snapshot.updatedAt||current.ownerId!==snapshot.ownerId||
@@ -364,12 +365,18 @@ export function applyBaseStockCheck(store:ActionStore,snapshot:CirclePocketActio
       Object.keys(m).length!==Object.keys(snapshot.metadata).length||
       Object.keys(m).some(key=>m[key]!==snapshot.metadata?.[key]))return 'unchanged'
    const attempts=Math.min(10,Number(m.stockChecks||0)+1)
-   const duplicate=fill&&Object.values(store.actions).some(other=>other.id!==current.id&&
+   const duplicate=(fill||observation)&&Object.values(store.actions).some(other=>other.id!==current.id&&
      other.action===current.action&&other.status==='completed'&&
      (m.funding==='gateway-stock'
        ? other.metadata?.cashOrderId?.toLowerCase()===m.cashOrderId.toLowerCase()
        : other.metadata?.userOpHash?.toLowerCase()===m.userOpHash.toLowerCase()))
    if(!fill||duplicate){
+     if(observation===null||duplicate){
+       for(const k of ['executionBlock','executedAt','executionStock','executionUsdc','executionFee'])delete m[k]
+     }else if(observation){
+       const {executionBlock,executedAt,executionStock,executionUsdc,executionFee}=observation
+       Object.assign(m,{executionBlock,executedAt,executionStock,executionUsdc,executionFee})
+     }
      current.metadata={...m,stockChecks:String(attempts),nextStockCheck:String(now+Math.min(1800000,30000*2**(attempts-1)))}
      current.updatedAt=now
      return duplicate||attempts>=6?'review':'unchanged'
@@ -391,7 +398,7 @@ export type StockReview = {
  display:Record<string,string>; review:unknown; permitChallengeId?:string; executionChallengeId?:string
  stage:'review'|'issuing-permit'|'permit-approval'|'issuing-execution'|'trade-approval'
 }
-type StockEvent={kind:'correlate';challengeId:string;proof:{state:'not-submitted'}|{state:'submitted';txHash:string;userOpHash:string}}|{kind:'save';review:StockReview}|{kind:'cancel'|'permit'|'execution'}|
+type StockEvent={kind:'correlate';challengeId:string;proof:{state:'not-submitted'}|{state:'submitted';txHash:string;userOpHash:string;execution?:StockExecution}}|{kind:'save';review:StockReview}|{kind:'cancel'|'permit'|'execution'}|
  {kind:'permit-approval'|'trade-approval';challengeId:string}
 type ReviewStore=ActionStore & {stockReviews?:Record<string,StockReview>}
 
@@ -420,6 +427,12 @@ export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:S
      if(![proof.txHash,proof.userOpHash].every(h=>/^0x[0-9a-f]{64}$/i.test(h)))return false
      record.metadata.txHash=proof.txHash
      record.metadata.userOpHash=proof.userOpHash
+     const x=proof.execution
+     if(x&&!Object.values(store.actions).some(other=>other.id!==record.id&&other.action===record.action&&
+        other.metadata?.userOpHash?.toLowerCase()===proof.userOpHash.toLowerCase())){
+       const {executedAt,executionBlock,executionStock,executionUsdc,executionFee}=x
+       Object.assign(record.metadata,{executedAt,executionBlock,executionStock,executionUsdc,executionFee})
+     }
      record.status='submitted'
    }else record.status='not_submitted'
    record.updatedAt=now

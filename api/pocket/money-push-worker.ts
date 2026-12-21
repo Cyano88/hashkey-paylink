@@ -1,3 +1,4 @@
+import {stockDisplay} from './base-stock-display.js'
 import {gatewayCashNotice} from './gateway-cash-notification.js'
 import {localCurrencyProfileRepository} from '../local-currency-profile.js'
 import {readPocketPaycrestQuote} from './fx-quote.js'
@@ -54,6 +55,11 @@ type Dependencies = {
 function actionHashes(records: Awaited<ReturnType<typeof listCirclePocketActions>>) {
   const hashes = new Set<string>()
   for (const record of records) {
+    if(record.action==='wallet.base-stock'){
+      const hash=record.metadata?.txHash
+      if(record.metadata?.network==='base'&&hash&&/^0x[0-9a-f]{64}$/i.test(hash))hashes.add(hash.toLowerCase())
+      continue
+    }
     if (record.action !== 'wallet.bsc-bridge' && record.action !== 'wallet.bridge' && record.action !== 'wallet.usdt-bridge' && record.action !== 'wallet.xlayer-bridge' && record.action !== 'wallet.swap' && record.action !== 'wallet.native-swap' && record.action !== 'wallet.bsc-swap' && record.action !== 'wallet.cash-conversion' && record.action !== 'bank-withdraw.route' && record.action !== 'gift.sent' && record.action !== 'gift.received') continue
     const candidates = [record.resourceId, record.metadata?.txHash, record.metadata?.destinationTxHash, record.metadata?.refundTxHash]
     candidates.forEach(value => { if (value) hashes.add(String(value).toLowerCase()) })
@@ -149,6 +155,22 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const currentActions = await dependencies.listActions(ownerId, 500)
       notificationContext = await dependencies.readContext(ownerId)
       for (const hash of actionHashes(currentActions)) ignoredHashes.add(hash)
+      const stockEvents=new Set<string>()
+      for(const row of currentActions){
+        if(row.ownerId!==ownerId||row.action!=='wallet.base-stock')continue
+        const m=stockDisplay(row)
+        if(m?.network!=='base'||!/^([A-Za-z0-9.-]{1,16})$/.test(m.symbol)||!['buy','sell'].includes(m.side)||
+           !/^0x[0-9a-f]{64}$/i.test(m.txHash)||!/^\d{1,13}$/.test(m.settledAt)||
+           Number(m.settledAt)<cutoff||Number(m.settledAt)>dependencies.now()||
+           !/^[1-9]\d{0,35}$/.test(m.filledStockUnits))continue
+        const eventId='base-stock:'+m.txHash.toLowerCase()
+        if(stockEvents.has(eventId))continue
+        stockEvents.add(eventId)
+        const buy=m.side==='buy'
+        if(await dependencies.sendPush(ownerId,eventId,{title:buy?'Stock purchased':'Stock sold',
+          body:buy?m.symbol+' added to your portfolio.':m.symbol+' sold. USDC added to your stock balance.',
+          path:'/activity',tag:'pocket-'+eventId}))notifications++
+      }
       // Provider records own payment wording. Suppress the debit, fee logs,
       // refund deposit and every attached funding leg even before delivery.
       for (const row of notificationContext) {
