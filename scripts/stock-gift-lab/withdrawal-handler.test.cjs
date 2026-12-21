@@ -7,7 +7,7 @@ test('review, revalidation, single issue, cancellation and owner isolation',asyn
  'render-durable-store':'export const readDurableJson=async k=>fixture.db[k],mutateDurableJson=async(k,fn)=>fixture.db[k]=fn(fixture.db[k])',
  'payment-security':'export const consumePocketPaymentApproval=async t=>t==="approved"',
  'payment-network-fees':'export const readNativeUsdcRate=async()=>200000000000n,nativeFeeToUsdcUnits=(n,r)=>{if(n!=="0.000001"||r!==200000000000n)throw Error();return fixture.cost??2000n}',
- 'circle-solana-email':'export const ownedBatchEstimator=async()=>async()=> "0.000001",prepareCircleGasStationBatch=async()=>({gas:"0.000001",issue:async({idempotencyKey})=>{fixture.issued.push(idempotencyKey);if(fixture.failure)throw fixture.failure;return {challengeId:"challenge"}}}),readCircleEvmChallenge=async()=>({status:"failed",notSubmitted:true})'
+ 'circle-solana-email':'export const ownedBatchEstimator=async()=>async()=> "0.000001",prepareCircleGasStationBatch=async()=>({gas:"0.000001",issue:async({idempotencyKey})=>{fixture.issued.push(idempotencyKey);if(fixture.failure)throw fixture.failure;return {challengeId:"challenge"}}}),readCircleEvmChallenge=async()=>fixture.proof||({status:"failed",notSubmitted:true})'
  }
  const result=await es.build({entryPoints:['api/pocket/base-stock-withdrawal.ts'],platform:'node',bundle:true,write:false,format:'cjs',packages:'external',plugins:[{name:'fixture',setup(b){
  b.onResolve({filter:/.*/},a=>{const k=a.path.split('/').at(-1).replace(/\.js$/,'');if(Object.hasOwn(mocks,k))return {path:k,namespace:'fixture'}})
@@ -30,7 +30,25 @@ test('review, revalidation, single issue, cancellation and owner isolation',asyn
  fixture.recipient=body.address
  await Promise.all([run(confirm),run(confirm)])
  assert.deepEqual(fixture.issued,[review.id])
- assert.equal((await run({...confirm,action:'check'})).state,'failed')
+ fixture.proof={status:'awaiting_approval'}
+ const checkOld=()=>run({...confirm,action:'check'})
+ assert.equal((await checkOld()).awaitingApproval,true)
+ const otherAddress=await run({...body,pocketId:undefined,address:'0x'+'3'.repeat(40),userToken:'session'}).catch(()=>null)
+ assert.equal(otherAddress.state,'insufficient-usdc')
+ fixture.available=2000n
+ const different=await run({...body,pocketId:undefined,address:'0x'+'3'.repeat(40),shareUnits:'50',max:false,userToken:'session'})
+ assert.equal(different.state,'review')
+ assert.equal(different.fee,'2000')
+ assert.notEqual(different.id,review.id)
+ assert.equal((await run({...body,shareUnits:'50',max:false})).state,'review')
+ assert.equal((await run(body)).id,review.id)
+ fixture.proof={status:'pending'}
+ assert.equal((await checkOld()).awaitingApproval,undefined)
+ assert.equal((await checkOld()).state,'approval')
+ fixture.proof=undefined
+ fixture.available=0n
+ assert.equal((await checkOld()).state,'failed')
+ assert.equal((await run({...confirm,action:'check',id:different.id})).state,'review')
  assert.equal((await run(confirm)).state,'failed')
  assert.deepEqual(fixture.issued,[review.id])
  assert.ok(!JSON.stringify(fixture.db).includes('session'))

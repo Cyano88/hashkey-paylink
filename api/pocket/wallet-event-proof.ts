@@ -30,6 +30,12 @@ export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,
  if(!receipt||receipt.transactionHash?.toLowerCase()!==hash.toLowerCase()||receipt.status!=='0x1'||!receipt.blockNumber||!head?.number||BigInt(head.number)<BigInt(receipt.blockNumber))throw Error('Wallet event confirmation pending.')
  const block=await rpc('eth_getBlockByNumber',[receipt.blockNumber,false]) as any
  if(!block?.hash||block.hash.toLowerCase()!==receipt.blockHash?.toLowerCase())throw Error('Wallet event block changed.')
+ if(link.chain==='base'&&event.inbound&&Array.isArray(receipt.logs)){
+  const {incomingStocks,queueStockReceipt}=await import('./base-stock-received.js')
+  for(const asset of incomingStocks(link.circleWalletAddress,hash,block.hash,receipt.logs)){
+   await queueStockReceipt(link.circleWalletAddress,asset,hash,event.receivedAt)
+  }
+ }
  const rows=await evmActivity(link.chain,link.circleWalletAddress,signal,d.read,{from:BigInt(receipt.blockNumber),to:BigInt(receipt.blockNumber)})
  return rows.filter(row=>row.txHash?.toLowerCase()===hash.toLowerCase())
 }

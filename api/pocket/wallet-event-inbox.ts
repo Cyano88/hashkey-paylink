@@ -7,7 +7,7 @@ import {verifyWalletEvent} from './wallet-event-proof.js'
 import {queueWalletEventPushes} from './wallet-event-push.js'
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
 const chains=new Set(['BASE','ARB','ARC','SOL','ETH','MATIC','POLYGON'])
-export type WalletEvent={walletId:string;transactionId:string;blockchain:string;receivedAt:number;nextAt:number;attempts:number;state?:'CONFIRMED'|'COMPLETE';done?:boolean}
+export type WalletEvent={inbound?:boolean;walletId:string;transactionId:string;blockchain:string;receivedAt:number;nextAt:number;attempts:number;state?:'CONFIRMED'|'COMPLETE';done?:boolean}
 const prefix='pocket:wallet-event:v1:'
 export function walletEventKey(e:Pick<WalletEvent,'walletId'|'transactionId'>){return prefix+createHash('sha256').update(e.walletId+':'+e.transactionId).digest('hex')}
 export function mergeWalletEvent(old:WalletEvent|null|undefined, event:WalletEvent):WalletEvent {
@@ -30,7 +30,7 @@ export function createWalletEventWebhook(d:{key(id:string):Promise<KeyObject>;sa
    if(!n||!uuid.test(n.id||'')||!uuid.test(n.walletId||'')||!chains.has(n.blockchain))return res.status(400).json({ok:false})
    if(!['CONFIRMED','COMPLETE'].includes(n.state))return res.status(200).json({ok:true})
    const now=(d.now||Date.now)()
-   await d.save({walletId:n.walletId,transactionId:n.id,blockchain:n.blockchain,receivedAt:now,nextAt:now,attempts:0,state:n.state})
+   await d.save({...(body.notificationType==='transactions.inbound'?{inbound:true}:{}),walletId:n.walletId,transactionId:n.id,blockchain:n.blockchain,receivedAt:now,nextAt:now,attempts:0,state:n.state})
    return res.status(200).json({ok:true})
   }catch{return res.status(503).json({ok:false})}
  }
@@ -68,6 +68,8 @@ export async function drainWalletEvents(){
     console.warn('[wallet-events] verification pending')
    }
   }
+  const {drainStockReceipts}=await import('./base-stock-received.js')
+  await drainStockReceipts()
  })}finally{running=false}
 }
 

@@ -20,6 +20,19 @@ type Draft={symbol:string;address:string;pocketId?:string;shareUnits:string;max:
 type Plan=Draft&{sender:Address;walletId:string;asset:Address;raw:string;ratio:string}
 type Quoted=Plan&{fee:string;feeRecipient?:Address}
 type RecordState=Quoted&{id:string;owner:string;expires:number;stage:'review'|'issuing'|'approval'|'sent'|'failed';challenge?:string;hash?:string}
+// Legacy rows are single records. Keep unresolved siblings under the same atomic owner lock.
+type Journal=RecordState&{previous?:RecordState[]}
+function records(j?:Journal):RecordState[]{
+ if(!j)return []
+ const {previous=[],...latest}=j
+ return [latest,...previous]
+}
+function samePayment(r:RecordState,d:Draft){
+ return (r.stage==='issuing'||r.stage==='approval')&&sameDraft(r,d)
+}
+function sameDraft(r:RecordState,d:Draft){
+ return r.symbol===d.symbol&&r.address.toLowerCase()===d.address.toLowerCase()&&r.shareUnits===d.shareUnits
+}
 function check(v:unknown):asserts v {if(!v)throw Error('Withdrawal unavailable')}
 export function withdrawalPlan(d:Draft,sender:Address,walletId:string,balance:bigint,ratio:bigint):Plan{
  check(typeof d.symbol==='string'&&Object.hasOwn(baseStocks,d.symbol)&&typeof d.max==='boolean'&&typeof d.shareUnits==='string'&&/^[1-9]\d{0,25}$/.test(d.shareUnits))
@@ -132,22 +145,40 @@ export default async function withdraw(req:Request,res:Response){
   const {readDurableJson,mutateDurableJson}=await import('../render-durable-store.js')
   const key='stocks:withdrawal:base:v1:'+owner
   const b=req.body
-  const update=(fn:(old?:RecordState)=>RecordState)=>mutateDurableJson<RecordState>(key,fn)
+  const update=async(fn:(old?:RecordState)=>RecordState)=>{
+   const journal=await mutateDurableJson<Journal>(key,current=>{
+    const rows=records(current)
+    const index=rows.findIndex(row=>row.id===b.id&&row.owner===owner)
+    check(index>=0)
+    rows[index]=fn(rows[index])
+    return {...rows[0],previous:rows.slice(1)}
+   })
+   const row=records(journal).find(row=>row.id===b.id)
+   check(row)
+   return row
+  }
   const checking=b.action==='check'
   if(!checking&&!stockWithdrawalsEnabled())return res.status(503).json({state:'unavailable'})
   if(b.action==='review'){
-   const active=await readDurableJson<RecordState>(key)
-   if(active&&['issuing','approval'].includes(active.stage))return res.json(view(active))
+   const active=records(await readDurableJson<Journal>(key)).find(row=>samePayment(row,b))
+   if(active)return res.json(view(active))
    const {plan,available}=await resolve(owner,b)
    const quoted=await quote(plan,available,b.userToken)
    if(!quoted)return res.status(409).json({state:'insufficient-usdc'})
-   const r=await update(old=>{
-    if(old&&['issuing','approval'].includes(old.stage))return old
-    return {...quoted,owner,id:randomUUID(),stage:'review',expires:Date.now()+120000}
+   const r=await mutateDurableJson<Journal>(key,old=>{
+    const rows=records(old)
+    if(old&&rows.some(row=>samePayment(row,quoted)))return old
+    const pending=rows.filter(row=>row.stage==='issuing'||row.stage==='approval')
+    const recent=rows.filter(row=>row.stage!=='issuing'&&row.stage!=='approval'&&
+      (row.stage!=='review'||(row.expires>Date.now()&&!sameDraft(row,quoted)))).slice(0,8)
+    const previous=[...pending,...recent.slice(0,Math.max(0,63-pending.length))]
+    // Bound storage without dropping any unresolved challenge.
+    check(previous.length<64)
+    return {...quoted,owner,id:randomUUID(),stage:'review',expires:Date.now()+120000,previous}
    })
-   return res.json(view(r))
+   return res.json(view(records(r).find(row=>samePayment(row,quoted))??r))
   }
-  const r=await readDurableJson<RecordState>(key)
+  const r=records(await readDurableJson<Journal>(key)).find(row=>row.id===b.id)
   if(!r||r.owner!==owner||r.id!==b.id)return res.status(404).json({state:'unavailable'})
   if(r.stage==='sent'||r.stage==='failed')return res.json(view(r))
   check(typeof b.userToken==='string'&&b.userToken.trim()&&b.userToken.length<=8000)
@@ -165,6 +196,7 @@ export default async function withdraw(req:Request,res:Response){
    if(r.stage!=='approval'||!r.challenge)return res.json(view(r))
    const {readCircleEvmChallenge}=await import('../circle-solana-email.js')
    const proof=await readCircleEvmChallenge({...session,stockCheck:true,challengeId:r.challenge})
+   if(proof.status==='awaiting_approval')return res.json({...view(r),awaitingApproval:true})
    const finish=(stage:'failed'|'sent',hash?:string)=>update(old=>{
     check(old?.id===r.id&&old.owner===owner)
     return old.stage==='approval'?{...old,stage,hash}:old
@@ -175,7 +207,16 @@ export default async function withdraw(req:Request,res:Response){
     const receipt=await rpc.getTransactionReceipt({hash:proof.txHash as Hex})
     if(receipt.transactionHash.toLowerCase()===proof.txHash.toLowerCase()&&delivered(receipt,r)){
      const block=await rpc.getBlock({blockNumber:receipt.blockNumber})
-     if(block.hash===receipt.blockHash)return res.json(view(await finish('sent',receipt.transactionHash)))
+     if(block.hash===receipt.blockHash){
+      const sent=await finish('sent',receipt.transactionHash)
+      if(sent.stage==='sent'){
+       try{
+        const {queueStockReceipt}=await import('./base-stock-received.js')
+        await queueStockReceipt(sent.address,sent.asset,receipt.transactionHash,Date.now())
+       }catch{console.warn('[stock-withdrawal] receipt notification deferred to wallet event')}
+      }
+      return res.json(view(sent))
+     }
     }
    }
    return res.json(view(r))
