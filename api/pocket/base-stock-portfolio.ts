@@ -1,4 +1,4 @@
-import {stockWithdrawalsEnabled} from './base-stock-withdrawal.js'
+import {stockWithdrawalsEnabled,readSentActivity} from './base-stock-withdrawal.js'
 import {filledShares} from './base-stock-display.js'
 import {stockDisplay} from './base-stock-display.js'
 import {salesEnabled,walletBuysEnabled} from './base-stock-execution.js'
@@ -66,7 +66,7 @@ async function portfolioLink(owner:string,d:typeof defaults){
 }
 
 // Display verified fills while final settlement runs. Share equivalents use the same current corporate-action metadata as Holdings.
-export async function baseTradeActivity(owner:string,deps:Partial<typeof defaults>={}){
+export async function baseTradeActivity(owner:string,deps:Partial<typeof defaults>={},includeTransfers=false){
   const d={...defaults,...deps}
   const link=await portfolioLink(owner,d)
   if(!link)return {trades:[]}
@@ -100,7 +100,7 @@ export async function baseTradeActivity(owner:string,deps:Partial<typeof default
       if(units>0n)trade.shares=formatUnits(units,asset.decimals)
     }
   }
-  return {trades:trades.sort((a,b)=>b.at-a.at)}
+  return {trades:trades.sort((a,b)=>b.at-a.at),...(includeTransfers?{transfers:await readSentActivity(owner,wallet,link.circleWalletId)}:{})}
 }
 
 export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaults>={},summary=false){
@@ -162,7 +162,7 @@ export default async function handler(req:Request,res:Response){
   res.setHeader('Cache-Control','private, no-store')
   try{
     const {userId}=await verifiedPrivyUser(req)
-    if(req.query?.view==='activity')return res.json(await baseTradeActivity(userId))
+    if(req.query?.view==='activity')return res.json(await baseTradeActivity(userId,{},true))
     const summary=req.query?.view==='balance'
     const portfolio=await baseStockPortfolio(userId,{},summary)
     if(summary)return res.json(portfolio)

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {createPublicClient,http,isAddress,zeroAddress,parseAbi,encodeFunctionData,decodeEventLog,erc20Abi,toEventSelector,type Address,type Hex,type TransactionReceipt} from 'viem'
+import {formatUnits,createPublicClient,http,isAddress,zeroAddress,parseAbi,encodeFunctionData,decodeEventLog,erc20Abi,toEventSelector,type Address,type Hex,type TransactionReceipt} from 'viem'
 import {base} from 'viem/chains'
 import type {Request,Response} from 'express'
 import {baseStocks} from './base-stock-assets.js'
@@ -19,12 +19,13 @@ const transfer=toEventSelector('Transfer(address,address,uint256)')
 type Draft={symbol:string;address:string;pocketId?:string;shareUnits:string;max:boolean}
 type Plan=Draft&{sender:Address;walletId:string;asset:Address;raw:string;ratio:string}
 type Quoted=Plan&{fee:string;feeRecipient?:Address}
-type RecordState=Quoted&{id:string;owner:string;expires:number;stage:'review'|'issuing'|'approval'|'sent'|'failed';challenge?:string;hash?:string}
+type RecordState=Quoted&{id:string;owner:string;expires:number;stage:'review'|'issuing'|'approval'|'sent'|'failed';challenge?:string;hash?:string;sentAt?:number}
 // Legacy rows are single records. Keep unresolved siblings under the same atomic owner lock.
-type Journal=RecordState&{previous?:RecordState[]}
+type SentRecord=Pick<RecordState,'stage'|'owner'|'sender'|'walletId'|'symbol'|'asset'|'address'|'pocketId'|'shareUnits'|'fee'|'hash'|'sentAt'|'expires'>
+type Journal=RecordState&{previous?:RecordState[];archive?:SentRecord[]}
 function records(j?:Journal):RecordState[]{
  if(!j)return []
- const {previous=[],...latest}=j
+ const {previous=[],archive:_,...latest}=j
  return [latest,...previous]
 }
 function samePayment(r:RecordState,d:Draft){
@@ -151,7 +152,7 @@ export default async function withdraw(req:Request,res:Response){
     const index=rows.findIndex(row=>row.id===b.id&&row.owner===owner)
     check(index>=0)
     rows[index]=fn(rows[index])
-    return {...rows[0],previous:rows.slice(1)}
+    return {...rows[0],previous:rows.slice(1),archive:current?.archive}
    })
    const row=records(journal).find(row=>row.id===b.id)
    check(row)
@@ -174,7 +175,8 @@ export default async function withdraw(req:Request,res:Response){
     const previous=[...pending,...recent.slice(0,Math.max(0,63-pending.length))]
     // Bound storage without dropping any unresolved challenge.
     check(previous.length<64)
-    return {...quoted,owner,id:randomUUID(),stage:'review',expires:Date.now()+120000,previous}
+    const archive=sentHistory(old)
+    return {...quoted,owner,id:randomUUID(),stage:'review',expires:Date.now()+120000,previous,archive}
    })
    return res.json(view(records(r).find(row=>samePayment(row,quoted))??r))
   }
@@ -211,9 +213,9 @@ export default async function withdraw(req:Request,res:Response){
     }
     return res.json({...view(original),awaitingApproval:true})
    }
-   const finish=(stage:'failed'|'sent',hash?:string)=>update(old=>{
+   const finish=(stage:'failed'|'sent',hash?:string,sentAt?:number)=>update(old=>{
     check(old&&old.id===b.id&&old.owner===owner)
-    return old.stage==='approval'?{...old,stage,hash}:old
+    return old.stage==='approval'?{...old,stage,hash,sentAt}:old
    })
    if(proof.status==='failed'&&(('notSubmitted'in proof&&proof.notSubmitted)||('stockFailure'in proof&&proof.stockFailure)))return res.json(view(await finish('failed')))
    if('txHash'in proof&&proof.txHash&&/^0x[0-9a-f]{64}$/i.test(proof.txHash)){
@@ -222,7 +224,7 @@ export default async function withdraw(req:Request,res:Response){
     if(receipt.transactionHash.toLowerCase()===proof.txHash.toLowerCase()&&delivered(receipt,r)){
      const block=await rpc.getBlock({blockNumber:receipt.blockNumber})
      if(block.hash===receipt.blockHash){
-      const sent=await finish('sent',receipt.transactionHash)
+      const sent=await finish('sent',receipt.transactionHash,Number(block.timestamp)*1000)
       if(sent.stage==='sent'){
        try{
         const {queueStockReceipt}=await import('./base-stock-received.js')
@@ -292,4 +294,31 @@ export default async function withdraw(req:Request,res:Response){
   })
   return res.json({...view(saved),challengeId})
  }catch{return res.status(409).json({state:'unavailable'})}
+}
+
+function sentHistory(j?:Journal){
+ const seen=new Map<string,SentRecord>()
+ for(const r of [...records(j),...(j?.archive??[])]){
+  if(r.stage!=='sent'||!r.hash||seen.has(r.hash.toLowerCase()))continue
+  const {stage,owner,sender,walletId,symbol,asset,address,pocketId,shareUnits,fee,hash,sentAt,expires}=r
+  seen.set(hash.toLowerCase(),{stage,owner,sender,walletId,symbol,asset,address,pocketId,shareUnits,fee,hash,sentAt,expires})
+ }
+ return [...seen.values()].sort((a,b)=>(b.sentAt??b.expires)-(a.sentAt??a.expires)).slice(0,500)
+}
+export function sentActivity(j:Journal|undefined,owner:string,wallet:string,walletId:string){
+ return sentHistory(j).flatMap(r=>{
+  if(r.owner!==owner||r.walletId!==walletId||r.sender.toLowerCase()!==wallet.toLowerCase()||
+     !r.hash||!/^0x[a-f0-9]{64}$/i.test(r.hash)||!isAddress(r.address)||
+     baseStocks[r.symbol]?.address?.toLowerCase()!==r.asset.toLowerCase()||
+     !/^[1-9][0-9]{0,25}$/.test(r.shareUnits)||!/^[0-9]{1,18}$/.test(r.fee))return []
+  // Older confirmations have a review time only. The client prefers the matched ledger time.
+  const at=r.sentAt??r.expires-120000
+  if(!Number.isSafeInteger(at)||at<=0)return []
+  return [{symbol:r.symbol,shares:formatUnits(BigInt(r.shareUnits),8),fee:formatUnits(BigInt(r.fee),6),
+   txHash:r.hash,address:r.address,pocketId:r.pocketId,at,reviewTimeOnly:!r.sentAt}]
+ })
+}
+export async function readSentActivity(owner:string,wallet:string,walletId:string){
+ const {readDurableJson}=await import('../render-durable-store.js')
+ return sentActivity(await readDurableJson<Journal>('stocks:withdrawal:base:v1:'+owner),owner,wallet,walletId)
 }

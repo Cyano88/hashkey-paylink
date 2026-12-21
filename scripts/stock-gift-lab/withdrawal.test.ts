@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {decodeFunctionData,parseAbi,erc20Abi,zeroAddress,encodeAbiParameters,encodeEventTopics} from 'viem'
 import {entryPoint07Address} from 'viem/account-abstraction'
-import {withdrawalPlan,withdrawalData,delivered,stockWithdrawalsEnabled} from '../../api/pocket/base-stock-withdrawal.js'
+import {sentActivity,withdrawalPlan,withdrawalData,delivered,stockWithdrawalsEnabled} from '../../api/pocket/base-stock-withdrawal.js'
 const sender='0x1111111111111111111111111111111111111111'
 const address='0x2222222222222222222222222222222222222222'
 const draft={symbol:'NVDAc',shareUnits:'711945',address,max:true}
@@ -58,4 +58,13 @@ test('settlement requires the correct successful operation and exactly the appro
  assert.ok(freeOk(sent,op)&&!freeOk(sent,gas,op))
  assert.ok(!ok(sent)&&!ok(op)&&!ok(sent,sent,op)&&!ok({...sent,address:sender},op)&&!ok({...sent,removed:true},op))
  assert.ok(!ok({...sent,data:encodeAbiParameters([{type:'uint256'}],[711944n])},op))
+})
+
+test('only verified sends from the linked wallet enter history, including legacy and archived transfers',()=>{
+ const sent={...draft,asset:'0xb20000000000000000000078ee7ce2fe4908108c',sender,walletId:'w',owner:'me',stage:'sent',hash:'0x'+'a'.repeat(64),expires:1760000120000,fee:'3567',shareUnits:'355972',challenge:'private',id:'id',raw:'355972',ratio:'1'} as const
+ const history=(r:any)=>sentActivity(r,'me',sender,'w')
+ const result=history({...sent,previous:[sent],archive:[sent]})
+ assert.deepEqual(result,[{symbol:'NVDAc',shares:'0.00355972',fee:'0.003567',at:1760000000000,reviewTimeOnly:true,txHash:sent.hash,address,pocketId:undefined}])
+ for(const change of [{owner:'other'},{sender:address},{walletId:'old'},{stage:'approval'},{stage:'failed'},{asset:address}])assert.deepEqual(history({...sent,...change}),[])
+ assert.equal(history({...sent,stage:'review',archive:[{...sent,sentAt:1760000001000}]})[0].at,1760000001000)
 })
