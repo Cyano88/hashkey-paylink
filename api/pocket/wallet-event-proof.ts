@@ -1,3 +1,4 @@
+import {toFunctionSelector} from 'viem'
 import {Connection,PublicKey} from '@solana/web3.js'
 import type {CircleLinkRecord} from '../privy-circle-link.js'
 import type {WalletEvent} from './wallet-event-inbox.js'
@@ -31,8 +32,13 @@ export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,
  const block=await rpc('eth_getBlockByNumber',[receipt.blockNumber,false]) as any
  if(!block?.hash||block.hash.toLowerCase()!==receipt.blockHash?.toLowerCase())throw Error('Wallet event block changed.')
  if(link.chain==='base'&&event.inbound&&Array.isArray(receipt.logs)){
-  const {incomingStocks,queueStockReceipt}=await import('./base-stock-received.js')
+  const {incomingStocks,queueStockReceipt,stockCredit,recordStockCredit,stockCreditUnits}=await import('./base-stock-received.js')
   for(const asset of incomingStocks(link.circleWalletAddress,hash,block.hash,receipt.logs)){
+   const raw=await rpc('eth_call',[{to:asset,data:toFunctionSelector('uiMultiplier()')},receipt.blockNumber]).catch(()=>null)
+   const ratio=typeof raw==='string'&&/^0x[0-9a-f]{64}$/i.test(raw)?BigInt(raw):0n
+   for(const [from,units] of stockCreditUnits(link.circleWalletAddress,asset,hash,block.hash,receipt.logs)){
+    await recordStockCredit(stockCredit(link.circleWalletAddress,asset,hash,Number(block.timestamp)*1000,from,units,ratio))
+   }
    await queueStockReceipt(link.circleWalletAddress,asset,hash,event.receivedAt)
   }
  }

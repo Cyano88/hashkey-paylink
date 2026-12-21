@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {baseStockPortfolio,cachedBaseHoldings} from '../api/pocket/base-stock-portfolio.ts'
+import {baseStockPortfolio as portfolio,cachedBaseHoldings} from '../api/pocket/base-stock-portfolio.ts'
 import {baseStocks} from '../api/pocket/base-stock-assets.ts'
 
+const baseStockPortfolio=(owner,deps)=>portfolio(owner,deps,false,async()=>[])
 const wallet='0x'+'1'.repeat(40), asset={...baseStocks.NVDAc,symbol:'NVDAc'}
 const owned={privyUserId:'me',chain:'base',purpose:'payment',circleBlockchain:'BASE',circleWalletId:'id',circleWalletAddress:wallet}
 const marks={[asset.address]:{usd:140,lastTradeAt:1000}}
@@ -137,4 +138,14 @@ test('Estimate only for a recent displayed price and verified matching basis',as
     assert.equal(missing.estimatedPnl,null)
     assert.equal(missing.positions[0].estimatedPnl,null)
   }
+})
+
+test('send removes proportional raw basis, incoming shares never create fictitious profit',async()=>{
+ const movement={at:13000,txHash:'0x'+'e'.repeat(64),symbol:'NVDAc',quantity:'0.25',shares:'0.255',sender:wallet,direction:'out'}
+ const run=(m,n)=>portfolio('me',{...deps,holdings:async()=>[{asset,units:n,decimals:8}]},false,async()=>[m])
+ assert.equal((await run(movement,25000000n)).pnl.usd,10)
+ const mixed=await run({...movement,direction:'in'},75000000n)
+ assert.equal(mixed.pnl.usd,20)
+ assert.equal(mixed.pnl.partial,true)
+ assert.equal((await run(movement,30000000n)).pnl,null)
 })

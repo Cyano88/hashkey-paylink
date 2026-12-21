@@ -1,3 +1,4 @@
+import {readStockCredits} from './base-stock-received.js'
 import {stockWithdrawalsEnabled,readSentActivity} from './base-stock-withdrawal.js'
 import {filledShares} from './base-stock-display.js'
 import {stockDisplay} from './base-stock-display.js'
@@ -31,7 +32,12 @@ export function cachedBaseHoldings<T>(read:(wallet:Address)=>Promise<T>,now=Date
 }
 
 // Only finalized fills supply cost. Never infer a purchase price from an incoming token or swap quote.
-function basisFor(owner:string,wallet:Address,rows:CirclePocketActionRecord[]){
+async function transfersFor(owner:string,wallet:string,walletId:string){
+ const [sent,received]=await Promise.all([readSentActivity(owner,wallet,walletId),readStockCredits(wallet)])
+ return [...sent,...received]
+}
+type StockMovement=Awaited<ReturnType<typeof transfersFor>>[number]
+function basisFor(owner:string,wallet:Address,rows:CirclePocketActionRecord[],moves:StockMovement[]){
   if(rows.length>=500)return null
   const notices:BasisNotice[]=[],costs:Record<string,string>={},seen=new Set<string>()
   for(const row of rows){
@@ -47,6 +53,12 @@ function basisFor(owner:string,wallet:Address,rows:CirclePocketActionRecord[]){
     const cash={symbol:'USDC',amount:formatUnits(BigInt(m.settledUsdcUnits),6)}
     if(m.side==='buy')costs[hash]=cash.amount
     notices.push({id:row.id,at:Number(m.settledAt),hash,trade:m.side==='buy'?{input:cash,output:stock}:{input:stock,output:cash}})
+  }
+  for(const move of moves){
+    const token=baseStocks[move.symbol]?.address
+    if(!token||!move.quantity)continue
+    notices.push({id:[move.txHash,move.symbol,move.sender].join(':'),at:move.at,hash:move.txHash,
+      transfer:{token,symbol:move.symbol,amount:move.quantity,direction:move.direction}})
   }
   return {wallet,positions:buildStockBasis(notices,assets,costs)}
 }
@@ -100,10 +112,10 @@ export async function baseTradeActivity(owner:string,deps:Partial<typeof default
       if(units>0n)trade.shares=formatUnits(units,asset.decimals)
     }
   }
-  return {trades:trades.sort((a,b)=>b.at-a.at),...(includeTransfers?{transfers:await readSentActivity(owner,wallet,link.circleWalletId)}:{})}
+  return {trades:trades.sort((a,b)=>b.at-a.at),...(includeTransfers?{transfers:await transfersFor(owner,wallet,link.circleWalletId)}:{})}
 }
 
-export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaults>={},summary=false){
+export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaults>={},summary=false,readMoves:typeof transfersFor=transfersFor){
   const d={...defaults,...deps}
   const link=await portfolioLink(owner,d)
   if(!link)return {state:'unlinked'} as const
@@ -134,7 +146,7 @@ export async function baseStockPortfolio(owner:string,deps:Partial<typeof defaul
   if(!holdings.length)return {state:'empty',pendingSales:recoverable(await journal)} as const
   const [prices,basis]=await Promise.all([
     d.prices(held).catch(():Awaited<ReturnType<typeof readBaseStockPrices>>=>({display:{},live:{},unavailable:holdings.map(h=>h.asset.address)})),
-    journal.then(rows=>rows?basisFor(owner,wallet,rows):null).catch(()=>null)
+    Promise.all([journal,readMoves(owner,wallet,link.circleWalletId)]).then(([rows,moves])=>rows?basisFor(owner,wallet,rows,moves):null).catch(()=>null)
   ])
   const snapshot={complete:true,holdings}
   // Indicative only. Never change live marks, execution quotes or verified basis checks.

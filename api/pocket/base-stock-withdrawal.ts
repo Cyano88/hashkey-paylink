@@ -21,7 +21,7 @@ type Plan=Draft&{sender:Address;walletId:string;asset:Address;raw:string;ratio:s
 type Quoted=Plan&{fee:string;feeRecipient?:Address}
 type RecordState=Quoted&{id:string;owner:string;expires:number;stage:'review'|'issuing'|'approval'|'sent'|'failed';challenge?:string;hash?:string;sentAt?:number}
 // Legacy rows are single records. Keep unresolved siblings under the same atomic owner lock.
-type SentRecord=Pick<RecordState,'stage'|'owner'|'sender'|'walletId'|'symbol'|'asset'|'address'|'pocketId'|'shareUnits'|'fee'|'hash'|'sentAt'|'expires'>
+type SentRecord=Pick<RecordState,'stage'|'owner'|'sender'|'walletId'|'symbol'|'asset'|'address'|'pocketId'|'shareUnits'|'raw'|'fee'|'hash'|'sentAt'|'expires'>
 type Journal=RecordState&{previous?:RecordState[];archive?:SentRecord[]}
 function records(j?:Journal):RecordState[]{
  if(!j)return []
@@ -135,7 +135,7 @@ async function quote(plan:Plan,available:bigint,userToken:string):Promise<Quoted
 }
 
 function view(r:RecordState){
- return {state:r.stage,id:r.id,symbol:r.symbol,address:r.address,pocketId:r.pocketId,shareUnits:r.shareUnits,expires:r.expires,fee:r.fee,hash:r.hash}
+ return {state:r.stage,id:r.id,symbol:r.symbol,address:r.address,pocketId:r.pocketId,shareUnits:r.shareUnits,expires:r.expires,fee:r.fee,hash:r.hash,sender:r.sender,sentAt:r.sentAt}
 }
 export default async function withdraw(req:Request,res:Response){
  res.setHeader('Cache-Control','private, no-store')
@@ -227,8 +227,9 @@ export default async function withdraw(req:Request,res:Response){
       const sent=await finish('sent',receipt.transactionHash,Number(block.timestamp)*1000)
       if(sent.stage==='sent'){
        try{
-        const {queueStockReceipt}=await import('./base-stock-received.js')
+        const {queueStockReceipt,recordStockCredit,stockCredit}=await import('./base-stock-received.js')
         await Promise.all([
+         recordStockCredit(stockCredit(sent.address,sent.asset,receipt.transactionHash,Number(block.timestamp)*1000,sent.sender,BigInt(sent.raw),BigInt(sent.ratio))),
          queueStockReceipt(sent.address,sent.asset,receipt.transactionHash,Date.now()),
          queueStockReceipt(sent.sender,sent.asset,receipt.transactionHash,Date.now(),true),
         ])
@@ -300,8 +301,8 @@ function sentHistory(j?:Journal){
  const seen=new Map<string,SentRecord>()
  for(const r of [...records(j),...(j?.archive??[])]){
   if(r.stage!=='sent'||!r.hash||seen.has(r.hash.toLowerCase()))continue
-  const {stage,owner,sender,walletId,symbol,asset,address,pocketId,shareUnits,fee,hash,sentAt,expires}=r
-  seen.set(hash.toLowerCase(),{stage,owner,sender,walletId,symbol,asset,address,pocketId,shareUnits,fee,hash,sentAt,expires})
+  const {stage,owner,sender,walletId,symbol,asset,address,pocketId,shareUnits,raw,fee,hash,sentAt,expires}=r
+  seen.set(hash.toLowerCase(),{stage,owner,sender,walletId,symbol,asset,address,pocketId,shareUnits,raw,fee,hash,sentAt,expires})
  }
  return [...seen.values()].sort((a,b)=>(b.sentAt??b.expires)-(a.sentAt??a.expires)).slice(0,500)
 }
@@ -314,7 +315,7 @@ export function sentActivity(j:Journal|undefined,owner:string,wallet:string,wall
   // Older confirmations have a review time only. The client prefers the matched ledger time.
   const at=r.sentAt??r.expires-120000
   if(!Number.isSafeInteger(at)||at<=0)return []
-  return [{symbol:r.symbol,shares:formatUnits(BigInt(r.shareUnits),8),fee:formatUnits(BigInt(r.fee),6),
+  return [{symbol:r.symbol,sender:r.sender,direction:'out' as const,quantity:r.raw?formatUnits(BigInt(r.raw),8):null,shares:formatUnits(BigInt(r.shareUnits),8),fee:formatUnits(BigInt(r.fee),6),
    txHash:r.hash,address:r.address,pocketId:r.pocketId,at,reviewTimeOnly:!r.sentAt}]
  })
 }

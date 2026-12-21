@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {toEventSelector,padHex} from 'viem'
-import {incomingStocks,stockNotice,stockFeeHashes} from '../../api/pocket/base-stock-received.js'
+import {stockCredit,stockCreditUnits,incomingStocks,stockNotice,stockFeeHashes} from '../../api/pocket/base-stock-received.js'
 const wallet='0x'+'1'.repeat(40),sender='0x'+'2'.repeat(40),hash='0x'+'3'.repeat(64),block='0x'+'4'.repeat(64)
 const asset='0xb20000000000000000000078ee7ce2fe4908108c'
 const topic=toEventSelector('Transfer(address,address,uint256)')
@@ -24,4 +24,13 @@ test('sender and recipient notifications are distinct and only verified fees mat
  const sent={hash,owner:'me',fee:'3567',stage:'sent'}
  assert.deepEqual([...stockFeeHashes('me',{...sent,stage:'review',previous:[sent]})],[hash])
  for(const row of [{...sent,fee:'0'},{...sent,stage:'approval'},{...sent,owner:'other'}])assert.equal(stockFeeHashes('me',row).size,0)
+})
+
+test('credit uses exact block multiplier and excludes other logs',()=>{
+ const inputs=stockCreditUnits(wallet,asset,hash,block,[log,{...log,removed:true},{...log,address:sender}])
+ assert.equal(inputs.get(sender),1n)
+ const credit=stockCredit(wallet,asset,hash,42,sender,355972n,2n*10n**18n)
+ assert.equal(credit?.shares,'0.00711944')
+ assert.equal(credit?.quantity,'0.00355972')
+ assert.equal(stockCredit(wallet,asset,hash,42,sender,355972n,0n)?.shares,null)
 })

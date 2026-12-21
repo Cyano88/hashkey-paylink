@@ -1,3 +1,4 @@
+import {formatUnits} from 'viem'
 import {toEventSelector,zeroAddress} from 'viem'
 import tokens from '../../src/pocket/lib/pocketBaseStocks.json' with {type:'json'}
 import {mutateDurableJson,readDurableJson} from '../render-durable-store.js'
@@ -77,4 +78,38 @@ export function stockFeeHashes(owner:string,journal?:TransferRecord&{previous?:T
 }
 export async function readStockFeeHashes(owner:string){
  return stockFeeHashes(owner,await readDurableJson<TransferRecord&{previous?:TransferRecord[]}>('stocks:withdrawal:base:v1:'+owner))
+}
+
+type Credit={txHash:string;at:number;symbol:string;quantity:string;shares:string|null;sender:string;address:string;direction:'in';fee:null}
+const creditKey=(wallet:string)=>'stocks:base:credits:v1:'+wallet.toLowerCase()
+export function stockCredit(address:string,asset:string,hash:string,at:number,from:string,units:bigint,ratio:bigint){
+ const token=tokens.find(t=>t.address.toLowerCase()===asset.toLowerCase())
+ if(!token||!/^0x[a-f0-9]{64}$/i.test(hash)||![address,from].every(a=>/^0x[a-f0-9]{40}$/i.test(a)&&a.toLowerCase()!==zeroAddress)||
+    address.toLowerCase()===from.toLowerCase()||units<=0n||!Number.isSafeInteger(at)||at<=0)return
+ const shares=units*ratio/10n**18n
+ return {txHash:hash.toLowerCase(),at,symbol:token.symbol,quantity:formatUnits(units,8),shares:shares>0n?formatUnits(shares,8):null,
+   sender:from.toLowerCase(),address:address.toLowerCase(),direction:'in',fee:null} satisfies Credit
+}
+export async function recordStockCredit(item?:Credit){
+ if(!item)return
+ await mutateDurableJson<Credit[]>(creditKey(item.address),old=>{
+  const same=(r:Credit)=>r.txHash===item.txHash&&r.symbol===item.symbol&&r.sender===item.sender
+  if(old?.some(r=>same(r)&&r.shares!==null))return old
+  return [item,...(old??[]).filter(r=>!same(r))].sort((a,b)=>b.at-a.at).slice(0,500)
+ })
+}
+export async function readStockCredits(wallet:string){
+ return (await readDurableJson<Credit[]>(creditKey(wallet))??[]).filter(r=>r.address===wallet.toLowerCase())
+}
+// Called only after incomingStocks confirms this is a deposit, not a trade.
+export function stockCreditUnits(wallet:string,asset:string,hash:string,blockHash:string,logs:Log[]){
+ const totals=new Map<string,bigint>()
+ for(const log of logs){
+  if(log.removed||log.transactionHash?.toLowerCase()!==hash.toLowerCase()||log.blockHash?.toLowerCase()!==blockHash.toLowerCase()||
+    log.address.toLowerCase()!==asset||log.topics?.length!==3||log.topics[0]!==transfer||!/^0x[0-9a-f]{64}$/i.test(log.data))continue
+  const [from,to]=log.topics.slice(1).map(v=>/^0x0{24}[0-9a-f]{40}$/i.test(v)?'0x'+v.slice(-40).toLowerCase():'')
+  if(from&&from!==zeroAddress&&from!==wallet.toLowerCase()&&to===wallet.toLowerCase()&&BigInt(log.data)>0n)
+    totals.set(from,(totals.get(from)??0n)+BigInt(log.data))
+ }
+ return totals
 }

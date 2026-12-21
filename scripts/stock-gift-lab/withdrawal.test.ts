@@ -64,7 +64,7 @@ test('only verified sends from the linked wallet enter history, including legacy
  const sent={...draft,asset:'0xb20000000000000000000078ee7ce2fe4908108c',sender,walletId:'w',owner:'me',stage:'sent',hash:'0x'+'a'.repeat(64),expires:1760000120000,fee:'3567',shareUnits:'355972',challenge:'private',id:'id',raw:'355972',ratio:'1'} as const
  const history=(r:any)=>sentActivity(r,'me',sender,'w')
  const result=history({...sent,previous:[sent],archive:[sent]})
- assert.deepEqual(result,[{symbol:'NVDAc',shares:'0.00355972',fee:'0.003567',at:1760000000000,reviewTimeOnly:true,txHash:sent.hash,address,pocketId:undefined}])
+ assert.deepEqual(result,[{symbol:'NVDAc',sender,direction:'out',quantity:'0.00355972',shares:'0.00355972',fee:'0.003567',at:1760000000000,reviewTimeOnly:true,txHash:sent.hash,address,pocketId:undefined}])
  for(const change of [{owner:'other'},{sender:address},{walletId:'old'},{stage:'approval'},{stage:'failed'},{asset:address}])assert.deepEqual(history({...sent,...change}),[])
  assert.equal(history({...sent,stage:'review',archive:[{...sent,sentAt:1760000001000}]})[0].at,1760000001000)
 })
