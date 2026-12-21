@@ -302,3 +302,31 @@ test('every catalogue order pins its exact stock, side, pool spacing, wallet and
  assert.equal(filledShares({filledStockUnits:'100000000',tradeMultiplier:'1010000000000000000'}),'101000000')
  assert.equal(filledShares({filledStockUnits:'100000000'}),undefined)
 })
+
+test('Base Uniswap route binds deadline, minimum, stock, recipient, exact allowance and reset in one batch',async()=>{
+ const {purchaseBatch}=await import('../api/pocket/base-stock-direct-sale.ts')
+ const {baseStocks}=await import('../api/pocket/base-stock-assets.ts')
+ const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)','function approve(address,uint256)','function multicall(uint256,bytes[])','function exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))'])
+ const decode=data=>decodeFunctionData({abi,data}).args
+ const wallet='0x'+'1'.repeat(40),usdc='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',router='0x2626664c2603336e57b271c5c0b26f421741e481'
+ for(const buy of [false,true]){
+   const batch=buy?purchaseBatch:saleBatch
+   assert.throws(()=>batch(wallet,1000000n,95n,1800000000,'HOODc',10,'uni'))
+   assert.throws(()=>batch(wallet,1000000n,95n,1800000000,'HOODc',10000,'other'))
+   const [calls]=decode(batch(wallet,1000000n,95n,1800000000,'HOODc',10000,'uni'))
+   assert.equal(calls.length,buy?5:4)
+   assert.equal(calls[2].target.toLowerCase(),router)
+   const [deadline,swaps]=decode(calls[2].data)
+   assert.equal(deadline,1800000000n);assert.equal(swaps.length,1)
+   const [[from,to,fee,recipient,amount,min,limit]]=decode(swaps[0])
+   assert.equal(from.toLowerCase(),buy?usdc:baseStocks.HOODc.address)
+   assert.equal(to.toLowerCase(),buy?baseStocks.HOODc.address:usdc)
+   assert.equal(fee,10000);assert.equal(recipient,wallet);assert.equal(amount,buy?997000n:1000000n)
+   assert.equal(min,95n);assert.equal(limit,0n)
+   for(const i of [0,1,3]){
+     const [spender,value]=decode(calls[i].data)
+     assert.equal(spender.toLowerCase(),router);assert.equal(value,i===1?amount:0n)
+     assert.equal(calls[i].target.toLowerCase(),from.toLowerCase())
+   }
+ }
+})
