@@ -11,6 +11,25 @@ function baseReader():Reader{
  return {getChainId:()=>rpc.getChainId(),getTransactionReceipt:q=>rpc.getTransactionReceipt(q),getBlock:q=>rpc.getBlock(q)}
 }
 
+// Check a prior fill against current canonical chain data, independently of
+// presentation and final settlement. Never mark a transaction complete here.
+export async function verifyIncludedTrade(row:CirclePocketActionRecord,reader:Reader=baseReader()){
+ const m=row.metadata
+ if(row.action!=='wallet.base-stock'||row.status!=='submitted'||m?.network!=='base'||m.funding==='gateway-stock'||
+    !['buy','sell'].includes(m.side)||!m.walletAddress||!m.stockAddress||!m.challengeId||
+    baseStocks[m.symbol]?.address!==m.stockAddress.toLowerCase()||
+    ![m.txHash,m.userOpHash,m.executionBlock].every(h=>/^0x[0-9a-f]{64}$/i.test(h)))return false
+ const common={wallet:m.walletAddress,stock:m.stockAddress,txHash:m.txHash,userOpHash:m.userOpHash,inputUnits:m.inputUnits}
+ const order=m.side==='buy'?{...common,minimumStockUnits:m.minimumOutputUnits,feeTreasury:m.feeTreasury}
+   :{...common,minimumUsdcUnits:m.minimumOutputUnits}
+ if(m.side==='buy'&&m.feeTreasury!==EVM_PLATFORM_TREASURY)return false
+ const [chain,receipt]=await Promise.all([reader.getChainId(),reader.getTransactionReceipt({hash:m.txHash as `0x${string}`})])
+ if(chain!==8453||receipt.blockHash!==m.executionBlock||receipt.transactionHash!==m.txHash)return false
+ const fill=await includedStockFill(order,receipt,reader,chain)
+ return !!fill&&fill.executedAt===m.executedAt&&fill.executionStock===m.executionStock&&
+   fill.executionUsdc===m.executionUsdc&&fill.executionFee===m.executionFee
+}
+
 // Reconcile only an already submitted Circle operation. No signing, funding or resubmission.
 export async function reconcileBaseStock(row:CirclePocketActionRecord,deps:{wrapper?:string;reader?:Reader;commit?:typeof commitBaseStockCheck;now?:number}={}){
  const m=row.metadata,now=deps.now??Date.now()

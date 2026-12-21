@@ -169,3 +169,32 @@ test('sale shown after inclusion, withdrawn from display on conflicting block',a
  assert.equal(stockDisplay(store.actions.s),undefined)
  assert.equal(store.actions.s.status,'submitted')
 })
+
+import {verifyIncludedTrade} from '../api/pocket/base-stock-reconciliation.ts'
+import {applyStockEvent} from '../api/circle-pocket-action-journal.ts'
+test('a canonical stock fill permits a separate trade before finality, never a stale proof or second reservation',async()=>{
+ const {store,opts}=setup(),prev=store.actions.s
+ Object.assign(prev.metadata,{walletId:'circle',challengeId:'challenge',executionBlock:blockHash,
+  executedAt:'1700000000000',executionStock:'125',executionUsdc:'1000000',executionFee:'0'})
+ assert.equal(await verifyIncludedTrade(prev,opts.reader),true)
+ for(const change of [{funding:'gateway-stock'},{executionStock:'126'},{userOpHash:hex('77',32)},{symbol:'INTCc'},{challengeId:''}]){
+  assert.equal(await verifyIncludedTrade({...prev,metadata:{...prev.metadata,...change}},opts.reader),false)
+ }
+ assert.equal(await verifyIncludedTrade(prev,{...opts.reader,getChainId:async()=>1}),false)
+ assert.equal(await verifyIncludedTrade(prev,{...opts.reader,getBlock:async()=>({number:100n,hash:hex('88',32),timestamp:1700000000n})}),false)
+ const id='12345678-1234-4321-abcd-123456789012',now=Date.now()
+ store.stockReviews={[id]:{owner:'test',orderId:id,side:'sell',walletId:'circle',symbol:'INTCc',stage:'review',expiresAt:now+60000,
+  review:{route:'base-direct-sell-v2'},expected:{taker:wallet,fromToken:stock}}}
+ const reserve=prior=>applyStockEvent(store,'test',id,{kind:'execution'},now,prior)
+ assert.throws(()=>reserve([]),{code:'wallet_action_pending'})
+ const proof=structuredClone(prev)
+ prev.updatedAt++
+ assert.throws(()=>reserve([proof]),{code:'wallet_action_pending'})
+ prev.updatedAt--
+ store.actions.other={...prev,id:'other',status:'started'}
+ assert.throws(()=>reserve([proof]),{code:'wallet_action_pending'})
+ delete store.actions.other
+ assert.equal(reserve([proof]),true)
+ assert.equal(reserve([proof]),false)
+ assert.equal(prev.status,'submitted')
+})

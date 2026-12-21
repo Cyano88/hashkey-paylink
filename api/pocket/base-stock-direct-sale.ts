@@ -145,7 +145,6 @@ export const directSale:Controls['step']=async(saved,session,{reserve,eligible})
  const [{gas,issue},price]=await Promise.all([prepareCircleGasStationBatch(args),venue==='okx'?null:salePrice(amount-fee,buy,symbol,tick,venue)])
  check(Number.isFinite(Number(gas))&&Number(gas)>0&&(venue==='okx'||price&&price.out>=min)&&Date.now()+5000<saved.expiresAt)
  check(await reserve({owner,operationKey,orderId:saved.orderId},'execution'))
- check(Date.now()+5000<saved.expiresAt)
  const response=await issue({refId:'stock:'+operationKey,idempotencyKey:operationKey})
  check(response?.challengeId)
  return {state:'trade-approval',challengeId:response.challengeId}

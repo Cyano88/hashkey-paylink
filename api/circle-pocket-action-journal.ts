@@ -403,7 +403,7 @@ type StockEvent={kind:'correlate';challengeId:string;proof:{state:'not-submitted
  {kind:'permit-approval'|'trade-approval';challengeId:string}
 type ReviewStore=ActionStore & {stockReviews?:Record<string,StockReview>}
 
-export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:StockEvent,now:number){
+export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:StockEvent,now:number,verified:readonly CirclePocketActionRecord[]=[]){
  if(!owner||!/^[0-9a-f-]{36}$/.test(id))throw Error('Invalid stock order')
  const reviews=store.stockReviews??={}
  const active=reviews[id]
@@ -456,9 +456,15 @@ export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:S
  if(event.kind==='execution'){
    const direct=directStockReview(active.symbol,active.side,active.review)
    if(record||active.stage!==(direct?'review':'permit-approval')||active.expiresAt<=now)return false
+   if(direct&&active.expiresAt<=now+5000)return false
    const scope={ownerId:owner,network:'base',address:active.expected.taker}
    assertNoKitReservation(store,scope)
-   if(Object.values(store.actions).some(row=>pending(row)&&sameWallet(scope,actionScope(row))))busy()
+   for(const row of Object.values(store.actions)){
+     if(!pending(row)||!sameWallet(scope,actionScope(row)))continue
+     // Only the exact snapshots verified outside the transaction qualify.
+     if(!direct||row.status!=='submitted'||row.action!=='wallet.base-stock'||
+        !verified.some(prior=>prior.id===row.id&&JSON.stringify(prior)===JSON.stringify(row)))busy()
+   }
    const actionId=crypto.randomUUID()
    store.actions[actionId]={id:actionId,action:'wallet.base-stock',ownerId:owner,status:'started',
     idempotencyKey:key,createdAt:now,updatedAt:now,metadata:{
@@ -485,8 +491,30 @@ export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:S
  return true
 }
 
-export function stockEvent(owner:string,id:string,event:StockEvent){
- return mutateActionStore(store=>applyStockEvent(store,owner,id,event,Date.now()))
+export async function stockEvent(owner:string,id:string,event:StockEvent){
+ try{return await mutateActionStore(store=>applyStockEvent(store,owner,id,event,Date.now()))}
+ catch(error){
+   if(event.kind!=='execution'||(error as {code?:string})?.code!=='wallet_action_pending')throw error
+   const store:ReviewStore=await readStore()
+   const active=store.stockReviews?.[id]
+   if(!active||active.owner!==owner||active.stage!=='review'||!directStockReview(active.symbol,active.side,active.review))throw error
+   const scope={ownerId:owner,network:'base',address:active.expected.taker}
+   const prior=Object.values(store.actions).filter(row=>pending(row)&&sameWallet(scope,actionScope(row)))
+   if(prior.length>0){
+     if(prior.some(row=>row.action!=='wallet.base-stock'||row.status!=='submitted'||row.metadata?.walletId!==active.walletId||
+       row.metadata?.walletAddress?.toLowerCase()!==scope.address.toLowerCase()||!row.metadata?.executionBlock))throw error
+     const {verifyIncludedTrade}=await import('./pocket/base-stock-reconciliation.js')
+     for(let i=0;i<prior.length;i+=3){
+       const ok=await Promise.all(prior.slice(i,i+3).map(row=>verifyIncludedTrade(row).catch(()=>false)))
+       if(!ok.every(Boolean))throw error
+     }
+   }
+   return mutateActionStore(current=>{
+     const latest=(current as ReviewStore).stockReviews?.[id]
+     if(!latest||latest.operationKey!==active.operationKey||latest.expiresAt<=Date.now()+5000)return false
+     return applyStockEvent(current,owner,id,event,Date.now(),prior)
+   })
+ }
 }
 export async function readStockReview(owner:string,id:string){
  const store:ReviewStore=await readStore()
