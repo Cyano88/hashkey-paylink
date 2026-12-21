@@ -29,7 +29,7 @@ function clientAddress(req:Request){
 }
 
 const audience='pocket-stock-location-v1'
-const paths={buy:'/api/pocket/stocks/base/buy-preview',sell:'/api/pocket/stocks/base/sell-preview',order:'/api/pocket/stocks/base/order'}
+const paths={withdraw:'/api/pocket/stocks/base/withdraw',buy:'/api/pocket/stocks/base/buy-preview',sell:'/api/pocket/stocks/base/sell-preview',order:'/api/pocket/stocks/base/order'}
 let ready:Promise<unknown>|undefined
 async function claim(digest:string,issuedAt:number){
  ready??=queryDurablePostgres('CREATE TABLE IF NOT EXISTS pocket_stock_locations (digest text PRIMARY KEY, expires_at timestamptz NOT NULL)').catch(e=>{ready=undefined;throw e})
@@ -49,9 +49,11 @@ export function stockPurchaseLocation(consume=claim,route:keyof typeof paths="bu
   const body=req.body
   const path=paths[route]
   if(req.method!=='POST'||req.originalUrl!==path||!body||typeof body!=='object'||Array.isArray(body))return unavailable()
+  if(route==='withdraw'&&body.action==='check')return next()
+  if(route==='withdraw'&&!['review','confirm'].includes(body.action))return unavailable()
   if(route==='order'&&['status','check','cancel'].includes(body.action))return next()
   if(route==='order'&&!['confirm','signed'].includes(body.action)||
-     route!=='order'&&body.action!==undefined)return unavailable()
+     route!=='order'&&route!=='withdraw'&&body.action!==undefined)return unavailable()
   const {locationProof,...order}=body
   const {nonce,country,issuedAt,signature}=locationProof||{}
   const secret=process.env.POCKET_STOCK_LOCATION_V1

@@ -126,6 +126,7 @@ import pocketEarnEarningsHandler from './api/pocket/earn-earnings.js'
 import pocketStockNotificationsHandler from './api/pocket/xstocks-notifications.js'
 import { drainStockNotifications } from './api/pocket/xstocks-notifications-store.js'
 import {baseStockHistory} from './api/pocket/base-stock-history.js'
+import stockWithdrawal from './api/pocket/base-stock-withdrawal.js'
 import baseStockPortfolio from './api/pocket/base-stock-portfolio.js'
 import {baseMarkets} from './api/pocket/base-stock-prices.js'
 import pocketStockBalancesHandler from './api/pocket/xstocks-balances.js'
@@ -454,6 +455,7 @@ const baseSales=baseStockSales(process.env)
 app.post('/api/pocket/stocks/base/sell-preview',strictLimiter,stockPurchaseLocation(undefined,'sell'),baseSales.preview)
 app.post('/api/pocket/stocks/base/order',strictLimiter,stockPurchaseLocation(undefined,'order'),baseSales.order)
 app.post('/api/pocket/stocks/base/buy-preview',strictLimiter,stockPurchaseLocation(undefined,'buy'),baseSales.buyPreview)
+app.post('/api/pocket/stocks/base/withdraw',strictLimiter,stockPurchaseLocation(undefined,'withdraw'),stockWithdrawal)
 app.get('/api/pocket/stocks/base/history', readLimiter, baseStockHistory)
 app.get('/api/pocket/stocks/base/portfolio', readLimiter, baseStockPortfolio)
 app.get('/api/pocket/stocks/base/markets', readLimiter, async (req,res)=>{

@@ -1,0 +1,210 @@
+import {randomUUID} from 'node:crypto'
+import {createPublicClient,http,isAddress,zeroAddress,parseAbi,encodeFunctionData,decodeEventLog,erc20Abi,toEventSelector,type Address,type Hex,type TransactionReceipt} from 'viem'
+import {base} from 'viem/chains'
+import type {Request,Response} from 'express'
+import {baseStocks} from './base-stock-assets.js'
+import {baseStockOperation} from './base-stock-sale-proof.js'
+import {stockStatus} from './base-stock-registry.js'
+
+import {evmGasRecipient} from '../../src/lib/platformFees.js'
+import {nativeFeeToUsdcUnits,readNativeUsdcRate} from '../payment-network-fees.js'
+
+const usdc='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+const treasury=evmGasRecipient({feeRoutingVersion:2})
+const scale=10n**18n
+const contracts=new Set(Object.values(baseStocks).map(v=>v.address.toLowerCase()))
+const abi=parseAbi(['function uiMultiplier() view returns (uint256)','function executeBatch((address target,uint256 value,bytes data)[] calls)'])
+const transfer=toEventSelector('Transfer(address,address,uint256)')
+type Draft={symbol:string;address:string;pocketId?:string;shareUnits:string;max:boolean}
+type Plan=Draft&{sender:Address;walletId:string;asset:Address;raw:string;ratio:string}
+type Quoted=Plan&{fee:string;feeRecipient?:Address}
+type RecordState=Quoted&{id:string;owner:string;expires:number;stage:'review'|'issuing'|'approval'|'sent'|'failed';challenge?:string;hash?:string}
+function check(v:unknown):asserts v {if(!v)throw Error('Withdrawal unavailable')}
+export function withdrawalPlan(d:Draft,sender:Address,walletId:string,balance:bigint,ratio:bigint):Plan{
+ check(typeof d.symbol==='string'&&Object.hasOwn(baseStocks,d.symbol)&&typeof d.max==='boolean'&&typeof d.shareUnits==='string'&&/^[1-9]\d{0,25}$/.test(d.shareUnits))
+ check(isAddress(sender)&&sender!==zeroAddress&&walletId&&typeof d.address==='string'&&isAddress(d.address)&&d.address!==zeroAddress&&
+  d.address.toLowerCase()!==sender.toLowerCase()&&!contracts.has(d.address.toLowerCase()))
+ check(d.pocketId===undefined||typeof d.pocketId==='string'&&/^[a-z0-9]{3,20}$/.test(d.pocketId))
+ check(ratio>0n&&balance>0n)
+ const shares=BigInt(d.shareUnits)
+ const raw=d.max?balance:(shares*scale+ratio-1n)/ratio
+ // Never round the approved shares up or silently sweep a changed balance.
+ check(raw>0n&&raw<=balance&&raw*ratio/scale===shares)
+ return {sender,walletId,symbol:d.symbol,asset:baseStocks[d.symbol].address as Address,address:d.address,
+  ...(d.pocketId?{pocketId:d.pocketId}:{}),shareUnits:d.shareUnits,max:d.max,raw:String(raw),ratio:String(ratio)}
+}
+export function withdrawalData(p:Quoted){
+ check(baseStocks[p.symbol]?.address===p.asset&&isAddress(p.address))
+ const data=encodeFunctionData({abi:erc20Abi,functionName:'transfer',args:[p.address,BigInt(p.raw)]})
+ const calls=[{target:p.asset,value:0n,data}]
+ if(p.pocketId)check(p.fee==='0'&&!p.feeRecipient)
+ else{
+  check(p.feeRecipient===treasury&&/^[1-9]\d{0,18}$/.test(p.fee))
+  calls.push({target:usdc,value:0n,data:encodeFunctionData({abi:erc20Abi,functionName:'transfer',args:[treasury,BigInt(p.fee)]})})
+ }
+ return encodeFunctionData({abi,functionName:'executeBatch',args:[calls]})
+}
+export function delivered(r:TransactionReceipt,p:Quoted){
+ if(!baseStockOperation(r,p.sender))return false
+ if(p.pocketId?p.fee!=='0':!p.feeRecipient||!p.fee||BigInt(p.fee)<=0n)return false
+ let matches=0,fees=0
+ for(const l of r.logs){
+  if(l.topics[0]!==transfer||l.topics.length!==3)continue
+  if(l.removed||l.transactionHash!==r.transactionHash||l.blockHash!==r.blockHash)return false
+  const {args}=decodeEventLog({abi:erc20Abi,eventName:'Transfer',topics:l.topics,data:l.data,strict:true})
+  if(args.from.toLowerCase()!==p.sender.toLowerCase())continue
+  if(l.address.toLowerCase()===usdc){
+   if(!p.feeRecipient||args.to.toLowerCase()!==p.feeRecipient.toLowerCase()||args.value!==BigInt(p.fee))return false
+   fees++
+   continue
+  }
+  if(l.address.toLowerCase()!==p.asset.toLowerCase()||args.to.toLowerCase()!==p.address.toLowerCase()||args.value!==BigInt(p.raw))return false
+  matches++
+ }
+ return matches===1&&fees===(p.pocketId?0:1)
+}
+export function stockWithdrawalsEnabled(){
+ return process.env.POCKET_BASE_STOCK_WITHDRAWALS==='true'&&process.env.POCKET_BASE_STOCK_SPONSORSHIP_VERIFIED==='true'&&!!process.env.PRIVATE_RPC_URL
+}
+async function client(){
+ const rpc=createPublicClient({chain:base,transport:http(process.env.PRIVATE_RPC_URL,{retryCount:0,timeout:5000})})
+ check(await rpc.getChainId()===base.id)
+ return rpc
+}
+async function resolve(owner:string,d:Draft){
+ const {circleLinkKey,readCircleLink}=await import('../privy-circle-link.js')
+ async function wallet(user:string){
+  const link=await readCircleLink(circleLinkKey(user,'base','payment'))
+  check(link?.privyUserId===user&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'&&link.circleWalletId&&isAddress(link.circleWalletAddress))
+  return link
+ }
+ const from=await wallet(owner)
+ check(typeof d.symbol==='string'&&Object.hasOwn(baseStocks,d.symbol)&&typeof d.address==='string'&&isAddress(d.address))
+ if(d.pocketId!==undefined){
+  check(typeof d.pocketId==='string'&&/^[a-z0-9]{3,20}$/.test(d.pocketId))
+  const {localCurrencyProfileRepository}=await import('../local-currency-profile.js')
+  const profile=await localCurrencyProfileRepository.getByPocketId(d.pocketId)
+  check(profile&&profile.privyUserId!==owner&&profile.pocketId?.toLowerCase()===d.pocketId)
+  check((await wallet(profile.privyUserId)).circleWalletAddress.toLowerCase()===d.address.toLowerCase())
+ }
+ const token=baseStocks[d.symbol]
+ check(await stockStatus(d.symbol,token)==='active')
+ const rpc=await client(),address=token.address as Address,sender=from.circleWalletAddress as Address
+ const [balance,ratio,available]=await rpc.multicall({allowFailure:false,contracts:[
+  {address,abi:erc20Abi,functionName:'balanceOf',args:[sender]},{address,abi,functionName:'uiMultiplier'},
+  {address:usdc,abi:erc20Abi,functionName:'balanceOf',args:[sender]}]})
+ const plan=withdrawalPlan(d,sender,from.circleWalletId,balance,ratio)
+ const result=await rpc.simulateContract({address,account:sender,abi:erc20Abi,functionName:'transfer',args:[d.address,BigInt(plan.raw)]})
+ check(result.result===true)
+ return {plan,available}
+}
+
+// Quote the entire sponsored batch. No percentage charge or recipient deduction.
+async function quote(plan:Plan,available:bigint,userToken:string):Promise<Quoted|null>{
+ if(plan.pocketId)return {...plan,fee:'0'}
+ if(!available)return null
+ check(typeof userToken==='string'&&userToken.trim()&&userToken.length<=8000)
+ const {ownedBatchEstimator}=await import('../circle-solana-email.js')
+ const [estimate,rate]=await Promise.all([
+  ownedBatchEstimator({chain:'base',userToken,walletId:plan.walletId,walletAddress:plan.sender}),
+  readNativeUsdcRate('ethereum')
+ ])
+ const batch=(units:bigint)=>({...plan,fee:String(units),feeRecipient:treasury})
+ const gas=async(units:bigint)=>nativeFeeToUsdcUnits(await estimate(withdrawalData(batch(units))),rate)
+ const first=await gas(1n)
+ if(first>available)return null
+ const fee=await gas(first)
+ return fee>available?null:batch(fee)
+}
+
+function view(r:RecordState){
+ return {state:r.stage,id:r.id,symbol:r.symbol,address:r.address,pocketId:r.pocketId,shareUnits:r.shareUnits,expires:r.expires,fee:r.fee,hash:r.hash}
+}
+export default async function withdraw(req:Request,res:Response){
+ res.setHeader('Cache-Control','private, no-store')
+ try{
+  const {verifiedPrivyUser}=await import('../local-currency-profile.js')
+  const {userId:owner}=await verifiedPrivyUser(req)
+  if(!owner)return res.status(401).json({state:'sign-in'})
+  const {readDurableJson,mutateDurableJson}=await import('../render-durable-store.js')
+  const key='stocks:withdrawal:base:v1:'+owner
+  const b=req.body
+  const update=(fn:(old?:RecordState)=>RecordState)=>mutateDurableJson<RecordState>(key,fn)
+  const checking=b.action==='check'
+  if(!checking&&!stockWithdrawalsEnabled())return res.status(503).json({state:'unavailable'})
+  if(b.action==='review'){
+   const active=await readDurableJson<RecordState>(key)
+   if(active&&['issuing','approval'].includes(active.stage))return res.json(view(active))
+   const {plan,available}=await resolve(owner,b)
+   const quoted=await quote(plan,available,b.userToken)
+   if(!quoted)return res.status(409).json({state:'insufficient-usdc'})
+   const r=await update(old=>{
+    if(old&&['issuing','approval'].includes(old.stage))return old
+    return {...quoted,owner,id:randomUUID(),stage:'review',expires:Date.now()+120000}
+   })
+   return res.json(view(r))
+  }
+  const r=await readDurableJson<RecordState>(key)
+  if(!r||r.owner!==owner||r.id!==b.id)return res.status(404).json({state:'unavailable'})
+  if(r.stage==='sent'||r.stage==='failed')return res.json(view(r))
+  check(typeof b.userToken==='string'&&b.userToken.trim()&&b.userToken.length<=8000)
+  const session={chain:'base' as const,walletId:r.walletId,walletAddress:r.sender,userToken:b.userToken}
+  if(checking){
+   if(r.stage==='issuing'){
+    const {recoverCircleNativeSendChallenge}=await import('../circle-solana-email.js')
+    const recovered=await recoverCircleNativeSendChallenge({...session,refId:'pocket:stock-withdraw:'+r.id})
+    if(!recovered)return res.json(view(r))
+    return res.json(view(await update(old=>{
+     check(old?.owner===owner&&old.id===r.id)
+     return old.stage==='issuing'?{...old,stage:'approval',challenge:recovered}:old
+    })))
+   }
+   if(r.stage!=='approval'||!r.challenge)return res.json(view(r))
+   const {readCircleEvmChallenge}=await import('../circle-solana-email.js')
+   const proof=await readCircleEvmChallenge({...session,stockCheck:true,challengeId:r.challenge})
+   const finish=(stage:'failed'|'sent',hash?:string)=>update(old=>{
+    check(old?.id===r.id&&old.owner===owner)
+    return old.stage==='approval'?{...old,stage,hash}:old
+   })
+   if(proof.status==='failed'&&(('notSubmitted'in proof&&proof.notSubmitted)||('stockFailure'in proof&&proof.stockFailure)))return res.json(view(await finish('failed')))
+   if('txHash'in proof&&proof.txHash&&/^0x[0-9a-f]{64}$/i.test(proof.txHash)){
+    const rpc=await client()
+    const receipt=await rpc.getTransactionReceipt({hash:proof.txHash as Hex})
+    if(receipt.transactionHash.toLowerCase()===proof.txHash.toLowerCase()&&delivered(receipt,r)){
+     const block=await rpc.getBlock({blockNumber:receipt.blockNumber})
+     if(block.hash===receipt.blockHash)return res.json(view(await finish('sent',receipt.transactionHash)))
+    }
+   }
+   return res.json(view(r))
+  }
+  check(b.action==='confirm'&&(r.stage==='review'||r.stage==='approval'))
+  if(r.expires<=Date.now())return res.json({state:'expired'})
+  const token=req.get('x-pocket-payment-approval')
+  const {consumePocketPaymentApproval}=await import('./payment-security.js')
+  check(token&&await consumePocketPaymentApproval(token,owner))
+  const {plan:current,available}=await resolve(owner,r)
+  check(current.sender===r.sender&&current.walletId===r.walletId&&current.raw===r.raw&&current.asset===r.asset&&current.ratio===r.ratio)
+  const {prepareCircleGasStationBatch}=await import('../circle-solana-email.js')
+  if(r.stage==='approval'&&r.challenge){
+   const {readCircleEvmChallenge}=await import('../circle-solana-email.js')
+   const currentState=await readCircleEvmChallenge({...session,stockCheck:true,challengeId:r.challenge})
+   return res.json({...view(r),...(currentState.status==='awaiting_approval'?{challengeId:r.challenge}:{})})
+  }
+  // Keep the reviewed fee fixed. Pocket absorbs gas changes before execution.
+  const callData=withdrawalData(r)
+  if(available<BigInt(r.fee))return res.status(409).json({state:'insufficient-usdc'})
+  const batch=await prepareCircleGasStationBatch({...session,callData})
+  check(Number.isFinite(Number(batch.gas))&&Number(batch.gas)>0)
+  await update(old=>{
+   check(old?.owner===owner&&old.id===r.id&&old.stage==='review'&&old.expires>Date.now())
+   return {...old,stage:'issuing'}
+  })
+  const {challengeId}=await batch.issue({refId:'pocket:stock-withdraw:'+r.id,idempotencyKey:r.id})
+  check(challengeId)
+  const saved=await update(old=>{
+   check(old?.owner===owner&&old.id===r.id&&old.stage==='issuing')
+   return {...old,stage:'approval',challenge:challengeId}
+  })
+  return res.json({...view(saved),challengeId})
+ }catch{return res.status(409).json({state:'unavailable'})}
+}

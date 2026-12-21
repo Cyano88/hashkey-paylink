@@ -1,3 +1,4 @@
+import {stockWithdrawalsEnabled} from './base-stock-withdrawal.js'
 import {filledShares} from './base-stock-display.js'
 import {stockDisplay} from './base-stock-display.js'
 import {salesEnabled,walletBuysEnabled} from './base-stock-execution.js'
@@ -166,7 +167,7 @@ export default async function handler(req:Request,res:Response){
     const portfolio=await baseStockPortfolio(userId,{},summary)
     if(summary)return res.json(portfolio)
     const walletBuys=portfolio.state!=='unlinked'&&walletBuysEnabled(process.env)
-    return res.json({...portfolio,walletBuys,salesEnabled:portfolio.state==='ready'&&salesEnabled(process.env)})
+    return res.json({...portfolio,walletBuys,withdrawalsEnabled:stockWithdrawalsEnabled(),salesEnabled:portfolio.state==='ready'&&salesEnabled(process.env)})
   }catch(error){
     const status=(error as {status?:number})?.status
     return res.status(status===401||status===403?status:503).json({error:'Base holdings unavailable.'})
