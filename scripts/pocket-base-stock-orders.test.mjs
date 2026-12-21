@@ -156,7 +156,7 @@ test('direct sale has a single execution reservation even on concurrent taps',as
 test('direct batch caps NVDAc, pins minimum and wallet, clears allowance',()=>{
  const wallet='0x'+'1'.repeat(40),router='0x698cb2b6dd822994581fea6ea4fc755d1363a92f',stock='0xb20000000000000000000078ee7ce2fe4908108c'
  const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)','function approve(address,uint256)','function exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160))'])
- const data=saleBatch(wallet,123n,456n,1900000000)
+ const data=saleBatch(wallet,123n,456n,1900000000,'NVDAc',10)
  const [calls]=decodeFunctionData({abi,data}).args
  assert.deepEqual(calls.map(c=>c.target.toLowerCase()),[stock,stock,router,stock])
  assert.ok(calls.every(c=>c.value===0n))
@@ -169,7 +169,7 @@ test('direct batch caps NVDAc, pins minimum and wallet, clears allowance',()=>{
  const [input,output,tick,recipient,deadline,amount,min,limit]=decoded[2].args[0]
  assert.deepEqual([input.toLowerCase(),output.toLowerCase(),tick,recipient,deadline,amount,min,limit],
   [stock,'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',10,wallet,1900000000n,123n,456n,0n])
- assert.throws(()=>saleBatch(wallet,100n,0n,1900000000))
+ assert.throws(()=>saleBatch(wallet,100n,0n,1900000000,'NVDAc',10))
 })
 
 test('wallet purchase is one execution without a Gateway transfer',async()=>{
@@ -216,7 +216,7 @@ test('buy batch spends gross once and clears exact allowance',async()=>{
  const {decodeFunctionData,parseAbi}=await import('viem')
  const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)','function approve(address,uint256)','function transfer(address,uint256)','function exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160)) payable returns (uint256)'])
  const decode=data=>decodeFunctionData({abi,data})
- const calls=decode(purchaseBatch(wallet,10000000n,99n,123)).args[0]
+ const calls=decode(purchaseBatch(wallet,10000000n,99n,123,'NVDAc',10)).args[0]
  const parts=calls.map(c=>decode(c.data))
  assert.deepEqual(parts.map(x=>x.functionName),['approve','approve','exactInputSingle','approve','transfer'])
  assert.equal(parts[1].args[1],9970000n)
@@ -269,4 +269,36 @@ test('terminal Circle failure closes only its matching trade and cannot issue ag
  assert.equal(f.store.stockReviews[id],undefined)
  assert.equal((await f.run(confirm(id))).state,'unavailable')
  assert.equal(f.calls(),2)
+})
+
+test('every catalogue order pins its exact stock, side, pool spacing, wallet and minimum',async()=>{
+ const {baseStocks,directStockReview}=await import('../api/pocket/base-stock-assets.ts')
+ const {purchaseBatch}=await import('../api/pocket/base-stock-direct-sale.ts')
+ const {filledShares}=await import('../api/pocket/base-stock-display.ts')
+ const wallet='0x'+'1'.repeat(40),usdc='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+ const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)','function approve(address,uint256)','function exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160))'])
+ const decode=data=>decodeFunctionData({abi,data}).args[0]
+ assert.ok(Object.keys(baseStocks).length>=247)
+ for(const [symbol,{address}] of Object.entries(baseStocks)){
+   for(const side of ['buy','sell']){
+     const buy=side==='buy'
+     const calls=decode((buy?purchaseBatch:saleBatch)(wallet,1000000n,94n,1800000000,symbol,10))
+     const [input,output,tick,recipient,deadline,net,min]=decode(calls[2].data)
+     assert.equal(input.toLowerCase(),buy?usdc:address)
+     assert.equal(output.toLowerCase(),buy?address:usdc)
+     assert.equal(calls[1].target.toLowerCase(),input.toLowerCase())
+     assert.equal(calls[3].target.toLowerCase(),input.toLowerCase())
+     assert.equal(tick,10);assert.equal(recipient,wallet);assert.equal(deadline,1800000000n)
+     assert.equal(net,buy?997000n:1000000n);assert.equal(min,94n)
+     assert.ok(directStockReview(symbol,side,{route:'base-direct-'+side+'-v2'}))
+     assert.equal(directStockReview(symbol,side,{route:buy?'nvda-direct-buy-v1':'nvda-direct-v1'}),symbol==='NVDAc')
+   }
+ }
+ for(const bad of ['constructor','__proto__','NVDA','',wallet]){
+   assert.throws(()=>saleBatch(wallet,1n,1n,123,bad,10))
+   assert.throws(()=>purchaseBatch(wallet,1n,1n,123,bad,10))
+ }
+ assert.throws(()=>purchaseBatch(wallet,1n,1n,123,'NVDAc',999))
+ assert.equal(filledShares({filledStockUnits:'100000000',tradeMultiplier:'1010000000000000000'}),'101000000')
+ assert.equal(filledShares({filledStockUnits:'100000000'}),undefined)
 })

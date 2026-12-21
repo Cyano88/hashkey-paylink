@@ -1,3 +1,5 @@
+import {filledShares} from './base-stock-display.js'
+import {directStockReview} from './base-stock-assets.js'
 import {stockDisplay} from './base-stock-display.js'
 import {correlateStockChallenge} from './base-stock-reconciliation.js'
 import type {Request,Response} from 'express'
@@ -66,7 +68,7 @@ export function stockOrders(controls:Controls){
         if(m?.network==='base'&&/^[1-9]\d{0,35}$/.test(m.filledStockUnits)&&['buy','sell'].includes(m.side)&&
            /^[1-9]\d{0,35}$/.test(m.settledUsdcUnits)&&/^(0|[1-9]\d{0,35})$/.test(m.platformFeeUsdcUnits)&&
            /^0x[0-9a-f]{64}$/i.test(m.txHash)&&/^\d{13}$/.test(m.settledAt)){
-          return res.json({orderId:id,state,...(state==='submitted'?{execution:'filled'}:{}),receipt:{side:m.side,symbol:m.symbol,filledStockUnits:m.filledStockUnits,settledUsdcUnits:m.settledUsdcUnits,
+          return res.json({orderId:id,state,...(state==='submitted'?{execution:'filled'}:{}),receipt:{...(filledShares(m)?{filledShareUnits:filledShares(m)}:{}),side:m.side,symbol:m.symbol,filledStockUnits:m.filledStockUnits,settledUsdcUnits:m.settledUsdcUnits,
             platformFeeUsdcUnits:m.platformFeeUsdcUnits,txHash:m.txHash,settledAt:m.settledAt}})
         }
         return res.json({orderId:id,state})
@@ -110,9 +112,8 @@ export function stockOrders(controls:Controls){
       session.signature=body.signature
       session.challengeId=body.challengeId
     }
-    const walletBuy=saved.side==='buy'&&saved.symbol==='NVDAc'&&(saved.review as {route?:string})?.route==='nvda-direct-buy-v1'
-    if(saved.side==='buy'&&!walletBuy&&!await controls.funded(structuredClone(saved)))return res.json({state:'funding-required'})
-    const direct=walletBuy||saved.side==='sell'&&(saved.review as {route?:string})?.route==='nvda-direct-v1'
+    const direct=directStockReview(saved.symbol,saved.side,saved.review)
+    if(saved.side==='buy'&&!direct&&!await controls.funded(structuredClone(saved)))return res.json({state:'funding-required'})
     if(direct&&(action!=='confirm'||saved.stage!=='review'))return res.status(409).json({state:'unavailable'})
     const result=await controls.step(saved,session,{eligible:controls.eligible,reserve:async(binding,stage)=>{
       if(binding.owner!==owner||binding.orderId!==id||binding.operationKey!==saved.operationKey||

@@ -1,3 +1,4 @@
+import {directStockReview} from './pocket/base-stock-assets.js'
 import {EVM_PLATFORM_TREASURY} from '../src/lib/platformFees.js'
 import {assertNoCrossBridgeReservation,walletReservationActions as walletActions} from './pocket/cross-bridge-reservation-guard.js'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -453,7 +454,7 @@ export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:S
    return true
  }
  if(event.kind==='execution'){
-   const direct=active.symbol==='NVDAc'&&(active.review as {route?:string})?.route===(active.side==='sell'?'nvda-direct-v1':'nvda-direct-buy-v1')
+   const direct=directStockReview(active.symbol,active.side,active.review)
    if(record||active.stage!==(direct?'review':'permit-approval')||active.expiresAt<=now)return false
    const scope={ownerId:owner,network:'base',address:active.expected.taker}
    assertNoKitReservation(store,scope)
@@ -462,6 +463,7 @@ export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:S
    store.actions[actionId]={id:actionId,action:'wallet.base-stock',ownerId:owner,status:'started',
     idempotencyKey:key,createdAt:now,updatedAt:now,metadata:{
      network:'base',symbol:active.symbol,side:active.side,walletId:active.walletId,walletAddress:active.expected.taker,
+     ...(direct&&/^[1-9]\d{0,35}$/.test((active.review as {multiplier:string}).multiplier)?{tradeMultiplier:(active.review as {multiplier:string}).multiplier}:{}),
      stockAddress:active.side==='buy'?active.expected.toToken:active.expected.fromToken,
      inputUnits:active.inputUnits,minimumOutputUnits:active.expected.minimumOutputUnits,
      operationKey:active.operationKey,permitHash:active.expected.permitHash,feeTreasury:EVM_PLATFORM_TREASURY

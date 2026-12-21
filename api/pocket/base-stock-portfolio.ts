@@ -1,3 +1,4 @@
+import {filledShares} from './base-stock-display.js'
 import {stockDisplay} from './base-stock-display.js'
 import {salesEnabled,walletBuysEnabled} from './base-stock-execution.js'
 import type {Request,Response} from 'express'
@@ -86,11 +87,12 @@ export async function baseTradeActivity(owner:string,deps:Partial<typeof default
     const asset=baseStocks[m.symbol]
     const fee=/^(0|[1-9]\d{0,24})$/.test(m.platformFeeUsdcUnits)?formatUnits(BigInt(m.platformFeeUsdcUnits),6):null
     trades.push({symbol:m.symbol,side:m.side,amount:formatUnits(BigInt(m.settledUsdcUnits),6),at:Number(m.settledAt),
-      quantity:formatUnits(BigInt(m.filledStockUnits),asset.decimals),fee,txHash:hash,shares:null})
+      quantity:formatUnits(BigInt(m.filledStockUnits),asset.decimals),fee,txHash:hash,shares:filledShares(m)?formatUnits(BigInt(filledShares(m)!),8):null})
   }
   if(trades.length){
     const marks=await d.ratios().catch(()=>new Map<string,bigint>())
     for(const trade of trades){
+      if(trade.shares)continue
       const asset=baseStocks[trade.symbol],ratio=marks.get(asset.address)
       if(!ratio||ratio<=0n)continue
       const units=parseUnits(trade.quantity,asset.decimals)*ratio/10n**18n

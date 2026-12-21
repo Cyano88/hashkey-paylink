@@ -16,3 +16,9 @@ export function stockDisplay(row:CirclePocketActionRecord){
  return {...m,filledStockUnits:m.executionStock,settledUsdcUnits:m.executionUsdc,
    platformFeeUsdcUnits:m.executionFee,settledAt:m.executedAt} as typeof m
 }
+
+export function filledShares(m:Record<string,string>){
+ if(!/^[1-9]\d{0,35}$/.test(m.tradeMultiplier)||!/^[1-9]\d{0,35}$/.test(m.filledStockUnits))return undefined
+ const units=BigInt(m.filledStockUnits)*BigInt(m.tradeMultiplier)/10n**18n
+ return units>0n?String(units):undefined
+}

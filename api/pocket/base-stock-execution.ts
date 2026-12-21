@@ -15,7 +15,7 @@ export function walletBuysEnabled(env:NodeJS.ProcessEnv){
 
 export function saleControls(env:NodeJS.ProcessEnv,consume=consumePocketPaymentApproval,status=stockStatus){
   const eligible:Controls['eligible']=async(owner,symbol,side)=>{
-    if(!salesEnabled(env)||!owner.trim()||(side!=='sell'&&!(side==='buy'&&walletBuysEnabled(env)))||symbol!=='NVDAc'||!Object.hasOwn(baseStocks,symbol))return false
+    if(!salesEnabled(env)||!owner.trim()||(side!=='sell'&&!(side==='buy'&&walletBuysEnabled(env)))||typeof symbol!=='string'||!Object.hasOwn(baseStocks,symbol))return false
     return await status(symbol,baseStocks[symbol])==='active'
   }
   const authorize:Controls['authorize']=async(owner,saved,req)=>{
