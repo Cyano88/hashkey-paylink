@@ -50,8 +50,9 @@ export async function reconcileBaseStock(row:CirclePocketActionRecord,deps:{wrap
 export async function correlateStockChallenge(saved:StockReview,userToken:string){
  const {readCircleEvmChallenge}=await import('../circle-solana-email.js')
  if(!saved.executionChallengeId)return {state:'pending'} as const
- const result=await readCircleEvmChallenge({chain:'base',userToken,walletId:saved.walletId,
+ const result=await readCircleEvmChallenge({stockCheck:true,chain:'base',userToken,walletId:saved.walletId,
    walletAddress:saved.expected.taker,challengeId:saved.executionChallengeId})
+ if(result.status==='failed'&&'stockFailure' in result&&result.stockFailure)return {state:'failed'} as const
  if(result.status==='awaiting_approval')return {state:'awaiting'} as const
  if(result.status==='failed'&&'notSubmitted' in result&&result.notSubmitted)return {state:'not-submitted'} as const
  if(!('txHash' in result)||!result.txHash||!/^0x[a-f0-9]{64}$/i.test(result.txHash))return {state:'pending'} as const

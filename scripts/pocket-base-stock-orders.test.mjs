@@ -253,3 +253,20 @@ test('Base wallet shortfall is exact and cannot issue an approval or save a trad
  assert.deepEqual(store.actions,{})
  assert.equal(Object.keys(store.stockReviews??{}).length,0)
 })
+
+test('terminal Circle failure closes only its matching trade and cannot issue again',async()=>{
+ const f=fixture(), id=await f.start()
+ await f.run(confirm(id))
+ await f.run(signed(id))
+ const check={...confirm(id),action:'check'}
+ f.deps.correlate=async()=>({state:'pending'})
+ assert.equal((await f.run(check)).state,'pending')
+ const row=Object.values(f.store.actions)[0]
+ assert.equal(row.status,'started')
+ f.deps.correlate=async()=>({state:'failed'})
+ assert.equal((await f.run(check)).state,'failed')
+ assert.equal(row.status,'failed')
+ assert.equal(f.store.stockReviews[id],undefined)
+ assert.equal((await f.run(confirm(id))).state,'unavailable')
+ assert.equal(f.calls(),2)
+})

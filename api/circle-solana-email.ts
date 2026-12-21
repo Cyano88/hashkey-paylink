@@ -1414,7 +1414,7 @@ function normalizeSolanaUsdcAmount(value: string | undefined) {
   return fractionText ? `${whole}.${fractionText}` : whole.toString()
 }
 
-export async function readCircleEvmChallenge(input: { chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
+export async function readCircleEvmChallenge(input: { stockCheck?: boolean; chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
   const owned = await readCircleUserWallet(input.userToken, input.chain, input.walletId)
   requireCircleGasStationEvmWallet({ chain: input.chain, walletId: input.walletId, walletAddress: input.walletAddress, wallets: owned ? [owned] : [] })
   const response = await circleJson<{ challenge?: Record<string, unknown> }>('/v1/w3s/user/challenges/' + encodeURIComponent(input.challengeId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
@@ -1430,6 +1430,10 @@ export async function readCircleEvmChallenge(input: { chain: CircleGasStationEvm
   const data = await circleJson<{ transaction?: Record<string, unknown> }>('/v1/w3s/transactions/' + encodeURIComponent(transactionId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
   const tx = data.transaction
   if (!tx || tx.walletId !== input.walletId || tx.blockchain !== EVM_CHAINS[input.chain].blockchain) return { status: 'pending' as const }
+  if(input.stockCheck&&input.chain==='base'&&Array.isArray(ids)&&ids.length===1&&tx.id===transactionId&&
+     (!challenge.id||challenge.id===input.challengeId)&&(tx.txHash==null||tx.txHash==='')&&String(tx.state??tx.status).toUpperCase()==='FAILED'){
+    return {status:'failed' as const,stockFailure:true as const}
+  }
   if (String(tx.state ?? tx.status).toUpperCase() === 'FAILED') return { status: 'failed' as const, txHash: typeof tx.txHash === 'string' ? tx.txHash : undefined }
   return { status: 'pending' as const, txHash: typeof tx.txHash === 'string' ? tx.txHash : undefined }
 }

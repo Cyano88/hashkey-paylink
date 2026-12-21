@@ -82,7 +82,7 @@ export function stockOrders(controls:Controls){
       if(!saved.executionChallengeId||typeof body.userToken!=='string'||!body.userToken.trim()||body.userToken.length>8000)
         return res.status(400).json({state:'invalid'})
       const proof=await (controls.correlate??correlateStockChallenge)(saved,body.userToken)
-      if(proof.state==='submitted'||proof.state==='not-submitted'){
+      if(proof.state==='submitted'||proof.state==='not-submitted'||proof.state==='failed'){
         const committed=await event(owner,id,{kind:'correlate',proof,challengeId:saved.executionChallengeId})
         return res.json({state:committed?proof.state:'pending'})
       }

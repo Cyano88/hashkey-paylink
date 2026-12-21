@@ -398,7 +398,7 @@ export type StockReview = {
  display:Record<string,string>; review:unknown; permitChallengeId?:string; executionChallengeId?:string
  stage:'review'|'issuing-permit'|'permit-approval'|'issuing-execution'|'trade-approval'
 }
-type StockEvent={kind:'correlate';challengeId:string;proof:{state:'not-submitted'}|{state:'submitted';txHash:string;userOpHash:string;execution?:StockExecution}}|{kind:'save';review:StockReview}|{kind:'cancel'|'permit'|'execution'}|
+type StockEvent={kind:'correlate';challengeId:string;proof:{state:'not-submitted'}|{state:'failed'}|{state:'submitted';txHash:string;userOpHash:string;execution?:StockExecution}}|{kind:'save';review:StockReview}|{kind:'cancel'|'permit'|'execution'}|
  {kind:'permit-approval'|'trade-approval';challengeId:string}
 type ReviewStore=ActionStore & {stockReviews?:Record<string,StockReview>}
 
@@ -434,6 +434,9 @@ export function applyStockEvent(store:ReviewStore,owner:string,id:string,event:S
        Object.assign(record.metadata,{executedAt,executionBlock,executionStock,executionUsdc,executionFee})
      }
      record.status='submitted'
+   }else if(proof.state==='failed'){
+     if(record.metadata.txHash||record.metadata.userOpHash)return false
+     record.status='failed'
    }else record.status='not_submitted'
    record.updatedAt=now
    delete reviews[id]
