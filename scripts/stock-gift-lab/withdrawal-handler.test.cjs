@@ -33,6 +33,26 @@ test('review, revalidation, single issue, cancellation and owner isolation',asyn
  fixture.proof={status:'awaiting_approval'}
  const checkOld=()=>run({...confirm,action:'check'})
  assert.equal((await checkOld()).awaitingApproval,true)
+ const saved=Object.values(fixture.db)[0]
+ saved.expires=Date.now()-1000
+ const expired=saved.expires
+ const retryCheck=()=>run({...confirm,action:'check',forReview:true})
+ assert.equal((await checkOld()).expires,expired)
+ assert.equal((await run(confirm)).state,'expired')
+ fixture.proof={status:'pending'}
+ assert.equal((await retryCheck()).expires,expired)
+ fixture.proof={status:'awaiting_approval'}
+ const restored=await retryCheck()
+ assert.equal(restored.awaitingApproval,true)
+ assert.equal(restored.challengeId,undefined)
+ assert.ok(restored.expires>Date.now())
+ assert.equal(restored.id,review.id)
+ assert.equal((await run(confirm,'owner','invalid')).challengeId,undefined)
+ assert.equal((await run(confirm)).challengeId,'challenge')
+ assert.deepEqual(fixture.issued,[review.id])
+ fixture.proof={status:'pending'}
+ assert.equal((await run(confirm)).challengeId,undefined)
+ fixture.proof={status:'awaiting_approval'}
  const otherAddress=await run({...body,pocketId:undefined,address:'0x'+'3'.repeat(40),userToken:'session'}).catch(()=>null)
  assert.equal(otherAddress.state,'insufficient-usdc')
  fixture.available=2000n

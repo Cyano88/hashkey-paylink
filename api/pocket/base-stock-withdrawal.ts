@@ -178,7 +178,7 @@ export default async function withdraw(req:Request,res:Response){
    })
    return res.json(view(records(r).find(row=>samePayment(row,quoted))??r))
   }
-  const r=records(await readDurableJson<Journal>(key)).find(row=>row.id===b.id)
+  let r=records(await readDurableJson<Journal>(key)).find(row=>row.id===b.id)
   if(!r||r.owner!==owner||r.id!==b.id)return res.status(404).json({state:'unavailable'})
   if(r.stage==='sent'||r.stage==='failed')return res.json(view(r))
   check(typeof b.userToken==='string'&&b.userToken.trim()&&b.userToken.length<=8000)
@@ -188,17 +188,31 @@ export default async function withdraw(req:Request,res:Response){
     const {recoverCircleNativeSendChallenge}=await import('../circle-solana-email.js')
     const recovered=await recoverCircleNativeSendChallenge({...session,refId:'pocket:stock-withdraw:'+r.id})
     if(!recovered)return res.json(view(r))
-    return res.json(view(await update(old=>{
-     check(old?.owner===owner&&old.id===r.id)
+    r=await update(old=>{
+     check(old?.owner===owner&&old.id===b.id)
      return old.stage==='issuing'?{...old,stage:'approval',challenge:recovered}:old
-    })))
+    })
    }
    if(r.stage!=='approval'||!r.challenge)return res.json(view(r))
    const {readCircleEvmChallenge}=await import('../circle-solana-email.js')
    const proof=await readCircleEvmChallenge({...session,stockCheck:true,challengeId:r.challenge})
-   if(proof.status==='awaiting_approval')return res.json({...view(r),awaitingApproval:true})
+   if(proof.status==='awaiting_approval'){
+    // Only a foreground retry can refresh Pocket's display window. Never replace,
+    // extend or expose the Circle challenge here. Confirm still needs fresh proof.
+    const original=r
+    if(b.forReview===true&&stockWithdrawalsEnabled()&&original.expires<=Date.now()+15000){
+     const refreshed=await update(old=>{
+      check(old?.id===original.id&&old.owner===owner)
+      if(old.stage!=='approval'||old.challenge!==original.challenge||old.expires!==original.expires)return old
+      return {...old,expires:Date.now()+120000}
+     })
+     if(refreshed.stage!=='approval'||refreshed.challenge!==original.challenge)return res.json(view(refreshed))
+     return res.json({...view(refreshed),awaitingApproval:true})
+    }
+    return res.json({...view(original),awaitingApproval:true})
+   }
    const finish=(stage:'failed'|'sent',hash?:string)=>update(old=>{
-    check(old?.id===r.id&&old.owner===owner)
+    check(old&&old.id===b.id&&old.owner===owner)
     return old.stage==='approval'?{...old,stage,hash}:old
    })
    if(proof.status==='failed'&&(('notSubmitted'in proof&&proof.notSubmitted)||('stockFailure'in proof&&proof.stockFailure)))return res.json(view(await finish('failed')))
@@ -230,9 +244,14 @@ export default async function withdraw(req:Request,res:Response){
   check(current.sender===r.sender&&current.walletId===r.walletId&&current.raw===r.raw&&current.asset===r.asset&&current.ratio===r.ratio)
   const {prepareCircleGasStationBatch}=await import('../circle-solana-email.js')
   if(r.stage==='approval'&&r.challenge){
+   withdrawalData(r)
+   if(available<BigInt(r.fee))return res.status(409).json({state:'insufficient-usdc'})
    const {readCircleEvmChallenge}=await import('../circle-solana-email.js')
    const currentState=await readCircleEvmChallenge({...session,stockCheck:true,challengeId:r.challenge})
-   return res.json({...view(r),...(currentState.status==='awaiting_approval'?{challengeId:r.challenge}:{})})
+   const latest=records(await readDurableJson<Journal>(key)).find(row=>row.id===b.id&&row.owner===owner)
+   check(latest)
+   const unsigned=currentState.status==='awaiting_approval'&&latest.stage==='approval'&&latest.challenge===r.challenge&&latest.expires>Date.now()
+   return res.json({...view(latest),...(unsigned?{challengeId:r.challenge}:{})})
   }
   // Keep the reviewed fee fixed. Pocket absorbs gas changes before execution.
   const callData=withdrawalData(r)
