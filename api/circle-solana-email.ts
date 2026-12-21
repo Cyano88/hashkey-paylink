@@ -285,6 +285,21 @@ export async function createCircleGasStationEvmChallenge(input: {
     walletAddress: input.walletAddress,
     wallets: ownedWallet ? [ownedWallet] : [],
   })
+  return issueVerifiedBatch(input,wallet)
+}
+
+// Scoped to one request. The simulation and approval share the same verified
+// wallet, user token and immutable calldata. No cross-request credential cache.
+export async function prepareCircleGasStationBatch(input:Parameters<typeof estimateCircleOwnedEvmBatch>[0]){
+ const fixed={...input}
+ const owned=await readCircleUserWallet(fixed.userToken,fixed.chain,fixed.walletId)
+ const wallet=requireCircleGasStationEvmWallet({...fixed,wallets:owned?[owned]:[]})
+ const gas=await verifiedEstimator(fixed)(fixed.callData)
+ return {gas,issue:({refId,idempotencyKey}:{refId:string;idempotencyKey:string})=>
+   issueVerifiedBatch({...fixed,refId,idempotencyKey},wallet)}
+}
+
+function issueVerifiedBatch(input:Parameters<typeof createCircleGasStationEvmChallenge>[0],wallet:ReturnType<typeof requireCircleGasStationEvmWallet>){
   return circleJson<{
     challengeId?: string
     id?: string
@@ -444,6 +459,9 @@ export async function ownedBatchEstimator(input:{chain:CircleGasStationEvmChain;
  if(!input.userToken||input.userToken.length>8000)throw Error('Unlock Pocket to estimate this bridge.')
  const owned=await readCircleUserWallet(input.userToken,input.chain,input.walletId)
  requireCircleGasStationEvmWallet({...input,wallets:owned?[owned]:[]})
+ return verifiedEstimator(input)
+}
+function verifiedEstimator(input:Parameters<typeof ownedBatchEstimator>[0]){
  return async(callData:string)=>{
  if(!/^0x[0-9a-f]+$/i.test(callData)||callData.length>60000)throw Error('Invalid batch')
  const estimate=await circleJson<{high?:{networkFeeRaw?:string;networkFee?:string}}>('/v1/w3s/transactions/contractExecution/estimateFee',{method:'POST',userToken:input.userToken,apiKey:circleApiKey({chain:input.chain}),body:JSON.stringify({walletId:input.walletId,contractAddress:input.walletAddress,callData})})

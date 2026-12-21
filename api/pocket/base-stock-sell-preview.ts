@@ -3,7 +3,7 @@ import type {Request,Response} from 'express'
 import {verifiedPrivyUser} from '../local-currency-profile.js'
 import {reviewBaseStock} from './base-stock-cash.js'
 
-type Order={symbol:string;side:'sell'|'buy';inputUnits:string}
+type Order={symbol:string;side:'sell'|'buy';inputUnits:string;protectUnits?:string}
 type Check=(owner:string,symbol:string,side:'buy'|'sell')=>Promise<boolean>
 type Read=(owner:string,order:Order,token:string,dependencies:{eligible:Check})=>ReturnType<typeof reviewBaseStock>
 
@@ -17,9 +17,10 @@ function createPreview(side:Order["side"],eligible:Check,verify=verifiedPrivyUse
       if(!body||typeof body.symbol!=='string'||body.symbol.length>32||
           typeof body.inputUnits!=='string'||!/^[1-9]\d{0,17}$/.test(body.inputUnits)||
           typeof body.userToken!=='string'||!body.userToken.trim()||body.userToken.length>8000||
-          Object.keys(body).some(key=>!['symbol','inputUnits','userToken'].includes(key)))
+          (body.protectUnits!==undefined&&(typeof body.protectUnits!=='string'||!/^[1-9]\d{0,35}$/.test(body.protectUnits)))||
+          Object.keys(body).some(key=>!['symbol','inputUnits','userToken','protectUnits'].includes(key)))
         return res.status(400).json({state:'invalid'})
-      const order:Order={symbol:body.symbol,side,inputUnits:body.inputUnits}
+      const order:Order={symbol:body.symbol,side,inputUnits:body.inputUnits,...(body.protectUnits?{protectUnits:body.protectUnits}:{})}
       const prepared=await orders?.prepare(userId,order,body.userToken)
       const result=prepared?.result??await read(userId,order,body.userToken,{eligible})
       if(result.state==='smaller-sale-available'){

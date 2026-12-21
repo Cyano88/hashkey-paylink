@@ -8,7 +8,7 @@ import {readCircleLink,circleLinkKey} from '../privy-circle-link.js'
 
 const usdc='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
 import {baseStocks} from './base-stock-assets.js'
-type Order={symbol:string;side:'buy'|'sell';inputUnits:string}
+type Order={symbol:string;side:'buy'|'sell';inputUnits:string;protectUnits?:string}
 async function getSigner(address:Address){
   const client=createPublicClient({chain:baseChain,transport:http(process.env.PRIVATE_RPC_URL||'https://mainnet.base.org',{timeout:5000,retryCount:0})})
   if(await client.getChainId()!==8453)throw Error('Wrong stock network')
@@ -185,7 +185,7 @@ export async function reviewBaseStock(owner:string,order:Order,userToken:string,
     if(record(benchmark)&&benchmark.liquidityAvailable===false)return {state:'no-liquidity'} as const
     validatePrice(benchmark,request)
     if(benchmark.issues.balance!==null)return {state:'no-liquidity'} as const
-    const route=await stockRoute(wallet.address,amount,true,symbol,BigInt(benchmark.minToAmount),direct)
+    const route=await stockRoute(wallet.address,amount,true,symbol,BigInt(benchmark.minToAmount),direct,order.protectUnits?(BigInt(order.protectUnits)*10n**18n+multiplier-1n)/multiplier:0n)
     if(!route||shareUnits(route.minimum,multiplier)<=0n)return {state:'no-liquidity'} as const
     const {out,minimum,deadline,callData,details}=route
     const {estimateCircleOwnedEvmBatch}=await import('../circle-solana-email.js')
@@ -208,7 +208,7 @@ export async function reviewBaseStock(owner:string,order:Order,userToken:string,
   if(!request||!isAddress(request.taker))throw Error('Missing sale wallet')
   const amount=BigInt(order.inputUnits)
   const direct=await salePrice(amount,false,order.symbol).catch(()=>null)
-  const route=await stockRoute(request.taker,amount,false,order.symbol,BigInt(result.minimumOutputUnits),direct)
+  const route=await stockRoute(request.taker,amount,false,order.symbol,BigInt(result.minimumOutputUnits),direct,BigInt(order.protectUnits??'0'))
   if(!route)return {state:'no-liquidity'} as const
   const {out,minimum,deadline,callData,details}=route
   const {estimateCircleOwnedEvmBatch}=await import('../circle-solana-email.js')

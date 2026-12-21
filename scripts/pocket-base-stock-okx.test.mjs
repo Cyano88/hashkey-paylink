@@ -20,6 +20,13 @@ for(const buy of [true,false])test('OKX '+(buy?'buy':'sell')+' bounds, reviewed 
  const payload={routerResult:{chainIndex:'8453',fromToken:{tokenContractAddress:from},toToken:{tokenContractAddress:to},fromTokenAmount:String(net),toTokenAmount:'100000'},tx:{from:wallet,to:router,value:'0',data:swap()}}
  const read=async(path,args)=>{assert.equal(path,'swap');assert.equal(args.amount,String(net));assert.equal(args.swapReceiverAddress,wallet);return payload}
  const route=await okxStockFallback(i,99600n,read)
+ const protectedRoute=await okxStockFallback(i,99600n,read,99800n)
+ assert.equal(decode(decode(protectedRoute.callData)[0][2].data)[2][3],99800n)
+ for(const [floor,expected] of [[99800n,99800n],[100001n,99600n],[1n,99600n]]){
+   const direct=await stockRoute(wallet,i.amount,buy,i.symbol,99600n,{out:100000n,tick:10,venue:'aero'},floor)
+   assert.equal(direct.minimum,expected)
+   assert.equal((await okxStockFallback(i,99600n,read,floor)).minimum,expected)
+ }
  const [calls]=decode(route.callData)
  assert.equal(calls.length,buy?5:4)
  assert.equal(calls[2].target.toLowerCase(),router)

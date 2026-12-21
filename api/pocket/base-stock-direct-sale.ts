@@ -108,12 +108,13 @@ export function purchaseBatch(wallet:Address,gross:bigint,minimum:bigint,deadlin
 
 // Prefer direct quotes, querying the aggregator only when the independent
 // price floor cannot be met. No parallel provider fees or additional prompt.
-export async function stockRoute(wallet:Address,amount:bigint,buy:boolean,symbol:string,reference:bigint,direct:Awaited<ReturnType<typeof salePrice>>){
+export async function stockRoute(wallet:Address,amount:bigint,buy:boolean,symbol:string,reference:bigint,direct:Awaited<ReturnType<typeof salePrice>>,protect=0n){
  const fee=buy?purchaseFee(amount):0n
- if(!direct||direct.out<reference)return okxStockFallback({wallet,amount,buy,symbol,fee},reference).catch(()=>null)
+ if(!direct||direct.out<reference)return okxStockFallback({wallet,amount,buy,symbol,fee},reference,undefined,protect).catch(()=>null)
  const {out,tick,venue}=direct
  const floor=(out*99n+99n)/100n
- const minimum=floor>reference?floor:reference
+ const required=floor>reference?floor:reference
+ const minimum=protect>required&&protect<=out?protect:required
  const deadline=Math.floor(Date.now()/1000)+60
  const callData=(buy?purchaseBatch:saleBatch)(wallet,amount,minimum,deadline,symbol,tick,venue)
  return {out,minimum,deadline,callData,details:{tick,venue}}
@@ -133,16 +134,19 @@ export const directSale:Controls['step']=async(saved,session,{reserve,eligible})
   review.deadline*1000>=saved.expiresAt&&review.deadline*1000<=Date.now()+65000&&Date.now()<saved.expiresAt)
  const data=venue==='okx'?okxStockBatch({wallet,amount,buy,symbol,fee},review.data!,out,min,review.deadline):
    (buy?purchaseBatch:saleBatch)(wallet,amount,min,review.deadline,symbol,tick!,venue)
- check(keccak256(data)===e.calldataHash&&await eligible(owner,symbol,side))
- const link=await readCircleLink(circleLinkKey(owner,'base','payment'))
+ check(keccak256(data)===e.calldataHash)
+ const [allowed,link,{prepareCircleGasStationBatch}]=await Promise.all([
+   eligible(owner,symbol,side),readCircleLink(circleLinkKey(owner,'base','payment')),import('../circle-solana-email.js')
+ ])
+ check(allowed)
  check(link?.privyUserId===owner&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'&&
    link.circleWalletId===walletId&&link.circleWalletAddress.toLowerCase()===wallet.toLowerCase())
- const {estimateCircleOwnedEvmBatch,createCircleGasStationEvmChallenge}=await import('../circle-solana-email.js')
  const args={userToken:session.userToken,walletId,walletAddress:wallet,chain:'base' as const,callData:data}
- const [gas,price]=await Promise.all([estimateCircleOwnedEvmBatch(args),venue==='okx'?null:salePrice(amount-fee,buy,symbol,tick,venue)])
+ const [{gas,issue},price]=await Promise.all([prepareCircleGasStationBatch(args),venue==='okx'?null:salePrice(amount-fee,buy,symbol,tick,venue)])
  check(Number.isFinite(Number(gas))&&Number(gas)>0&&(venue==='okx'||price&&price.out>=min)&&Date.now()+5000<saved.expiresAt)
  check(await reserve({owner,operationKey,orderId:saved.orderId},'execution'))
- const response=await createCircleGasStationEvmChallenge({...args,refId:'stock:'+operationKey,idempotencyKey:operationKey})
+ check(Date.now()+5000<saved.expiresAt)
+ const response=await issue({refId:'stock:'+operationKey,idempotencyKey:operationKey})
  check(response?.challengeId)
  return {state:'trade-approval',challengeId:response.challengeId}
 }

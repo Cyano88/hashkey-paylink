@@ -51,7 +51,7 @@ export function okxStockBatch(i:Input,data:Hex,out:bigint,min:bigint,deadline:nu
  return batch
 }
 
-export async function okxStockFallback(i:Input,reference:bigint,read=okxGet){
+export async function okxStockFallback(i:Input,reference:bigint,read=okxGet,protect=0n){
  const {from,to,net}=tokens(i)
  check(reference>0n)
  const response=await read('swap',{chainIndex:'8453',fromTokenAddress:from,toTokenAddress:to,amount:String(net),
@@ -66,7 +66,8 @@ export async function okxStockFallback(i:Input,reference:bigint,read=okxGet){
  if(out<reference)return null
  const deadline=Math.floor(Date.now()/1000)+60
  const limit=(out*995n+999n)/1000n
- const minimum=limit>reference?limit:reference
+ const required=limit>reference?limit:reference
+ const minimum=protect>required&&protect<=out?protect:required
  const callData=okxStockBatch(i,data,out,minimum,deadline)
  return {out,minimum,deadline,callData,details:{venue:'okx' as const,data}}
 }
