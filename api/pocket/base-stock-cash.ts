@@ -1,5 +1,5 @@
 import {stockStatus} from './base-stock-registry.js'
-import {purchaseBatch,purchaseFee,saleBatch,salePrice} from './base-stock-direct-sale.js'
+import {purchaseFee,stockRoute,salePrice} from './base-stock-direct-sale.js'
 import {generateJwt} from '@coinbase/cdp-sdk/auth'
 import {createPublicClient,http,keccak256,isAddress,zeroAddress,parseAbi,type Address} from 'viem'
 import {base as baseChain} from 'viem/chains'
@@ -181,20 +181,17 @@ export async function reviewBaseStock(owner:string,order:Order,userToken:string,
     if(balance<amount)return {state:'insufficient-usdc',shortfallUnits:String(amount-balance)} as const
     const fee=purchaseFee(amount),net=amount-fee
     const request={taker:base.depositor,signerAddress,fromToken:usdc,toToken:stock.address,fromAmount:String(net)}
-    const [route,benchmark]=await Promise.all([salePrice(net,true,symbol),(deps.price??coinbasePrice)({...request})])
-    if(!route||record(benchmark)&&benchmark.liquidityAvailable===false)return {state:'no-liquidity'} as const
+    const [direct,benchmark]=await Promise.all([salePrice(net,true,symbol).catch(()=>null),(deps.price??coinbasePrice)({...request})])
+    if(record(benchmark)&&benchmark.liquidityAvailable===false)return {state:'no-liquidity'} as const
     validatePrice(benchmark,request)
-    if(benchmark.issues.balance!==null||route.out<BigInt(benchmark.minToAmount))return {state:'no-liquidity'} as const
-    const {out,tick,venue}=route
-    const floor=(out*99n+99n)/100n
-    const minimum=floor>BigInt(benchmark.minToAmount)?floor:BigInt(benchmark.minToAmount)
-    if(shareUnits(minimum,multiplier)<=0n)return {state:'no-liquidity'} as const
-    const deadline=Math.floor(Date.now()/1000)+60
-    const callData=purchaseBatch(wallet.address,amount,minimum,deadline,symbol,tick,venue)
+    if(benchmark.issues.balance!==null)return {state:'no-liquidity'} as const
+    const route=await stockRoute(wallet.address,amount,true,symbol,BigInt(benchmark.minToAmount),direct)
+    if(!route||shareUnits(route.minimum,multiplier)<=0n)return {state:'no-liquidity'} as const
+    const {out,minimum,deadline,callData,details}=route
     const {estimateCircleOwnedEvmBatch}=await import('../circle-solana-email.js')
     const gas=await estimateCircleOwnedEvmBatch({chain:'base',userToken,walletId:base.id,walletAddress:wallet.address,callData})
     if(!Number.isFinite(Number(gas))||Number(gas)<=0||deadline*1000<=Date.now()+5000)throw Error('Buy estimate unavailable')
-    deps.retain?.({route:'base-direct-buy-v2',deadline,tick,venue,multiplier:String(multiplier)},{taker:base.depositor,signerAddress,fromToken:usdc,toToken:stock.address,
+    deps.retain?.({route:'base-direct-buy-v2',deadline,...details,multiplier:String(multiplier)},{taker:base.depositor,signerAddress,fromToken:usdc,toToken:stock.address,
       fromAmount:String(net),permitHash:'',calldataHash:keccak256(callData),minimumOutputUnits:String(minimum),expectedOutputUnits:String(out)})
     return {state:'preview',side,symbol,inputUnits,approvalUnits:String(net),swapInputUnits:String(net),executable:false,
       reviewedEnvelope:true,signatureVerified:false,simulationIncomplete:false,platformFeeUsdcUnits:String(fee),
@@ -209,22 +206,16 @@ export async function reviewBaseStock(owner:string,order:Order,userToken:string,
   }},deps.price??coinbasePrice)
   if(result.state!=='preview')return result
   if(!request||!isAddress(request.taker))throw Error('Missing sale wallet')
-  // Only use the provider price as a benchmark. Never execute provider-supplied calldata.
   const amount=BigInt(order.inputUnits)
-  const route=await salePrice(amount,false,order.symbol)
+  const direct=await salePrice(amount,false,order.symbol).catch(()=>null)
+  const route=await stockRoute(request.taker,amount,false,order.symbol,BigInt(result.minimumOutputUnits),direct)
   if(!route)return {state:'no-liquidity'} as const
-  const {out,tick,venue}=route
-  const floor=(out*99n+99n)/100n
-  const reference=BigInt(result.minimumOutputUnits)
-  const minimum=floor>reference?floor:reference
-  if(out<minimum||minimum===0n)return {state:'no-liquidity'} as const
-  const deadline=Math.floor(Date.now()/1000)+60
-  const callData=saleBatch(request.taker,amount,minimum,deadline,order.symbol,tick,venue)
+  const {out,minimum,deadline,callData,details}=route
   const {estimateCircleOwnedEvmBatch}=await import('../circle-solana-email.js')
   const gas=await estimateCircleOwnedEvmBatch({chain:'base',userToken,walletId,walletAddress:request.taker,callData})
   if(!Number.isFinite(Number(gas))||Number(gas)<=0||deadline*1000<=Date.now()+5000)throw Error('Sale estimate unavailable')
   const calldataHash=keccak256(callData)
-  deps.retain?.({route:'base-direct-sell-v2',deadline,tick,venue,multiplier:result.tradeMultiplier},{...request,permitHash:'',calldataHash,
+  deps.retain?.({route:'base-direct-sell-v2',deadline,...details,multiplier:result.tradeMultiplier},{...request,permitHash:'',calldataHash,
     minimumOutputUnits:String(minimum),expectedOutputUnits:String(out)})
   return {...result,expectedOutputUnits:String(out),minimumOutputUnits:String(minimum),
     approvalUnits:order.inputUnits,quotedFeeUsdcUnits:'0',simulationIncomplete:false,

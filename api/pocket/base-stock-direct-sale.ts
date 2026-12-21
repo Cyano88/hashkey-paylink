@@ -1,5 +1,6 @@
+import {okxStockBatch,okxStockFallback} from './base-stock-okx.js'
 import {EVM_PLATFORM_TREASURY} from '../../src/lib/platformFees.js'
-import {createPublicClient,http,parseAbi,encodeFunctionData,keccak256,isAddress,zeroAddress,type Address} from 'viem'
+import {createPublicClient,http,parseAbi,encodeFunctionData,keccak256,isAddress,zeroAddress,type Address,type Hex} from 'viem'
 import {base} from 'viem/chains'
 import type {Controls} from './base-stock-orders.js'
 import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
@@ -105,27 +106,41 @@ export function purchaseBatch(wallet:Address,gross:bigint,minimum:bigint,deadlin
  return encodeFunctionData({abi,functionName:'executeBatch',args:[calls]})
 }
 
+// Prefer direct quotes, querying the aggregator only when the independent
+// price floor cannot be met. No parallel provider fees or additional prompt.
+export async function stockRoute(wallet:Address,amount:bigint,buy:boolean,symbol:string,reference:bigint,direct:Awaited<ReturnType<typeof salePrice>>){
+ const fee=buy?purchaseFee(amount):0n
+ if(!direct||direct.out<reference)return okxStockFallback({wallet,amount,buy,symbol,fee},reference).catch(()=>null)
+ const {out,tick,venue}=direct
+ const floor=(out*99n+99n)/100n
+ const minimum=floor>reference?floor:reference
+ const deadline=Math.floor(Date.now()/1000)+60
+ const callData=(buy?purchaseBatch:saleBatch)(wallet,amount,minimum,deadline,symbol,tick,venue)
+ return {out,minimum,deadline,callData,details:{tick,venue}}
+}
+
 export const directSale:Controls['step']=async(saved,session,{reserve,eligible})=>{
  const {owner,walletId,expected:e,operationKey,symbol,side,inputUnits}=saved
  const wallet=e.taker,amount=BigInt(inputUnits),min=BigInt(e.minimumOutputUnits),out=BigInt(e.expectedOutputUnits)
- const review=saved.review as {route:string;deadline:number;tick?:number;venue?:Venue}
+ const review=saved.review as {route:string;deadline:number;tick?:number;venue?:Venue|'okx';data?:Hex}
  const venue=review.venue===undefined?'aero':review.venue
  const stock=stockAddress(symbol),tick=review.route.startsWith('nvda-')?10:review.tick
- check(typeof tick==='number'&&validTier(venue,tick))
+ check(venue==='okx'?review.data&&tick===undefined&&!review.route.startsWith('nvda-'):typeof tick==='number'&&validTier(venue,tick))
  const buy=side==='buy',fee=buy?purchaseFee(amount):0n
  check(directStockReview(symbol,side,review)&&saved.stage==='review'&&session.owner===owner&&session.userToken&&!session.signature&&
   (buy||side==='sell')&&isAddress(wallet)&&e.fromToken===(buy?usdc:stock)&&e.toToken===(buy?stock:usdc)&&e.fromAmount===String(amount-fee)&&
   saved.platformFeeUsdcUnits===String(fee)&&saved.quotedFeeUsdcUnits===String(fee)&&min<=out&&min*100n>=out*99n&&
   review.deadline*1000>=saved.expiresAt&&review.deadline*1000<=Date.now()+65000&&Date.now()<saved.expiresAt)
- const data=(buy?purchaseBatch:saleBatch)(wallet,amount,min,review.deadline,symbol,tick,venue)
+ const data=venue==='okx'?okxStockBatch({wallet,amount,buy,symbol,fee},review.data!,out,min,review.deadline):
+   (buy?purchaseBatch:saleBatch)(wallet,amount,min,review.deadline,symbol,tick!,venue)
  check(keccak256(data)===e.calldataHash&&await eligible(owner,symbol,side))
  const link=await readCircleLink(circleLinkKey(owner,'base','payment'))
  check(link?.privyUserId===owner&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'&&
    link.circleWalletId===walletId&&link.circleWalletAddress.toLowerCase()===wallet.toLowerCase())
  const {estimateCircleOwnedEvmBatch,createCircleGasStationEvmChallenge}=await import('../circle-solana-email.js')
  const args={userToken:session.userToken,walletId,walletAddress:wallet,chain:'base' as const,callData:data}
- const [gas,price]=await Promise.all([estimateCircleOwnedEvmBatch(args),salePrice(amount-fee,buy,symbol,tick,venue)])
- check(Number.isFinite(Number(gas))&&Number(gas)>0&&price&&price.out>=min&&Date.now()+5000<saved.expiresAt)
+ const [gas,price]=await Promise.all([estimateCircleOwnedEvmBatch(args),venue==='okx'?null:salePrice(amount-fee,buy,symbol,tick,venue)])
+ check(Number.isFinite(Number(gas))&&Number(gas)>0&&(venue==='okx'||price&&price.out>=min)&&Date.now()+5000<saved.expiresAt)
  check(await reserve({owner,operationKey,orderId:saved.orderId},'execution'))
  const response=await createCircleGasStationEvmChallenge({...args,refId:'stock:'+operationKey,idempotencyKey:operationKey})
  check(response?.challengeId)
