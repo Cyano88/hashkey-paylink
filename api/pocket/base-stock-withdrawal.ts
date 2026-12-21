@@ -11,6 +11,7 @@ import {nativeFeeToUsdcUnits,readNativeUsdcRate} from '../payment-network-fees.j
 
 const usdc='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
 const treasury=evmGasRecipient({feeRoutingVersion:2})
+const maxGasUsdc=2_000_000n // Mirror the Base policy, including a wallet's first operation.
 const scale=10n**18n
 const contracts=new Set(Object.values(baseStocks).map(v=>v.address.toLowerCase()))
 const abi=parseAbi(['function uiMultiplier() view returns (uint256)','function executeBatch((address target,uint256 value,bytes data)[] calls)'])
@@ -112,8 +113,10 @@ async function quote(plan:Plan,available:bigint,userToken:string):Promise<Quoted
  const batch=(units:bigint)=>({...plan,fee:String(units),feeRecipient:treasury})
  const gas=async(units:bigint)=>nativeFeeToUsdcUnits(await estimate(withdrawalData(batch(units))),rate)
  const first=await gas(1n)
+ check(first<=maxGasUsdc)
  if(first>available)return null
  const fee=await gas(first)
+ check(fee<=maxGasUsdc)
  return fee>available?null:batch(fee)
 }
 
@@ -194,12 +197,31 @@ export default async function withdraw(req:Request,res:Response){
   const callData=withdrawalData(r)
   if(available<BigInt(r.fee))return res.status(409).json({state:'insufficient-usdc'})
   const batch=await prepareCircleGasStationBatch({...session,callData})
-  check(Number.isFinite(Number(batch.gas))&&Number(batch.gas)>0)
+  const gasUnits=nativeFeeToUsdcUnits(batch.gas,await readNativeUsdcRate('ethereum'))
+  if(gasUnits>maxGasUsdc||BigInt(r.fee)>maxGasUsdc){
+   return res.json(view(await update(old=>{
+    check(old?.owner===owner&&old.id===r.id&&old.stage==='review')
+    return {...old,stage:'failed'}
+   })))
+  }
   await update(old=>{
    check(old?.owner===owner&&old.id===r.id&&old.stage==='review'&&old.expires>Date.now())
    return {...old,stage:'issuing'}
   })
-  const {challengeId}=await batch.issue({refId:'pocket:stock-withdraw:'+r.id,idempotencyKey:r.id})
+  let challengeId:string|undefined
+  try{
+   const issued=await batch.issue({refId:'pocket:stock-withdraw:'+r.id,idempotencyKey:r.id})
+   challengeId=issued.challengeId
+  }catch(error){
+   // Only an explicit provider rejection can unlock the next withdrawal.
+   // Timeouts, conflicts and server errors must retain the recovery reference.
+   const e=error as {status?:number;body?:{code?:number;data?:unknown}}
+   if(![400,401,403,422].includes(e?.status??0)||!Number.isInteger(e.body?.code)||e.body?.data)throw error
+   return res.json(view(await update(old=>{
+    check(old?.owner===owner&&old.id===r.id)
+    return old.stage==='issuing'?{...old,stage:'failed'}:old
+   })))
+  }
   check(challengeId)
   const saved=await update(old=>{
    check(old?.owner===owner&&old.id===r.id&&old.stage==='issuing')
