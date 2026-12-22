@@ -1,3 +1,4 @@
+import {marketBlockTag} from './polymarket-finality.js'
 import {createPublicClient, getAddress, http, parseAbiItem, type Hex} from 'viem'
 import {base,cash} from './polymarket-cash.js'
 import type {FundingRoute} from './polymarket-funding-proof.js'
@@ -60,7 +61,7 @@ async function readSource(route:FundingRoute,e:Evidence,history:Prior[]){
   const url=route.reverse?process.env.POLYMARKET_RPC_URL:process.env.PRIVATE_RPC_URL
   if(!url?.startsWith('https://')||e.block<300n||!validHash(e.source)||e.destinationTime<e.time)return false
   const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:5500,batch:true})})
-  const [chain,tip]=await Promise.all([rpc.getChainId(),rpc.getBlock({blockTag:'safe'})])
+  const [chain,tip]=await Promise.all([rpc.getChainId(),rpc.getBlock({blockTag:marketBlockTag(route.reverse?137:8453)})])
   if(chain!==(route.reverse?137:8453)||tip.number===null||tip.number<e.block||Number(tip.timestamp)*1000<e.destinationTime+10000)return false
   const end=tip.number>e.block+1200n?e.block+1200n:tip.number
   if(end!==tip.number){

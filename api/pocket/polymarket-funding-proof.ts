@@ -1,3 +1,4 @@
+import {marketBlockTag} from './polymarket-finality.js'
 import {createPublicClient, http, parseEventLogs, erc20Abi, type Address, type Hex, type TransactionReceipt} from 'viem'
 import {base,cash} from './polymarket-cash.js'
 
@@ -26,7 +27,7 @@ export async function confirmedReceipt(leg:'source'|'credit',tx:Hex){
   const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:4500})})
   if(await rpc.getChainId()!==(source?8453:137))throw Error('Unexpected network')
   const receipt=await rpc.getTransactionReceipt({hash:tx})
-  const head=await rpc.getBlock({blockTag:'safe'})
+  const head=await rpc.getBlock({blockTag:marketBlockTag(source?8453:137)})
   if(head.number===null||head.number<receipt.blockNumber)return
   const block=await rpc.getBlock({blockNumber:receipt.blockNumber})
   if(!same(block.hash,receipt.blockHash))return

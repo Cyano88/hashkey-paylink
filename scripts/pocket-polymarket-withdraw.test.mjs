@@ -101,3 +101,10 @@ test('a disabled release rejects every value moving action before looking up rou
   assert.equal(permitBridgeRequest(user,61000),true)
  }finally{if(previous===undefined)delete process.env.POCKET_POLYMARKET_TRANSFERS;else process.env.POCKET_POLYMARKET_TRANSFERS=previous}
 })
+
+test('network readiness and receipts use supported finality tags with no latest fallback',async()=>{
+ const {marketBlockTag}=await import('../api/pocket/polymarket-finality.ts')
+ assert.equal(marketBlockTag(8453),'safe')
+ assert.equal(marketBlockTag(137),'finalized')
+ assert.throws(()=>marketBlockTag(1))
+})

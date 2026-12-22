@@ -1,3 +1,4 @@
+import {marketBlockTag} from './polymarket-finality.js'
 import {createPublicClient,http,type Address,type Hex} from 'viem'
 import {base,cash,bridgeMinimum,bridgeRequest,cashDependencies} from './polymarket-cash.js'
 import {marketBalance} from './polymarket-balance.js'
@@ -31,7 +32,7 @@ async function networks(){
   const url=asset===base?process.env.PRIVATE_RPC_URL:process.env.POLYMARKET_RPC_URL
   if(!url?.startsWith('https://'))throw Error()
   const client=createPublicClient({transport:http(url,{timeout:5000,retryCount:0})})
-  const [id,block]=await Promise.all([client.getChainId(),client.getBlock({blockTag:'safe'})])
+  const [id,block]=await Promise.all([client.getChainId(),client.getBlock({blockTag:marketBlockTag(Number(asset.chainId))})])
   if(String(id)!==asset.chainId||!block.hash||Number(block.timestamp)<Date.now()/1000-1200)throw Error()
  }))
  last=Date.now()+60000
