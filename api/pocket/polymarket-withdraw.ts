@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {encodeFunctionData,erc20Abi,getAddress,zeroAddress,recoverTypedDataAddress,type Address,type Hex} from 'viem'
+import {createPublicClient,http,parseAbi,encodeFunctionData,erc20Abi,getAddress,zeroAddress,recoverTypedDataAddress,type Address,type Hex} from 'viem'
 import {BuilderConfig} from '@polymarket/builder-signing-sdk'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 import {cash,base,bridgeRequest,cashDependencies} from './polymarket-cash.js'
@@ -19,10 +19,27 @@ function check(v:unknown):asserts v{if(!v)throw Error('Check withdrawal')}
 const units=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,17}$/.test(v)
 async function json(url:string,opts:RequestInit={}){
  const res=await fetch(url,{...opts,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000)})
+ if(!res.ok&&url===relay+'/submit'){
+  // Never log payloads, signatures, headers, or raw provider error text.
+  const message=(await res.text().catch(()=>'')).slice(0,512)
+  const reason=['signature','nonce','deadline','expired','quota','rate limit','unauthorized','invalid payload','insufficient','revert','restricted'].find(k=>message.toLowerCase().includes(k))??'unknown'
+  console.warn('market-withdraw-rejected',{status:res.status,reason})
+ }
  check(res.ok)
  return res.json()
 }
+export async function expiredUnused(market:Address,nonce:string,deadline:string){
+ const url=process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL
+ if(!url?.startsWith('https://')||!/^\d+$/.test(nonce)||!/^\d+$/.test(deadline))return false
+ const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:4500})})
+ if(await rpc.getChainId()!==137)return false
+ const head=await rpc.getBlock({blockTag:'finalized'})
+ if(head.number===null||head.timestamp<=BigInt(deadline))return false
+ const value=await rpc.readContract({address:market,abi:parseAbi(['function nonce() view returns (uint256)']),functionName:'nonce',blockNumber:head.number})
+ return value===BigInt(nonce)
+}
 const deps={
+ expiredUnused,
  now:Date.now,uuid:randomUUID,approve:consumePocketPaymentApproval,balance:marketBalance,
  minimum:cashDependencies.cashMinimum,quote:cashDependencies.quote,
  read:(id:string)=>readDurableJson<DB>(key(id)),
@@ -36,7 +53,7 @@ const deps={
  },
  nonce:async(owner:Address)=>(await json(relay+'/nonce?address='+owner+'&type=WALLET')).nonce as string,
  prepare:async(body:string)=>{
-   const key=process.env.POLYMARKET_BUILDER_API_KEY,secret=process.env.POLYMARKET_BUILDER_SECRET,passphrase=process.env.POLYMARKET_BUILDER_PASSPHRASE
+   const key=process.env.POLYMARKET_BUILDER_API_KEY?.trim(),secret=process.env.POLYMARKET_BUILDER_SECRET?.trim(),passphrase=process.env.POLYMARKET_BUILDER_PASSPHRASE?.trim()
    check(key&&secret&&passphrase)
    const headers=await new BuilderConfig({localBuilderCreds:{key,secret,passphrase}}).generateBuilderHeaders('POST','/submit',body)
    check(headers?.POLY_BUILDER_SIGNATURE)
@@ -103,6 +120,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   const {j}=await current(user,a,id)
   check(j.state==='sign'&&Number(j.deadline)*1000>d.now()&&/^0x[0-9a-f]{130}$/i.test(signature))
   const data=batch(j)
+  if(signature.endsWith('00')||signature.endsWith('01'))signature=(signature.slice(0,-2)+(signature.endsWith('00')?'1b':'1c')) as Hex
   check(getAddress(await recoverTypedDataAddress({...data,signature}))===a.owner)
   const body=JSON.stringify({type:'WALLET',from:a.owner,to:factory,nonce:j.nonce,signature,
    depositWalletParams:{depositWallet:a.market,deadline:j.deadline,calls:data.message.calls}})
@@ -114,10 +132,18 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
    const relayId=(await send()).transactionID
    check(typeof relayId==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(relayId))
    return view(await update(user,reserved,{state:'submitted',relayId}))
-  }catch{return view(reserved)}
+  }catch(error){
+   console.warn('market-withdraw-unconfirmed',error instanceof Error&&error.name==='TimeoutError'?'timeout':'missing-relay-id')
+   return view(reserved)
+  }
  }
  async function status(user:string,a:Account,id:string){
   const {db,j}=await current(user,a,id)
+  if(j.state==='submitting'&&j.deadline&&j.nonce&&Number(j.deadline)*1000<d.now()&&(j.after??0)<=d.now()){
+   const reserved=await update(user,j,{after:d.now()+30000})
+   const unused=await d.expiredUnused(j.market,j.nonce,j.deadline).catch(()=>false)
+   return view(unused?await update(user,reserved,{state:'failed'}):reserved)
+  }
   if(!['submitted','sent'].includes(j.state)||(j.after??0)>d.now())return view(j)
   const r=await update(user,j,{after:d.now()+15000})
   let source=r.source
@@ -143,7 +169,12 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
  async function pending(user:string,a:Account){
   const j=(await d.read(user))?.current
   if(!j||!['submitting','submitted','sent'].includes(j.state))return null
-  return view((await current(user,a,j.id)).j)
+  const {j:active}=await current(user,a,j.id)
+  if(active.state==='submitting'&&Number(active.deadline)*1000<d.now()){
+   const result=await status(user,a,active.id).catch(()=>view(active))
+   return result.state==='failed'?null:result
+  }
+  return view(active)
  }
  return {review,authorize,submit,status,pending}
 }

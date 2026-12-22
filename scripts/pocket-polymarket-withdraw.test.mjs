@@ -14,7 +14,7 @@ const source='0x'+'a'.repeat(64),destination='0x'+'b'.repeat(64)
 function fixture(){
  const c={time:100000,db:{history:[]},calls:0,addresses:0,nonce:'3',success:false}
  const d=withdrawals({now:()=>c.time,read:async()=>c.db,update:async(_,fn)=>c.db=fn(c.db),
-   balance:async()=>amount,approve:async p=>p==='pin',minimum:async()=>2,
+   expiredUnused:async()=>{c.probes=(c.probes||0)+1;return c.unused===true},balance:async()=>amount,approve:async p=>p==='pin',minimum:async()=>2,
    quote:async q=>{assert.equal(q.recipientAddress,a.base);return {quoteId:'q',estToTokenBaseUnit:'1998000'}},
    address:async()=>{c.addresses++;return target},nonce:async()=>c.nonce,
    page:async()=>({transactions:c.success?[{fromChainId:'137',fromTokenAddress:cash.token,fromAmountBaseUnit:amount,
@@ -107,4 +107,28 @@ test('network readiness and receipts use supported finality tags with no latest 
  assert.equal(marketBlockTag(8453),'safe')
  assert.equal(marketBlockTag(137),'finalized')
  assert.throws(()=>marketBlockTag(1))
+})
+
+test('lost acknowledgement only unlocks after expiry and finalized proof of unused nonce',async()=>{
+ const {c,d}=fixture()
+ c.lost=true
+ const {id}=await d.review(user,a,amount)
+ const {typedData}=await d.authorize(user,a,id,'pin')
+ const sig=await signer.signTypedData(typedData)
+ await d.submit(user,a,id,sig.slice(0,-2)+(sig.endsWith('1b')?'00':'01'))
+ assert.equal(c.sent.signature,sig)
+ assert.equal((await d.status(user,a,id)).state,'submitting')
+ assert.equal(c.probes,undefined)
+ c.time+=125000
+ assert.equal((await d.status(user,a,id)).state,'submitting')
+ await assert.rejects(d.review(user,a,amount))
+ c.unused=true
+ await d.pending(user,a)
+ assert.equal(c.probes,1)
+ c.time+=31000
+ assert.equal(await d.pending(user,a),null)
+ assert.equal(c.db.current.state,'failed')
+ await assert.rejects(d.submit(user,a,id,sig))
+ assert.notEqual((await d.review(user,a,amount)).id,id)
+ assert.equal(c.calls,1)
 })
