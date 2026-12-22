@@ -1,3 +1,4 @@
+import {deviceDelivery,deliverGiftDevices} from './gifts/arc-push.js'
 import {isPocketInboxNotice,type PocketNoticeCategory} from '../../src/pocket/lib/pocketInboxPolicy.js'
 import { savePocketNotice } from './notification-store.js'
 import type { Request, Response } from 'express'
@@ -211,8 +212,9 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
   if (snapshot.delivered[deliveryKey]) return true
   const devices = Object.values(snapshot.devices).filter(device => device.ownerId === ownerId).slice(0, 500)
   if (!devices.length) return false
-  const accessToken = serviceAccount ? await firebaseAccessToken(serviceAccount) : ''
-  const responses = await Promise.all(devices.map(async device => {
+  const gift=eventId.startsWith('cash-gift:')
+  const accessToken = serviceAccount ? await firebaseAccessToken(serviceAccount).catch(error=>{if(!gift)throw error;return ''}) : ''
+  const send=async (device:PocketPushDevice) => {
     if (device.platform === 'ios') {
       if (!appleCredentials) return { token: device.token, ok: false, body: 'Apple push is not configured.' }
       const result = await sendApplePushWithEnvironmentFallback(appleCredentials, device.token, eventId, input)
@@ -231,20 +233,24 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
       } }),
     })
     return { token: device.token, ok: response.ok, body: response.ok ? '' : await response.text() }
-  }))
+  }
+  const {results:responses,complete}=gift?await deliverGiftDevices(deliveryKey,devices,snapshot.delivered,send)
+    :{results:await Promise.all(devices.map(send)),complete:false}
+  const delivered=gift?complete:responses.some(result=>result.ok)
   await mutateDurableJson<PocketPushStore>(STORE_KEY, current => {
     const store = normalized(current)
     const cutoff = Date.now() - 45 * 24 * 60 * 60_000
     Object.entries(store.delivered).forEach(([key, deliveredAt]) => { if (deliveredAt < cutoff) delete store.delivered[key] })
-    if (responses.some(result => result.ok)) store.delivered[deliveryKey] = Date.now()
+    if (delivered) store.delivered[deliveryKey] = Date.now()
+    if(gift&&!delivered)for(const result of responses)if(result.ok)store.delivered[deviceDelivery(deliveryKey,result.token)]=Date.now()
     responses.forEach(result => {
       if (!result.ok && /UNREGISTERED|registration-token-not-registered|invalid-registration-token|BadDeviceToken|DeviceTokenNotForTopic/i.test(result.body)) {
-        delete store.devices[result.token]
+        if(store.devices[result.token]?.ownerId===ownerId)delete store.devices[result.token]
       }
     })
     return store
   })
-  return responses.some(result => result.ok)
+  return delivered
 }
 
 export default async function handler(req: Request, res: Response) {

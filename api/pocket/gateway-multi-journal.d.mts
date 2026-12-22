@@ -2,6 +2,7 @@ import type {queryDurablePostgres} from '../render-durable-store.js'
 import type {PublicClient} from 'viem'
 // Only the read/recovery surface is exposed to the server.
 export function multiJournal(query:typeof queryDurablePostgres):{
+  withArcGiftSource<T>(owner:string,address:string,run:()=>Promise<T>):Promise<T>
   start(options:{owner:string;payment:string;sources:{domain:number;depositor:string}[];review:()=>Promise<{total:string;expiresAt:number;proofs:unknown[]}>;submit:()=>Promise<void>}):Promise<{state:string}>
   bankUsed(owner:string):Promise<boolean>
   activeSend(owner:string):Promise<string|undefined>

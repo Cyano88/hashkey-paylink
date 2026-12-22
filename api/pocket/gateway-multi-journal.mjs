@@ -141,5 +141,19 @@ export function multiJournal(query){
   const rows=await sql("SELECT payment FROM pocket_gateway_multi_v1 WHERE active_owner=$1 AND payment LIKE 'bank-direct:%' AND (dispatched IS NOT NULL OR expires>now()) LIMIT 1",[owner])
   return !!rows.length
  }
- return {lookup,start,drain,activeSend,bankUsed,bankProof,bankDelivered}
+ // Gifts persist proof and recovery in the Arc store. Only reserve the shared spending slot here.
+ async function withArcGiftSource(owner,address,run){
+  if(!owner||!/^0x[0-9a-f]{40}$/.test(address))throw Error('Invalid Arc source')
+  const claim=randomUUID(),payment='arc-gift:'+claim
+  await sql('DELETE FROM pocket_gateway_multi_v1 WHERE dispatched IS NULL AND expires<=now()')
+  const rows=await sql(`INSERT INTO pocket_gateway_multi_v1
+    (payment,owner,claim,active_owner,base_lock,arc_lock,expires)
+    VALUES ($1,$2,$3,$2,$1,$4,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING claim`,
+    [payment,owner,claim,address])
+  if(!rows.length)throw Error('Cash source busy')
+  try{return await run()}finally{
+   await sql('DELETE FROM pocket_gateway_multi_v1 WHERE claim=$1 AND payment=$2 AND dispatched IS NULL',[claim,payment])
+  }
+ }
+ return {lookup,start,drain,activeSend,bankUsed,bankProof,bankDelivered,withArcGiftSource}
 }

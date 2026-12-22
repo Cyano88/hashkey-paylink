@@ -1,3 +1,5 @@
+import {bindArcAuthority,type ArcManifest} from './arc-authority.js'
+import {createArcGiftRoutes,type ArcDependencies} from './arc-routes.js'
 import {singleGiftObservation} from './read-sharing.js'
 import {discoverGiftTransactions} from './event-discovery.js'
 import {listCirclePocketActions} from '../../circle-pocket-action-journal.js'
@@ -32,4 +34,20 @@ export const giftService=createGiftService({accountId:multiGiftIdentity,signAcco
  return {address:wallets[0].address as Address,id:wallets[0].address.toLowerCase()}
  }const link=await readCircleLink(circleLinkKey(userId,network));return link?.privyUserId===userId&&link.chain===network?{address:link.circleWalletAddress as Address,id:link.circleWalletId}:undefined},observe:async(record,receiptHint)=>{const deployment=record.deployment.network==='xlayer'?stockGiftDeployments().find(d=>sameGiftDeployment(d,record.deployment)):(record.version===2?MULTI_GIFT_DEPLOYMENTS:GIFT_DEPLOYMENTS)[record.deployment.network],url=rpc(record.deployment.network);if(!deployment||!sameGiftDeployment(deployment,record.deployment)||!url)throw new GiftError(503,'Gift network is not enabled.');return singleGiftObservation(JSON.stringify([record,receiptHint]),()=>observeGift(createPublicClient({transport:http(url,{timeout:10000,retryCount:1})}),record,receiptHint,height=>discoverGiftTransactions(record,height)))},publishReceipts:publishGiftReceipts,readFundingAttempt:readGiftFundingAttempt,challenge:giftCircleChallenge})
 export const giftCodeService=createGiftCodeService({store:durableGiftCodeStore,key:()=>process.env.POCKET_GIFT_CODE_KEY||'',gift:id=>durableGiftStore.read(id),view:id=>giftService.view(id)})
-export default createGiftHandler({stockHistory:async owner=>(await listCirclePocketActions(owner,500)).flatMap(record=>{const row=giftActivityRow(record,'xstocks');return row?[row]:[]}),service:giftService,codes:giftCodeService,identity:async req=>{const identity=await verifiedPrivyUser(req),profile=await localCurrencyProfileRepository.get(identity.userId);return {userId:identity.userId,handle:profile?.pocketId||''}}})
+// No registration means no API, notification worker, or database traffic for Arc.
+type Recovery={escrow:ArcDependencies['escrow'];handler:ArcDependencies['handler'];client:import('./arc-recovery.js').ArcReader}
+let cashRuntime:Readonly<{escrow:string;recovery:Recovery;routes:ReturnType<typeof createArcGiftRoutes>}>|undefined
+export async function registerArcGiftRoutes(manifest:ArcManifest,deps:Pick<ArcDependencies,'directory'|'now'|'store'>&{rail:NonNullable<ArcDependencies['rail']>&{client:Recovery['client']}}){
+ if(cashRuntime)throw Error('Arc gifts already configured')
+ const pinned=Object.freeze({...manifest})
+ const {escrow,handler}=pinned
+ const {directory,now,store,rail}=deps
+ const client=rail.client
+ const authority=await bindArcAuthority(client,pinned)
+ if(cashRuntime)throw Error('Arc gifts already configured')
+ const routes=createArcGiftRoutes({directory,now,store,rail,handler,escrow,...authority})
+ cashRuntime=Object.freeze({escrow,recovery:{escrow,handler,client},routes})
+}
+export function arcRecovery(){return cashRuntime?.recovery}
+export function activeArcGiftEscrow(){return cashRuntime?.escrow}
+export default createGiftHandler({get arcGifts(){return cashRuntime?.routes},stockHistory:async owner=>(await listCirclePocketActions(owner,500)).flatMap(record=>{const row=giftActivityRow(record,'xstocks');return row?[row]:[]}),service:giftService,codes:giftCodeService,identity:async req=>{const identity=await verifiedPrivyUser(req),profile=await localCurrencyProfileRepository.get(identity.userId);return {userId:identity.userId,handle:profile?.pocketId||''}}})

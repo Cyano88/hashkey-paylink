@@ -439,7 +439,7 @@ app.all('/api/pocket/paylinks',          strictLimiter, pocketPaylinksHandler)
 app.get('/api/pocket/notifications', readLimiter, pocketNotificationsHandler)
 app.post('/api/pocket/notifications', strictLimiter, pocketNotificationsHandler)
 app.get('/api/pocket/gifts', readLimiter, pocketGiftsHandler)
-app.all('/api/pocket/gifts', (req,res,next)=>(['prepare-claim','claim-status','owner-status'].includes(req.body?.action)?readLimiter:strictLimiter)(req,res,next), pocketGiftsHandler)
+app.all('/api/pocket/gifts', (req,res,next)=>(['prepare-claim','claim-status','owner-status','arc-history','arc-history-page'].includes(req.body?.action)?readLimiter:strictLimiter)(req,res,next), pocketGiftsHandler)
 app.get('/api/pocket/requests',          readLimiter, pocketRequestsHandler)
 app.all('/api/pocket/requests',          strictLimiter, pocketRequestsHandler)
 app.all('/api/pocket/push-devices',      strictLimiter, pocketPushDevicesHandler)
@@ -695,6 +695,10 @@ void drainHostedCheckoutWebhookOutbox().catch(error => {
   console.error('[developer-webhook] startup outbox drain failed:', error instanceof Error ? error.message : String(error))
 })
 
+if(process.env.POCKET_ARC_GIFT_MANIFEST){
+ void import('./api/pocket/gifts/arc-startup.js').then(m=>m.startArcGifts())
+  .catch(()=>console.error('[cash-gifts] configuration check failed; Arc gifts disabled'))
+}
 const pocketGiftTimer = setInterval(() => { void drainPocketGifts().catch(() => console.warn('[pocket-gifts] reconciliation deferred')) }, 30_000)
 const pocketWalletEventTimer = setInterval(() => { void drainWalletEvents().catch(() => console.warn('[wallet-events] worker deferred')) }, 30_000)
 pocketWalletEventTimer.unref()
