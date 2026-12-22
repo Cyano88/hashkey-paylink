@@ -22,6 +22,10 @@ export type PocketActivityRow = {
   cashReceivedAmount?: string
   giftState?: 'funded' | 'claimed' | 'refunded'
   giftRecipient?: string
+  giftCount?:number
+  giftUnlock?:number
+  giftExpiry?:number
+  giftOpened?:boolean
   fundingOnly?: boolean
   paymentFunding?: PocketPaymentFunding[]
   fundingParent?: string

@@ -1,4 +1,5 @@
 ﻿import {submitGift,type GiftRail} from './arc-dispatch.js'
+import {isPocketId,normalizePocketId} from '../../../src/pocket/lib/pocketId.js'
 import {arcApproval,claimCall} from './arc-approval.js'
 import {randomBytes} from 'node:crypto'
 import {getAddress, isAddress, verifyTypedData, zeroAddress, type Address, type Hex} from 'viem'
@@ -19,6 +20,7 @@ export type ArcRecord={
   created:number
   reviewUntil:number
   message:string
+  senderHandle?:string
   escrow:Address
 }
 
@@ -37,7 +39,7 @@ export type ArcDependencies={
     read:(id:Hex)=>Promise<ArcRecord|undefined>
     opened:(id:Hex,owner:string)=>Promise<boolean>
     linkClaim:(id:Hex,wallet:Address,owner:string)=>Promise<void>
-    history:(owner:string,escrow:Address,cursor?:{created:number;id:string})=>Promise<Array<ArcRecord & {communityClaim?:boolean;status:ArcState;dispatch?:'accepted'|'rejected'|'unknown'}>>
+    history:(owner:string,escrow:Address,cursor?:{created:number;id:string})=>Promise<Array<ArcRecord & {opened?:boolean;communityClaim?:boolean;status:ArcState;dispatch?:'accepted'|'rejected'|'unknown'}>>
     status:(id:Hex)=>Promise<ArcState>
     find:(sender:string,requestId:string)=>Promise<ArcRecord|undefined>
   }
@@ -70,7 +72,7 @@ function summary(r:ArcRecord){
 function positive(value:string){return /^[1-9][0-9]{0,38}$/.test(value)}
 export function createArcGiftRoutes(d:ArcDependencies){
  if(!isAddress(d.escrow)||d.escrow===zeroAddress||!isAddress(d.authority)||d.authority===zeroAddress)throw Error('Unconfigured Arc deployment')
- return async(owner:string,body:Record<string,string>)=>{
+ return async(owner:string,body:Record<string,string>,senderHandle?:string)=>{
    if(!owner)throw new GiftError(401,'Sign in to continue.')
    const action=body.action as keyof typeof fields
    if(!Object.prototype.hasOwnProperty.call(fields,action))return fail()
@@ -90,10 +92,11 @@ export function createArcGiftRoutes(d:ArcDependencies){
      const items=await Promise.all(rows.filter(r=>r.escrow===d.escrow&&
        (r.bound.sender.owner===owner||r.bound.target?.owner===owner||r.communityClaim===true)).map(async r=>{
        const status=r.status
-       if(r.bound.sender.owner===owner)return {...summary(r),direction:'sent',status,dispatch:r.dispatch}
+       if(r.bound.sender.owner===owner)return {...summary(r),direction:'sent',status,opened:r.opened===true,dispatch:r.dispatch}
        if(!['funded','claimed'].includes(status))return null
-       // Preserve the surprise. An incoming history row never includes the amount.
-       return {id:r.bound.id,direction:'received',status,unlock:r.bound.plan.unlock,expiry:r.bound.plan.expiry}
+       // Only a confirmed claim reveals the individual payout in history.
+       return {id:r.bound.id,direction:'received',status,opened:status==='claimed'||r.opened===true,
+         ...(status==='claimed'?{units:String(r.bound.plan.amount),senderHandle:r.senderHandle}:{}),unlock:r.bound.plan.unlock,expiry:r.bound.plan.expiry}
      }))
      return {items:items.filter(Boolean),next:page.length>50&&last?last.created+':'+last.bound.id:undefined}
    }
@@ -113,7 +116,7 @@ export function createArcGiftRoutes(d:ArcDependencies){
      if(!row){
        const transferSalt=salt()
        const gateway=await estimateArcGift({bound,transferSalt},d.handler,d.estimateRequest)
-       row=await d.store.save({bound,requestId,message,created:now,reviewUntil:now+120,transferSalt,gateway,escrow:d.escrow})
+       row=await d.store.save({bound,requestId,message,senderHandle:isPocketId(senderHandle)?normalizePocketId(senderHandle):undefined,created:now,reviewUntil:now+120,transferSalt,gateway,escrow:d.escrow})
      }
      if(row.reviewUntil<=d.now()||await d.store.status(row.bound.id)!=='reviewed')return unavailable()
      const saved=row.bound

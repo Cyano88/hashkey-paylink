@@ -21,7 +21,7 @@ export function createGiftHandler(deps:{arcGifts?:ReturnType<typeof import('./ar
     if(!identity.userId)throw new GiftError(401,'Sign in to continue.')
     if(!deps.arcGifts)throw new GiftError(404,'Cash gifting is unavailable.')
     res.setHeader('Cache-Control','private, no-store')
-    return res.json({ok:true,result:await deps.arcGifts(identity.userId,body)})
+    return res.json({ok:true,result:await deps.arcGifts(identity.userId,body,identity.handle)})
    }
    const allowed:Record<string,string[]>={'issue-code':['id','secret'],'resolve-code':['code'],'recover-funding':['id','userToken'],'discard-draft':['id'],'owner-status':['id'],create:['requestId','network','amount','claimSigner','expiresAt','message','claims','token'],'claim-status':['id','transactionHash'],'prepare-claim':['id'],'authorize-funding':['id','userToken'],'authorize-claim':['id','userToken','signature','deadline'],'authorize-refund':['id','userToken']}
    if(typeof body.action!=='string'||!Object.prototype.hasOwnProperty.call(allowed,body.action)||Object.keys(body).some(key=>key!=='action'&&!allowed[body.action].includes(key))||Object.values(body).some(value=>typeof value!=='string'))throw new GiftError(400,'Invalid gift request.')

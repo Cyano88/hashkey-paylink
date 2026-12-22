@@ -13,6 +13,8 @@ export async function initializeArcStore(db:DB){
  await db.query(`CREATE TABLE IF NOT EXISTS pocket_arc_gift_events (
    tx text NOT NULL, idx integer NOT NULL, gift text NOT NULL REFERENCES pocket_arc_gift_reviews(id),
    kind text NOT NULL, units numeric(48,0) NOT NULL, recipient text NOT NULL, PRIMARY KEY(tx,idx))`)
+ await db.query('ALTER TABLE pocket_arc_gift_events ADD COLUMN IF NOT EXISTS recorded_ms bigint')
+ await db.query('CREATE INDEX IF NOT EXISTS pocket_arc_events_by_gift ON pocket_arc_gift_events(gift)')
  await db.query(`CREATE TABLE IF NOT EXISTS pocket_arc_gift_claimants (
    gift text NOT NULL REFERENCES pocket_arc_gift_reviews(id), wallet text NOT NULL,
    owner_id text NOT NULL, PRIMARY KEY(gift,wallet))`)
@@ -82,7 +84,8 @@ export function arcStore(db:DB):ArcDependencies['store']{
   },
   async history(owner,escrow,cursor){
    const values=[owner,escrow??null,cursor?.created??null,cursor?.id??null]
-   const {rows}=await db.query(`SELECT r.record,r.state,r.transfer_id,r.gateway_response,c.owner_id IS NOT NULL AS received
+   const {rows}=await db.query(`SELECT r.record,r.state,r.transfer_id,r.gateway_response,c.owner_id IS NOT NULL AS received,
+    EXISTS(SELECT 1 FROM pocket_arc_gift_notices n WHERE n.tx='open:'||r.id AND n.idx=-1 AND n.kind='opened') AS opened
     FROM pocket_arc_gift_reviews r
     LEFT JOIN (SELECT DISTINCT a.gift,a.owner_id FROM pocket_arc_gift_claimants a
       JOIN pocket_arc_gift_events e ON e.gift=a.gift AND e.recipient=a.wallet AND e.kind='claimed'
@@ -91,7 +94,7 @@ export function arcStore(db:DB):ArcDependencies['store']{
       AND ($2::text IS NULL OR r.record->>'escrow'=$2)
       AND ($3::bigint IS NULL OR (r.created,r.id)<($3::bigint,$4::text))
     ORDER BY r.created DESC,r.id DESC LIMIT 51`,values)
-   return rows.map(row=>({...decodeArcRecord(row),communityClaim:row.received,status:row.received?'claimed':row.state,
+   return rows.map(row=>({...decodeArcRecord(row),opened:row.opened,communityClaim:row.received,status:row.received?'claimed':row.state,
      dispatch:row.state==='submitted'?(row.transfer_id?'accepted':[400,422].includes(row.gateway_response)?'rejected':'unknown'):undefined}))
   }
  }
@@ -105,8 +108,8 @@ export async function applyArcEvent(transaction:<T>(run:(db:DB)=>Promise<T>)=>Pr
   const row=(await db.query('SELECT record,state,claims FROM pocket_arc_gift_reviews WHERE id=$1 FOR UPDATE',[id])).rows[0]
   if(!row)throw Error('Unknown Arc gift')
   const r=decodeArcRecord(row),{plan}=r.bound
-  const inserted=await db.query(`INSERT INTO pocket_arc_gift_events(tx,idx,gift,kind,units,recipient)
-    VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING gift`,
+  const inserted=await db.query(`INSERT INTO pocket_arc_gift_events(tx,idx,gift,kind,units,recipient,recorded_ms)
+    VALUES ($1,$2,$3,$4,$5,$6,floor(extract(epoch from clock_timestamp())*1000)::bigint) ON CONFLICT DO NOTHING RETURNING gift`,
     [event.hash,event.index,id,event.kind,String(event.units),event.recipient])
   if(!inserted.rows.length)return false
   const start=event.kind==='funded'||event.kind==='returned'
