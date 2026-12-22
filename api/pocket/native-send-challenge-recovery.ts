@@ -17,5 +17,5 @@ export async function findNativeSendChallenge(binding:NativeChallengeBinding,rea
 }
 
 export function validNativeSendReference(chain:string,refId:string){
- return /^pocket:(?:bridge|cross-bridge|xlayer-bridge|bsc-inbound-bridge|usdt-bridge):[0-9a-f-]{36}$/i.test(refId)||/^pocket:native-(?:send|swap):[0-9a-f-]{36}$/i.test(refId)||(chain==='base'&&/^pocket:(?:cash-conversion|base-earn|stock-withdraw):[0-9a-f-]{36}$/i.test(refId))
+ return /^pocket:(?:bridge|cross-bridge|xlayer-bridge|bsc-inbound-bridge|usdt-bridge):[0-9a-f-]{36}$/i.test(refId)||/^pocket:native-(?:send|swap):[0-9a-f-]{36}$/i.test(refId)||(chain==='base'&&/^pocket:(?:cash-conversion|base-earn|stock-withdraw|poly-fund):[0-9a-f-]{36}$/i.test(refId))
 }
