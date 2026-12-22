@@ -9,6 +9,7 @@ export function createGiftHandler(deps:{arcGifts?:ReturnType<typeof import('./ar
   try{
    if(req.method==='GET'){
     if(req.query.action==='stock-history'){const identity=await deps.identity(req);return res.json({ok:true,rows:await deps.stockHistory?.(identity.userId)||[]})}
+    if(req.query.action==='arc-status')return res.json({ok:true,ready:!!deps.arcGifts})
     if(req.query.action==='config'){const identity=req.headers?.authorization?await deps.identity(req):undefined;return res.json({ok:true,...deps.service.configuration(identity)})}
     if(typeof req.query.id!=='string')throw new GiftError(400,'Choose a gift.')
     return res.json({ok:true,gift:await deps.service.view(req.query.id)})

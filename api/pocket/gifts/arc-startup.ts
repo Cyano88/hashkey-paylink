@@ -12,9 +12,16 @@ import {GiftError} from './types.js'
 import type {ArcManifest} from './arc-authority.js'
 
 export async function startArcGifts(){
- const raw=process.env.POCKET_ARC_GIFT_MANIFEST
- if(!raw)return false
- const pinned:ArcManifest=JSON.parse(raw)
+ if(process.env.POCKET_ARC_GIFTS_DISABLED==='true'||!process.env.POCKET_ARC_GIFT_AUTHORITY_KEY||!process.env.POCKET_ARC_GIFT_IDENTITY_KEY)return false
+ // Public values verified against Arc deployment 0xfaaa22ec19315c6db3cb1cc1a4043bb2589a1c4e86c4981e96a12b99c7651c0b
+ const pinned:ArcManifest={
+  "handler": "0xbb67724562B5e2C4f15452a6b87E17e0b0652B94",
+  "escrow": "0x9430879Ea41304a26289E85F4cefcCcaCa85c2b0",
+  "treasury": "0xcE5dF9e1115F81a2Fc2F65941B20B820d508e753",
+  "authority": "0x9491517BBBB60aDbbE45a1c518350fF7B708B11B",
+  "handlerHash": "0xc8473fb1f70c6cbf157b9b3118b070dae969ce5d0caac69979e29dd689dbbc15",
+  "escrowHash": "0x87db4138e8cba991b629d2f647f23981593f8db52cbb36745b58778263f42964"
+}
  if(getAddress(pinned.authority)!=='0x9491517BBBB60aDbbE45a1c518350fF7B708B11B'||
     getAddress(pinned.treasury)!=='0xcE5dF9e1115F81a2Fc2F65941B20B820d508e753')throw Error('Unexpected Arc roles')
  const client=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL_ARC_MAINNET||'https://rpc.mainnet.arc.io',{retryCount:0,timeout:6000})})

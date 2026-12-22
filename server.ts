@@ -695,8 +695,9 @@ void drainHostedCheckoutWebhookOutbox().catch(error => {
   console.error('[developer-webhook] startup outbox drain failed:', error instanceof Error ? error.message : String(error))
 })
 
-if(process.env.POCKET_ARC_GIFT_MANIFEST){
+if(process.env.POCKET_ARC_GIFT_AUTHORITY_KEY&&process.env.POCKET_ARC_GIFT_IDENTITY_KEY){
  void import('./api/pocket/gifts/arc-startup.js').then(m=>m.startArcGifts())
+  .then(ready=>{if(ready)console.log('[cash-gifts] verified Arc deployment ready')})
   .catch(()=>console.error('[cash-gifts] configuration check failed; Arc gifts disabled'))
 }
 const pocketGiftTimer = setInterval(() => { void drainPocketGifts().catch(() => console.warn('[pocket-gifts] reconciliation deferred')) }, 30_000)
