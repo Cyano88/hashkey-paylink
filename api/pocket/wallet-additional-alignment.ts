@@ -1,3 +1,4 @@
+import {isMarketSigner} from './polymarket-signer.js'
 import { createHash } from 'node:crypto'
 import type { CircleEvmWalletRecord } from '../../src/lib/circleEvmWalletTopology.js'
 import { EVM_REPLACEMENT_PREFIX } from '../../src/lib/circleEvmReplacement.js'
@@ -13,7 +14,7 @@ const valid = (wallet: CircleEvmWalletRecord) => wallet.accountType === 'SCA' &&
 export function additionalAlignmentPlan(anchor: CircleEvmWalletRecord, inventory: CircleEvmWalletRecord[], network: AdditionalNetwork) {
   if (!additionalNetworks.includes(network) || !valid(anchor) || anchor.blockchain !== 'BASE') throw Error('Reconnect your current Pocket Base wallet.')
   if (inventory.length >= 50 || new Set(inventory.map(w => w.id)).size !== inventory.length || !inventory.some(w => w.id === anchor.id && w.address.toLowerCase() === anchor.address.toLowerCase())) throw Error('Wallet history must be verified before alignment.')
-  const targets = inventory.filter(w => w.blockchain === additionalBlockchain[network])
+  const targets = inventory.filter(w => w.blockchain === additionalBlockchain[network] && !isMarketSigner(w))
   const matching = targets.filter(w => valid(w) && w.address.toLowerCase() === anchor.address.toLowerCase())
   if (matching.length > 1) throw Error('Wallet alignment returned duplicate addresses.')
   if (matching.length === 1) return { wallet: matching[0] }

@@ -1,0 +1,88 @@
+import type {Request,Response} from 'express'
+import {marketSignerPlan} from './polymarket-signer.js'
+
+type Plan=typeof marketSignerPlan
+type Link=Parameters<Plan>[1]
+type Inventory=Parameters<Plan>[2]
+type Body=NonNullable<ReturnType<Plan>['request']>
+export type Setup={baseId:string;challengeId?:string;attempt:number;walletId?:string;address?:string}
+type IO={
+  identity:(req:Request)=>Promise<string>
+  link:(id:string)=>Promise<Link|null|undefined>
+  inventory:(token:string)=>Promise<Inventory>
+  approve:(proof:string,id:string)=>Promise<boolean>
+  read:(id:string)=>Promise<Setup|undefined>
+  save:(id:string,update:(current:Setup|undefined)=>Setup)=>Promise<Setup>
+  create:(token:string,body:Body)=>Promise<{challengeId?:string}>
+  status:(token:string,id:string)=>Promise<{challenge?:{status?:string;type?:string;id?:string}}>
+}
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
+function requireMatch(value:unknown):asserts value{if(!value)throw Error('Wallet setup changed')}
+
+// The setup record is never a trading authorization. No credentials or signatures are stored.
+export async function marketSetupRequest(req:Request,res:Response,d:IO){
+  res.setHeader('Cache-Control','no-store')
+  const create=req.body?.action==='prepareMarketSigner'
+  const token=req.body?.userToken
+  if(req.method!=='POST'||(!create&&req.body?.action!=='inspectMarketSigner')||
+    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==2||
+    !/^Bearer .+/.test(String(req.headers.authorization??'')))return res.sendStatus(400)
+  const id=await d.identity(req).catch(()=>null)
+  if(!id)return res.sendStatus(401)
+  try{
+    const link=await d.link(id)
+    requireMatch(link&&link.privyUserId===id)
+    const previous=await d.read(id)
+    requireMatch(!previous||previous.baseId===link.circleWalletId)
+    const wallets=await d.inventory(token)
+    const prior=previous?.walletId?{walletId:previous.walletId,address:previous.address!}:undefined
+    const plan=marketSignerPlan(id,link,wallets,prior,previous?.attempt??0)
+    if(plan.state==='verify'){
+      // Never adopt an untracked wallet just because it carries the same metadata.
+      requireMatch(previous)
+      if(!prior)await d.save(id,current=>{
+        requireMatch(current&&current.baseId===link.circleWalletId&&current.attempt===previous.attempt&&
+          (!current.walletId||(current.walletId===plan.walletId&&current.address===plan.address)))
+        return {baseId:current.baseId,attempt:current.attempt,walletId:plan.walletId,address:plan.address}
+      })
+      return res.json({ok:true,state:'created'})
+    }
+    let attempt=previous?.attempt??0
+    let challengeId=previous?.challengeId
+    if(challengeId){
+      requireMatch(uuid.test(challengeId))
+      const {challenge}=await d.status(token,challengeId)
+      requireMatch(challenge?.type==='CREATE_WALLET'&&challenge.id===challengeId)
+      if(challenge.status==='COMPLETE'||challenge.status==='IN_PROGRESS')return res.json({ok:true,state:'pending'})
+      if(challenge.status==='FAILED'||challenge.status==='EXPIRED'){attempt++;challengeId=undefined}
+      else requireMatch(challenge.status==='PENDING')
+    }
+    if(!create)return res.json({ok:true,state:'needsApproval'})
+    const proof=req.headers['x-pocket-payment-approval']
+    if(typeof proof!=='string'||!proof||!await d.approve(proof,id))return res.sendStatus(403)
+    if(!challengeId){
+      const claimed=await d.save(id,current=>{
+        requireMatch(!current?.walletId&&(!current||current.baseId===link.circleWalletId))
+        if(current?.attempt===attempt)return current
+        requireMatch((!current&&attempt===0)||(current&&current.attempt===attempt-1&&current.challengeId===previous?.challengeId))
+        return {baseId:link.circleWalletId,attempt}
+      })
+      challengeId=claimed.challengeId
+      if(!challengeId){
+        const next=marketSignerPlan(id,link,wallets,undefined,attempt)
+        requireMatch(next.state==='needsApproval')
+        const issued=await d.create(token,next.request)
+        const key=issued.challengeId
+        requireMatch(key&&uuid.test(key))
+        await d.save(id,current=>{
+          requireMatch(current&&current.baseId===link.circleWalletId&&current.attempt===attempt&&!current.walletId&&
+            (!current.challengeId||current.challengeId===key))
+          return {...current,challengeId:key}
+        })
+        challengeId=key
+      }
+    }
+    requireMatch(uuid.test(challengeId))
+    return res.json({ok:true,state:'approval',challengeId})
+  }catch{return res.status(409).json({ok:false,error:'Could not verify market setup.'})}
+}

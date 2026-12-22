@@ -1,3 +1,4 @@
+import {isMarketSigner} from './pocket/polymarket-signer.js'
 import {validNativeSendReference} from './pocket/native-send-challenge-recovery.js'
 import {assertMerchantFeeBinding,rememberMerchantFeeQuote} from './merchant-checkout-fees.js'
 import {providerUsageFetch,circleUsageOperation} from './pocket/provider-usage.js'
@@ -10,7 +11,7 @@ import { createPaymentFeeQuote, verifyPaymentFeeQuote, type PaymentFeeBinding } 
 import { readNativeUsdcRate, nativeFeeToUsdcUnits } from './payment-network-fees.js'
 import { paymentFeeBreakdown, EVM_PLATFORM_TREASURY, evmFeeTransfers, type FeeRouting } from '../src/lib/platformFees.js'
 import { missingPocketEvmWalletPlan } from './pocket/wallet-setup.js'
-import { hasRenderDurableStore, readDurableJson, writeDurableJson } from './render-durable-store.js'
+import { hasRenderDurableStore, readDurableJson, writeDurableJson, mutateDurableJson } from './render-durable-store.js'
 import { withOrdinaryWalletMutation } from './pocket/wallet-migration-guard.js'
 import type { Request, Response } from 'express'
 import { consumePocketPaymentApproval, requiresPocketPaymentApproval } from './pocket/payment-security.js'
@@ -640,6 +641,23 @@ export default async function handler(req: Request, res: Response) {
       return res.json({ ok: true, ...data })
     }
 
+    if(action==='inspectMarketSigner'||action==='prepareMarketSigner'){
+      const {marketSetupRequest}=await import('./pocket/polymarket-setup.js')
+      const key=(id:string)=>'pocket:polymarket:signer-setup:v1:'+id
+      return marketSetupRequest(req,res,{
+        identity:async r=>(await verifiedPrivyUser(r)).userId,
+        link:id=>readCircleLink(circleLinkKey(id,'base','payment')),
+        inventory:token=>listCircleUserWallets(token,'base'),
+        approve:consumePocketPaymentApproval,
+        read:id=>readDurableJson<import('./pocket/polymarket-setup.js').Setup>(key(id)),
+        save:(id,update)=>mutateDurableJson(key(id),update),
+        create:(userToken,body)=>circleJson<{challengeId?:string}>('/v1/w3s/user/wallets',{
+          method:'POST',userToken,apiKey:circleApiKey({blockchain:'MATIC'}),body:JSON.stringify(body),signal:AbortSignal.timeout(12000)}),
+        status:(userToken,id)=>circleJson<{challenge?:{id?:string;type?:string;status?:string}}>('/v1/w3s/user/challenges/'+encodeURIComponent(id),{
+          method:'GET',userToken,apiKey:circleApiKey({blockchain:'MATIC'}),signal:AbortSignal.timeout(8000)})
+      })
+    }
+
     if (action === 'createWallet') {
       const { userToken, blockchain, accountType, name, pocketSetupFor } = params
       if (!userToken) return res.status(400).json({ ok: false, error: 'Missing userToken' })
@@ -704,7 +722,7 @@ export default async function handler(req: Request, res: Response) {
       }
       const target=alignment.wallet!
       if(!existingLink) {
-        if(inventory.some(w=>w.blockchain===target.blockchain && w.id!==target.id && !isEvmReplacementCandidate(w)))throw Error('Restore your existing wallet before changing this network.')
+        if(inventory.some(w=>w.blockchain===target.blockchain && w.id!==target.id && !isMarketSigner(w) && !isEvmReplacementCandidate(w)))throw Error('Restore your existing wallet before changing this network.')
         await compareAndSetCircleLink(circleLinkKey(identity.userId,chain),{privyUserId:identity.userId,email:identity.email,chain,purpose:'payment',circleWalletId:target.id,circleWalletAddress:target.address,circleBlockchain:target.blockchain,updatedAt:Date.now()})
         return res.json({ok:true,wallet:target})
       }
@@ -844,7 +862,7 @@ export default async function handler(req: Request, res: Response) {
       const { userToken, chain } = params
       if (!userToken) return res.status(400).json({ ok: false, error: 'Missing userToken' })
       // Older installed clients must not discover candidates through normal recovery.
-      const wallets = (await listCircleUserWallets(userToken, chain)).filter(wallet => !isEvmReplacementCandidate(wallet))
+      const wallets = (await listCircleUserWallets(userToken, chain)).filter(wallet => !isMarketSigner(wallet) && !isEvmReplacementCandidate(wallet))
       const wallet = chain === 'base' || chain === 'arbitrum' || chain === 'arc' || chain === 'ethereum' || chain === 'polygon'
         ? evmWallet(wallets, chain)
         : solanaWallet(wallets)
