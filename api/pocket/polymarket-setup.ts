@@ -28,9 +28,10 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
   const inspectDeposit=req.body?.action==='inspectMarketSigner'&&(req.body?.includeDeposit===true||req.body?.includeDeposit==='withLogin')
   const login=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'login')
   const create=req.body?.action==='prepareMarketSigner'
+  const activate=create&&req.body.activateDeposit===true
   const token=req.body?.userToken
   if(req.method!=='POST'||(!create&&req.body?.action!=='inspectMarketSigner')||
-    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit||login?3:2)||(login&&inspectDeposit)||
+    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit||login||activate?3:2)||(login&&inspectDeposit)||
     !/^Bearer .+/.test(String(req.headers.authorization??'')))return res.sendStatus(400)
   const id=await d.identity(req).catch(()=>null)
   if(!id)return res.sendStatus(401)
@@ -50,6 +51,16 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
           (!current.walletId||(current.walletId===plan.walletId&&current.address===plan.address)))
         return {baseId:current.baseId,attempt:current.attempt,walletId:plan.walletId,address:plan.address}
       })
+      if(activate){
+        requireMatch(prior)
+        const proof=req.headers['x-pocket-payment-approval']
+        if(typeof proof!=='string'||!proof||!await d.approve(proof,id))return res.sendStatus(403)
+        const {marketLogin}=await import('./polymarket-credentials.js')
+        requireMatch(await marketLogin({id,walletId:plan.walletId,address:plan.address})==='saved')
+        const deposit=await (d.deposit??inspectWallet)(plan.address)
+        const {activateDeposit}=await import('./polymarket-deploy.js')
+        return res.json({ok:true,deployment:await activateDeposit(plan.address,deposit)})
+      }
       if(login||inspectDeposit&&req.body.includeDeposit==='withLogin'){
         const {marketLogin}=await import('./polymarket-credentials.js')
         const owner={id,walletId:plan.walletId,address:plan.address}
@@ -62,7 +73,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       const deposit=await (d.deposit??inspectWallet)(plan.address).catch(()=>null)
       return res.json({ok:true,state:'created',signer,deposit})
     }
-    if(login)return res.sendStatus(409)
+    if(login||activate)return res.sendStatus(409)
     let attempt=previous?.attempt??0
     let challengeId=previous?.challengeId
     if(challengeId){

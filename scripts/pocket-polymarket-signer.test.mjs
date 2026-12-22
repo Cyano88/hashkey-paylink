@@ -156,3 +156,15 @@ test('deposit inspection requires verified owner and never issues another challe
  assert.equal(await inspect(),409)
  assert.equal(f.issued.length,1)
 })
+
+test('activation cannot create a signer or bypass Pocket approval',async()=>{
+ const f=fixture()
+ assert.equal(await f.call(true,'valid',{activateDeposit:true}),409)
+ assert.equal(f.issued.length,0)
+ await f.call(true,'valid')
+ f.wallets.push(signer)
+ await f.call()
+ assert.equal(await f.call(true,'invalid',{activateDeposit:true}),403)
+ assert.equal(await f.call(true,'valid',{activateDeposit:true,owner:'override'}),400)
+ assert.equal(f.issued.length,1)
+})
