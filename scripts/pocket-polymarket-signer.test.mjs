@@ -137,3 +137,22 @@ test('reject untracked signer, foreign user, mismatched challenge, and changed i
  assert.equal(await f.call(true,'valid'),409)
  assert.equal(f.issued.length,1)
 })
+
+test('deposit inspection requires verified owner and never issues another challenge',async()=>{
+ const f=fixture()
+ const inspect=()=>f.call(false,undefined,{includeDeposit:true})
+ let calls=0
+ const deposit={address:base.address,deployed:false}
+ f.d.deposit=async owner=>{calls++;assert.equal(owner,prior.address);return deposit}
+ assert.equal((await inspect()).state,'needsApproval')
+ assert.equal(calls,0)
+ await f.call(true,'valid')
+ f.wallets.push(signer)
+ assert.deepEqual(await inspect(),{ok:true,state:'created',signer:prior,deposit})
+ assert.equal(calls,1)
+ f.d.deposit=async()=>{throw Error('private failure')}
+ assert.deepEqual(await inspect(),{ok:true,state:'created',signer:prior,deposit:null})
+ f.wallets.pop()
+ assert.equal(await inspect(),409)
+ assert.equal(f.issued.length,1)
+})

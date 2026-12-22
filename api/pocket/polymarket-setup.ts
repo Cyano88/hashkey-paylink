@@ -1,3 +1,5 @@
+import {createPublicClient,createWalletClient,getAddress,http,zeroAddress,type Address} from 'viem'
+import {polygon} from 'viem/chains'
 import type {Request,Response} from 'express'
 import {marketSignerPlan} from './polymarket-signer.js'
 
@@ -7,6 +9,7 @@ type Inventory=Parameters<Plan>[2]
 type Body=NonNullable<ReturnType<Plan>['request']>
 export type Setup={baseId:string;challengeId?:string;attempt:number;walletId?:string;address?:string}
 type IO={
+  deposit?:(owner:Address)=>Promise<Deposit>
   identity:(req:Request)=>Promise<string>
   link:(id:string)=>Promise<Link|null|undefined>
   inventory:(token:string)=>Promise<Inventory>
@@ -22,10 +25,11 @@ function requireMatch(value:unknown):asserts value{if(!value)throw Error('Wallet
 // The setup record is never a trading authorization. No credentials or signatures are stored.
 export async function marketSetupRequest(req:Request,res:Response,d:IO){
   res.setHeader('Cache-Control','no-store')
+  const inspectDeposit=req.body?.action==='inspectMarketSigner'&&req.body?.includeDeposit===true
   const create=req.body?.action==='prepareMarketSigner'
   const token=req.body?.userToken
   if(req.method!=='POST'||(!create&&req.body?.action!=='inspectMarketSigner')||
-    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==2||
+    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit?3:2)||
     !/^Bearer .+/.test(String(req.headers.authorization??'')))return res.sendStatus(400)
   const id=await d.identity(req).catch(()=>null)
   if(!id)return res.sendStatus(401)
@@ -45,7 +49,10 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
           (!current.walletId||(current.walletId===plan.walletId&&current.address===plan.address)))
         return {baseId:current.baseId,attempt:current.attempt,walletId:plan.walletId,address:plan.address}
       })
-      return res.json({ok:true,state:'created'})
+      if(!inspectDeposit)return res.json({ok:true,state:'created'})
+      const signer={walletId:plan.walletId,address:plan.address}
+      const deposit=await (d.deposit??inspectWallet)(plan.address).catch(()=>null)
+      return res.json({ok:true,state:'created',signer,deposit})
     }
     let attempt=previous?.attempt??0
     let challengeId=previous?.challengeId
@@ -85,4 +92,24 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
     requireMatch(uuid.test(challengeId))
     return res.json({ok:true,state:'approval',challengeId})
   }catch{return res.status(409).json({ok:false,error:'Could not verify market setup.'})}
+}
+
+type Deposit={address:Address;deployed:boolean}
+async function inspectWallet(owner:Address):Promise<Deposit>{
+  const {RelayClient}=await import('@polymarket/builder-relayer-client')
+  const rpc=process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL
+  const chain=rpc?{...polygon,rpcUrls:{default:{http:[rpc]}}}:polygon
+  const transport=http(undefined,{timeout:3000,retryCount:0})
+  const client=createPublicClient({chain,transport})
+  if(await client.getChainId()!==137)throw Error()
+  const wallet=createWalletClient({account:owner,chain,transport})
+  const relay=new RelayClient('https://relayer-v2.polymarket.com',137,wallet,undefined,undefined,{chain})
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{
+    const address=getAddress(await Promise.race([relay.deriveDepositWalletAddress(),
+      new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error()),5000)})]))
+    if(address===owner||address===zeroAddress)throw Error()
+    const code=await client.getCode({address})
+    return {address,deployed:!!code&&code!=='0x'}
+  }finally{clearTimeout(timer)}
 }
