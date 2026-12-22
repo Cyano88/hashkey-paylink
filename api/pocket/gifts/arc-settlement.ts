@@ -1,5 +1,6 @@
 ﻿import {decodeEventLog,getAddress,parseAbi,type Address,type Hex,type PublicClient} from 'viem'
 import type {ArcRecord} from './arc-routes.js'
+import {arcGiftFee} from '../../../src/pocket/lib/arcGiftSpec.js'
 import {arcBurnIntent} from './arc-gateway.js'
 
 export const arcEvents=parseAbi([
@@ -37,7 +38,7 @@ export async function verifiedArcEvents(client:Pick<PublicClient,'getChainId'|'g
   if(source!==getAddress(row.escrow)||event.args.id!==id)continue
   if(event.eventName==='Funded'){
    const a=event.args
-   if(a.sender===sender.address&&a.transferId===row.gateway.hash&&a.principal===principal&&a.fee===principal*25n/10000n)
+   if(a.sender===sender.address&&a.transferId===row.gateway.hash&&a.principal===principal&&a.fee===arcGiftFee(principal))
     events.push({...base,kind:'funded' as const,units:principal,recipient:plan.recipient})
   }else if(event.eventName==='Claimed'){
    const a=event.args

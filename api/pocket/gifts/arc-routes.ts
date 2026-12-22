@@ -5,6 +5,7 @@ import {getAddress, isAddress, verifyTypedData, zeroAddress, type Address, type 
 import {previewStockGiftUnlock} from '../../../src/pocket/lib/pocketGiftTime.mjs'
 import {reviewRecipients, bindFunding, prepareClaim, prepareRefund, resolveWallet} from './arc-recipient-flow.js'
 import {GiftError} from './types.js'
+import {arcGiftFee} from '../../../src/pocket/lib/arcGiftSpec.js'
 import {arcBurnIntent,estimateArcGift,type GatewayQuote} from './arc-gateway.js'
 
 type Review=Awaited<ReturnType<typeof reviewRecipients>>
@@ -61,7 +62,7 @@ const fields={
 }
 const principal=(r:ArcRecord)=>r.bound.plan.amount*BigInt(r.bound.plan.count)
 function summary(r:ArcRecord){
- const amount=principal(r),fee=amount*25n/10000n+BigInt(r.gateway.feeUnits)
+ const amount=principal(r),fee=arcGiftFee(amount)+BigInt(r.gateway.feeUnits)
  return {id:r.bound.id,recipient:r.bound.target?.address??null,count:r.bound.plan.count,
    units:String(r.bound.plan.amount),feeUnits:String(fee),totalUnits:String(amount+fee),
    unlock:r.bound.plan.unlock,expiry:r.bound.plan.expiry,reviewUntil:r.reviewUntil}

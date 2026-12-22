@@ -2,6 +2,7 @@
 const word=(v:Hex)=>padHex(v,{size:32})
 const usdc=word('0x3600000000000000000000000000000000000000')
 const executor=word('0xfa7be2f04f3ad4ca969260729c6d45b5625984a7')
+export const arcGiftFee=(principal:bigint)=>principal*50n/10000n
 export type Unquoted={transferSalt:Hex;bound:{sender:{address:Address};plan:{salt:Hex;bearer:Address;recipient:Address;amount:bigint;count:number;unlock:number;expiry:number}}}
 export function arcSpec({bound,transferSalt}:Unquoted,handler:Address){
  const {plan:p,sender}=bound
@@ -16,7 +17,7 @@ export function arcSpec({bound,transferSalt}:Unquoted,handler:Address){
    destinationContract:word('0x2222222d7164433c4c09b0b0d809a9b52c04c205'),
    sourceToken:usdc,destinationToken:usdc,sourceDepositor:word(sender.address.toLowerCase() as Hex),
    sourceSigner:word(sender.address.toLowerCase() as Hex),destinationRecipient:executor,destinationCaller:executor,
-   value:String(amount+amount*25n/10000n),salt:transferSalt,hookData}
+   value:String(amount+arcGiftFee(amount)),salt:transferSalt,hookData}
 }
 type Spec=ReturnType<typeof arcSpec>
 export function arcTransferHash(s:Spec){
