@@ -1,3 +1,4 @@
+import {wrapCandidate,wrapTransaction,verifiedWrap} from './polymarket-funding-wrap.js'
 import {matchedHistory,reconcileSource} from './polymarket-funding-match.js'
 import {randomUUID} from 'node:crypto'
 import {encodeFunctionData,parseAbi,erc20Abi,getAddress,type Address,type Hex} from 'viem'
@@ -8,7 +9,7 @@ import {createMarketWallet} from './polymarket-wallet.js'
 import {bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
 
 type State='review'|'issuing'|'approval'|'sent'|'cancelled'|'failed'|'credited'
-type Intent=FundingRoute & {id:string;state:State;walletId:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;observedCredit?:Hex;destination?:Hex;credited?:string;checkAfter?:number}
+type Intent=FundingRoute & {id:string;state:State;walletId:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;bridgeId?:Hex;observedCredit?:Hex;destination?:Hex;credited?:string;checkAfter?:number}
 type Store={current?:Intent;history:Intent[]}
 type Session={chain:'base';walletId:string;walletAddress:Address;userToken:string}
 const key=(id:string)=>'pocket:polymarket:funding:'+id
@@ -31,7 +32,7 @@ const defaults={
   inspect:async(input:Session&{challengeId:string})=>(await circle()).readCircleEvmChallenge(input),
   recover:async(input:Session&{refId:string})=>(await circle()).recoverCircleNativeSendChallenge(input),
   receipt:confirmedReceipt,page:bridgePage,
-  linked:reconcileSource,
+  wrapTransaction,linked:reconcileSource,
 }
 function check(v:unknown):asserts v{if(!v)throw Error('Recheck funding')}
 function view(r:Intent){
@@ -129,19 +130,23 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
       r=await change(user,r,{state:'sent',source,sourceTime:proof.time,sourceBlock:String(proof.receipt.blockNumber),checkAfter:d.now()+15000})
     }
     const page=await d.page(r.target)
-    const destination=creditCandidate(page,r,r.sourceTime!)
+    const direct=creditCandidate(page,r,r.sourceTime!)
+    const wrap=direct?undefined:wrapCandidate(page,r,r.sourceTime!)
+    if(wrap&&!matchedHistory(page,r,s.history,wrap.bridgeId,true))return view(r)
+    const destination=direct??(wrap?(r.observedCredit??await d.wrapTransaction(r,wrap.time,wrap.units)):undefined)
     if(!destination||!r.sourceBlock||!r.source||!r.sourceTime||
        s.history.some(old=>old.destination?.toLowerCase()===destination.toLowerCase()||old.source?.toLowerCase()===r!.source!.toLowerCase()))return view(r)
     const proof=await d.receipt('credit',destination)
     const credited=proof&&verifyMovement(proof.receipt,destination,r,'credit')
     if(!credited||!proof||proof.time<r.sourceTime)return view(r)
+    if(wrap&&(Math.abs(proof.time-wrap.time)>180000||!verifiedWrap(proof.receipt,destination,r,wrap.units)))return view(r)
     // A safe transfer into this wallet is a refresh signal only. Never add its amount to the balance.
     const evidence={source:r.source,block:BigInt(r.sourceBlock),time:r.sourceTime,destinationTime:proof.time}
     if(!r.observedCredit)r=await change(user,r,{observedCredit:destination,checkAfter:d.now()+60000})
     onCredit?.()
-    if(r.observedCredit!==destination||!matchedHistory(page,r,s.history,destination)||
+    if(r.observedCredit!==destination||!matchedHistory(page,r,s.history,wrap?.bridgeId??destination,!!wrap)||
        !await d.linked(r,evidence,s.history))return view(r)
-    return view(await change(user,r,{state:'credited',destination,credited}))
+    return view(await change(user,r,{state:'credited',destination,credited,...(wrap&&{bridgeId:wrap.bridgeId})}))
   }
   // Read-only from the wallet's perspective. Never recover, create or reopen a Circle approval here.
   async function progress(user:string,market:Address){

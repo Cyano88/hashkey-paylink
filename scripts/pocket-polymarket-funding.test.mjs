@@ -203,3 +203,75 @@ test('progress endpoint binds identity and permits only read operations',async()
  assert.deepEqual(await run(req,res),{ok:true,pending:false})
  assert.equal(calls,1)
 })
+
+import {wrapCandidate,verifiedWrap,intermediate} from '../api/pocket/polymarket-funding-wrap.ts'
+const first={...row,toTokenAddress:intermediate,txHash:'0x'+'7'.repeat(64)}
+const second={...first,fromChainId:'137',fromTokenAddress:intermediate,createdTimeMs:123000,txHash:'0x'+'8'.repeat(64)}
+const wrappedPage={transactions:[second,first],nextCursor:null}
+function wrappedReceipt(){
+ const proof=receipt('credit',2000000n)
+ const mint=proof.receipt.logs[0]
+ const topics=(from,to)=>encodeEventTopics({abi:erc20Abi,eventName:'Transfer',args:{from,to}})
+ mint.topics=topics('0x'+'0'.repeat(40),market)
+ proof.receipt.logs.push({...mint,address:intermediate,topics:topics(target,cash.token)})
+ return proof
+}
+test('two bridge ids are distinct from the actual pUSD mint and do not block future funding',async()=>{
+ const a=setup({page:async()=>wrappedPage,wrapTransaction:async()=>destination,linked:async()=>true,
+ receipt:async leg=>leg==='source'?receipt(leg):wrappedReceipt()})
+ await a.confirm((await a.prepare()).id)
+ const result=await a.status()
+ assert.equal(result.state,'credited')
+ assert.equal(result.txHash,destination)
+ assert.equal(result.creditedUnits,'2000000')
+ assert.equal(a.ctx.issues.length,1)
+ assert.equal(matchedHistory(wrappedPage,route,[a.ctx.store.current]),true)
+ assert.equal(matchedHistory(wrappedPage,route,[a.ctx.store.current],first.txHash,true),false)
+})
+test('require complete unique history, correct wrapper debit and mint to the intended wallet',()=>{
+ for(const page of [{...wrappedPage,nextCursor:'more'},{transactions:[first,second,second]},{transactions:[first,{...second,status:'PENDING'}]}])
+  assert.equal(wrapCandidate(page,route,100000),undefined)
+ const proof=wrappedReceipt().receipt
+ for(const wrong of [{target:wallet},{market:wallet},{reverse:true}])
+  assert.equal(verifiedWrap(proof,destination,{...route,...wrong},'2000000'),false)
+ assert.equal(verifiedWrap(proof,destination,route,'1999999'),false)
+ proof.logs.pop()
+ assert.equal(verifiedWrap(proof,destination,route,'2000000'),false)
+})
+
+test('withdrawal verifies finalized Polygon pUSD source and rejects Base USDC logs',async t=>{
+ const {reconcileSource}=await import('../api/pocket/polymarket-funding-match.ts')
+ const saved=process.env.POLYMARKET_RPC_URL
+ t.after(()=>{if(saved===undefined)delete process.env.POLYMARKET_RPC_URL;else process.env.POLYMARKET_RPC_URL=saved})
+ process.env.POLYMARKET_RPC_URL='https://only.test.invalid'
+ let calls=0,fail=false
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  assert.ok(String(url).startsWith('https://only.test.invalid'))
+  const body=JSON.parse(opts.body)
+  const result=req=>{
+   let result
+   if(req.method==='eth_chainId')result='0x89'
+   else if(req.method==='eth_getBlockByNumber'){
+    assert.equal(req.params[0],'finalized')
+    result={number:'0x410',timestamp:'0x90'}
+   }else{
+    assert.equal(req.method,'eth_getLogs')
+    const q=req.params[0]
+    assert.equal(q.fromBlock,'0x2bc')
+    assert.equal(q.toBlock,'0x410')
+    assert.equal(q.address.toLowerCase(),cash.token.toLowerCase())
+    assert.equal(q.topics[1],null)
+    assert.equal(q.topics[2].slice(-40),target.slice(2))
+    calls++
+        result=[{...receipt('source').receipt.logs[0],address:fail?base.token:cash.token,transactionHash:source,blockNumber:'0x3e8',logIndex:'0x3',removed:false}]
+   }
+   return {jsonrpc:'2.0',id:req.id,result}
+  }
+  return Response.json(Array.isArray(body)?body.map(result):result(body))
+ })
+ assert.equal(await reconcileSource({...route,reverse:true},evidence,[]),true)
+ assert.equal(calls,1)
+ fail=true
+ assert.equal(await reconcileSource({...route,reverse:true},evidence,[]),false)
+ assert.equal(calls,2)
+})
