@@ -696,6 +696,10 @@ void drainHostedCheckoutWebhookOutbox().catch(error => {
 })
 
 if(process.env.POCKET_ARC_GIFT_AUTHORITY_KEY&&process.env.POCKET_ARC_GIFT_IDENTITY_KEY){
+ void Promise.all([import('./api/pocket/gifts/base-startup.js'),import('./api/pocket/gifts/base-pins.js')])
+  .then(([m,p])=>m.startBaseGifts(p.stockGiftPins))
+  .then(ready=>{if(ready)console.log('[stock-gifts] verified Base deployment ready')})
+  .catch(()=>console.error('[stock-gifts] configuration check failed; Base gifts disabled'))
  void import('./api/pocket/gifts/arc-startup.js').then(m=>m.startArcGifts())
   .then(ready=>{if(ready)console.log('[cash-gifts] verified Arc deployment ready')})
   .catch(()=>console.error('[cash-gifts] configuration check failed; Arc gifts disabled'))

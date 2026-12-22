@@ -5,6 +5,7 @@ import {giftLink} from '../../../src/pocket/features/gifts/pocketGift.js'
 import {GIFT_CODE_ALPHABET,normalizeGiftCode,formatGiftCode} from '../../../src/pocket/features/gifts/giftCode.js'
 export type SealedGiftCode={giftId:string;hash:string;sealed:string}
 export type GiftCodeStore={
+ issued?(ids:string[]):Promise<SealedGiftCode[]>;
  allocate(giftId:string,candidate:()=>SealedGiftCode):Promise<SealedGiftCode>;
  read(hash:string):Promise<SealedGiftCode|undefined>;
  consume(key:string,max:number,windowMs:number,now:number):Promise<void>;

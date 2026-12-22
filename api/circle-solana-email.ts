@@ -277,6 +277,7 @@ export async function createCircleGasStationEvmChallenge(input: {
   callData: string
   refId: string
   idempotencyKey?: string
+  beforeIssue?: () => Promise<void>
 }) {
   const ownedWallet = await readCircleUserWallet(input.userToken, input.chain, input.walletId)
   const wallet = requireCircleGasStationEvmWallet({
@@ -285,6 +286,7 @@ export async function createCircleGasStationEvmChallenge(input: {
     walletAddress: input.walletAddress,
     wallets: ownedWallet ? [ownedWallet] : [],
   })
+  if(input.beforeIssue)await input.beforeIssue()
   return issueVerifiedBatch(input,wallet)
 }
 
