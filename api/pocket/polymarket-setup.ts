@@ -25,11 +25,12 @@ function requireMatch(value:unknown):asserts value{if(!value)throw Error('Wallet
 // The setup record is never a trading authorization. No credentials or signatures are stored.
 export async function marketSetupRequest(req:Request,res:Response,d:IO){
   res.setHeader('Cache-Control','no-store')
-  const inspectDeposit=req.body?.action==='inspectMarketSigner'&&req.body?.includeDeposit===true
+  const inspectDeposit=req.body?.action==='inspectMarketSigner'&&(req.body?.includeDeposit===true||req.body?.includeDeposit==='withLogin')
+  const login=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'login')
   const create=req.body?.action==='prepareMarketSigner'
   const token=req.body?.userToken
   if(req.method!=='POST'||(!create&&req.body?.action!=='inspectMarketSigner')||
-    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit?3:2)||
+    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit||login?3:2)||(login&&inspectDeposit)||
     !/^Bearer .+/.test(String(req.headers.authorization??'')))return res.sendStatus(400)
   const id=await d.identity(req).catch(()=>null)
   if(!id)return res.sendStatus(401)
@@ -49,11 +50,19 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
           (!current.walletId||(current.walletId===plan.walletId&&current.address===plan.address)))
         return {baseId:current.baseId,attempt:current.attempt,walletId:plan.walletId,address:plan.address}
       })
+      if(login||inspectDeposit&&req.body.includeDeposit==='withLogin'){
+        const {marketLogin}=await import('./polymarket-credentials.js')
+        const owner={id,walletId:plan.walletId,address:plan.address}
+        if(login)return res.json({ok:true,login:await marketLogin(owner,req.body.login)})
+        const [state,deposit]=await Promise.all([marketLogin(owner),(d.deposit??inspectWallet)(plan.address).catch(()=>null)])
+        return res.json({ok:true,state:'created',signer:{walletId:plan.walletId,address:plan.address},deposit,login:state})
+      }
       if(!inspectDeposit)return res.json({ok:true,state:'created'})
       const signer={walletId:plan.walletId,address:plan.address}
       const deposit=await (d.deposit??inspectWallet)(plan.address).catch(()=>null)
       return res.json({ok:true,state:'created',signer,deposit})
     }
+    if(login)return res.sendStatus(409)
     let attempt=previous?.attempt??0
     let challengeId=previous?.challengeId
     if(challengeId){

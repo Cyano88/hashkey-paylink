@@ -1,0 +1,72 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
+import {generatePrivateKey,privateKeyToAccount} from 'viem/accounts'
+import {marketLogin} from '../api/pocket/polymarket-credentials.ts'
+
+async function fixture(){
+ const signer=privateKeyToAccount(generatePrivateKey())
+ const owner={id:'alice',walletId:'dedicated',address:signer.address}
+ const timestamp=String(Math.floor(Date.now()/1000))
+ const signature=await signer.signTypedData({domain:{name:'ClobAuthDomain',version:'1',chainId:137},
+  primaryType:'ClobAuth',types:{ClobAuth:[{name:'address',type:'address'},{name:'timestamp',type:'string'},{name:'nonce',type:'uint256'},{name:'message',type:'string'}]},
+  message:{address:owner.address,timestamp,nonce:0n,message:'This message attests that I control the given wallet'}})
+ const proof={timestamp,signature}
+ const rows=new Map(),calls=[],key=randomBytes(32).toString('hex')
+ const db={read:async k=>rows.get(k),write:async(k,f)=>{rows.set(k,f(rows.get(k)));return rows.get(k)}}
+ const request=async(url,init)=>{
+  assert.equal(init.redirect,'error')
+  assert.equal(init.headers.POLY_ADDRESS,owner.address)
+  assert.ok(url.startsWith('https://clob.polymarket.com/'))
+  const path=new URL(url).pathname
+  calls.push(init.method+path)
+  if(path==='/auth/derive-api-key'&&!db.exists)return Response.json({error:'Could not derive api key!'},{status:400})
+  if(path==='/auth/ban-status/closed-only'){
+   assert.equal(init.headers.POLY_API_KEY,'fixture-key')
+   assert.ok(!init.headers.POLY_NONCE)
+   return Response.json({closed_only:false})
+  }
+  return Response.json({apiKey:'fixture-key',passphrase:'fixture-pass',secret:'ZmFrZQ=='})
+ }
+ return {owner,rows,calls,db,proof,run:(p=proof,r=request,w=owner,k=key)=>marketLogin(w,p,db,r,k),inspect:w=>marketLogin(w??owner,undefined,db,request,key)}
+}
+test('create once, verify L2, recover encrypted session across devices and reject cross-account copies',async()=>{
+ const f=await fixture()
+ assert.equal(await f.inspect(),'needed')
+ assert.equal(await f.run(),'saved')
+ assert.deepEqual(f.calls,['GET/auth/derive-api-key','POST/auth/api-key','GET/auth/ban-status/closed-only'])
+ const [[index,row]]=f.rows
+ assert.ok(row.sealed&&!JSON.stringify(row).includes('fixture'))
+ assert.equal(await f.inspect(),'saved')
+ assert.equal(await f.run(),'saved')
+ assert.equal(f.calls.length,3)
+ assert.equal(await f.inspect({...f.owner,id:'bob'}),'needed')
+ assert.equal(await f.inspect({...f.owner,walletId:'other'}),'needed')
+ f.db.read=async()=>row
+ assert.equal(await f.inspect({...f.owner,id:'bob'}),'unavailable')
+ assert.equal(await f.run(undefined,undefined,undefined,randomBytes(32).toString('hex')),'unavailable')
+ assert.ok(!index.includes('alice'))
+})
+test('invalid proof, missing key and unrelated 400 cannot create credentials',async()=>{
+ const f=await fixture()
+ assert.equal(await f.run({...f.proof,timestamp:'1000000000'}),'unavailable')
+ assert.equal(await f.run((await fixture()).proof),'unavailable')
+ assert.equal(await f.run(undefined,undefined,undefined,''),'unavailable')
+ assert.equal(f.calls.length,0)
+ let count=0
+ assert.equal(await f.run(undefined,async()=>{count++;return Response.json({error:'invalid'},{status:400})}),'rejected')
+ assert.equal(count,1)
+})
+test('lost response recovers by derivation after lease, concurrent requests issue one creation',async()=>{
+ const f=await fixture()
+ const results=await Promise.all([f.run(),f.run()])
+ assert.ok(results.includes('saved'))
+ assert.equal(f.calls.filter(c=>c.startsWith('POST')).length,1)
+ const g=await fixture()
+ assert.equal(await g.run(undefined,async()=>{throw Error()}),'unavailable')
+ assert.equal(await g.run(),'busy')
+ for(const row of g.rows.values())row.until=0
+ g.db.exists=true
+ assert.equal(await g.run(),'saved')
+ assert.ok(g.calls.every(c=>c.startsWith('GET')))
+})
