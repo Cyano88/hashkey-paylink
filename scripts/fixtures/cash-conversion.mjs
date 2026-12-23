@@ -10,7 +10,7 @@ export function transfer(token,from,to,units){return {address:token,topics:['0xd
 export async function cashFixture(){
  const now=Date.now(),out=10000000n,min=9950000n,contracts=NATIVE_SWAP_CONTRACTS.base
  const data=encodeFunctionData({abi,functionName:'smartSwapByOrderId',args:[1n,{fromToken:BigInt(BASE_STABLECOINS.USDT.address),toToken:getAddress(BASE_STABLECOINS.USDC.address),fromTokenAmount:10000000n,minReturnAmount:min,deadLine:BigInt(Math.floor(now/1000)+300)},[],[],[]]})
- const response={routerResult:{chainIndex:'8453',swapMode:'exactIn',fromTokenAmount:'10000000',toTokenAmount:String(out),priceImpactPercent:'0',fromToken:{tokenContractAddress:BASE_STABLECOINS.USDT.address,decimal:'6',taxRate:'0'},toToken:{tokenContractAddress:BASE_STABLECOINS.USDC.address,decimal:'6',taxRate:'0'}},tx:{from:wallet,to:getAddress(contracts.router),data,value:'0',minReceiveAmount:String(min)}}
+ const response={routerResult:{chainIndex:'8453',swapMode:'exactIn',fromTokenAmount:'10000000',toTokenAmount:String(out),priceImpactPercent:'0',fromToken:{tokenUnitPrice:'1',tokenContractAddress:BASE_STABLECOINS.USDT.address,decimal:'6',taxRate:'0'},toToken:{tokenContractAddress:BASE_STABLECOINS.USDC.address,decimal:'6',taxRate:'0'}},tx:{from:wallet,to:getAddress(contracts.router),data,value:'0',minReceiveAmount:String(min)}}
  const binding={ownerId:owner,walletId:'wallet',walletAddress:wallet,network:'base',from:'USDT',to:'USDC',amount:'10'}
  const provider=async path=>path==='swap'?structuredClone(response):{dexContractAddress:contracts.spender}
  const q=await quoteCashConversion(binding,async()=> '0.00001',rate,provider,()=>now)

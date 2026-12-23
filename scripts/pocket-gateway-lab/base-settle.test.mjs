@@ -85,9 +85,9 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  fee='2001';assert.equal((await confirm()).state,'expired');fee='2000'
  assert.equal((await confirm('wrong')).state,'unauthorized')
  assert.equal(sends,0)
- const results=await Promise.all([confirm(),confirm()])
+ const confirmations=await Promise.all([confirm(),confirm()])
  assert.deepEqual(await active(),{id,state:'approval',...(chain==='arc'?{chain}:{})})
- assert.equal(sends,1);assert.equal(results.filter(x=>x.challengeId).length,1)
+ assert.equal(sends,1);assert.equal(confirmations.filter(x=>x.challengeId).length,1)
  assert.equal((await review()).id,id)
  state={status:'failed',notSubmitted:true,approvalOutcome:'cancelled'}
  assert.equal((await status()).state,'cancelled')
@@ -129,6 +129,25 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  assert.equal((await confirm()).state,'creating')
  assert.equal((await review()).id,id)
  assert.equal(sends,3)
+ // Lost response, then app closed. No credential or second dispatch.
+ let count=0,results=[]
+ const worker=depositService({...deps,discover:async(c,w,r)=>{
+  assert.equal(c,chain);assert.equal(w,'w');assert.equal(r,'gateway:'+id)
+  count++;return results
+ }})
+ const candidate={id:'test',refId:'gateway:'+id,blockchain:chain.toUpperCase(),operation:'CONTRACT_EXECUTION',walletId:'w',txHash:'0x'+'e'.repeat(64)}
+ const retry=async()=>{await query("UPDATE pocket_gateway_deposit_v1 SET due=now()-interval '1 second' WHERE id=$1",[id]);await worker.drain()}
+ for(results of [[],[candidate,candidate],[{...candidate,walletId:'other'}],[{...candidate,refId:'wrong'}]]){
+  await retry();assert.equal((await active()).state,'creating')
+ }
+ await worker.drain();assert.equal(count,4)
+ verified=false;results=[candidate];await retry()
+ assert.equal((await active()).state,'settling')
+ verified=true;await retry();assert.equal((await active()).state,'idle')
+ assert.equal((await status()).state,'completed');assert.equal(sends,3)
+ fail=false;id=(await review()).id;await confirm()
+ results=[{...candidate,refId:'gateway:'+id,state:'FAILED',txHash:undefined}]
+ await retry();assert.equal((await status()).state,'failed');assert.equal((await active()).state,'idle')
  const rows=(await query('SELECT * FROM pocket_gateway_deposit_v1')).rows
  assert.ok(!JSON.stringify(rows).includes('private'))
 })

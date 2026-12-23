@@ -270,6 +270,13 @@ export async function createStockPermitChallenge(input:{userToken:string;walletI
   })
 }
 
+// Request-local only. Checking wallet ownership cannot create a challenge.
+export async function prepareGatewayDepositIssue(input:{userToken:string;walletId:string;walletAddress:string;chain:'arc'|'base'}){
+ const owned=await readCircleUserWallet(input.userToken,input.chain,input.walletId)
+ const wallet=requireCircleGasStationEvmWallet({...input,wallets:owned?[owned]:[]})
+ return (transaction:{callData:string;refId:string;idempotencyKey:string})=>issueVerifiedBatch({...input,...transaction},wallet)
+}
+
 export async function createCircleGasStationEvmChallenge(input: {
   userToken: string
   walletId: string
@@ -1450,6 +1457,14 @@ function normalizeSolanaUsdcAmount(value: string | undefined) {
     throw Object.assign(new Error('USDC amount must be greater than zero.'), { status: 400 })
   }
   return fractionText ? `${whole}.${fractionText}` : whole.toString()
+}
+
+// Read-only recovery after the client closes before reporting its challenge.
+export async function findGatewayDepositTransactions(chain:'base'|'arc',walletId:string,refId:string){
+ const query=new URLSearchParams({walletIds:walletId,refId,includeAll:'true',pageSize:'2'})
+ const result=await circleJson<{transactions?:Record<string,unknown>[]}>('/v1/w3s/transactions?'+query,
+   {method:'GET',apiKey:circleApiKey({chain}),signal:AbortSignal.timeout(6000)})
+ return result.transactions
 }
 
 export async function readCircleEvmChallenge(input: { stockCheck?: boolean; chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {

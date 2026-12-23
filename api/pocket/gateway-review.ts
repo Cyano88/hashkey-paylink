@@ -17,9 +17,10 @@ const arcClient=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL_A
 const arcEnabled=()=>process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'
 let lastRun=0,running=false
 export async function drainGatewayRecovery(){
- if(!client||running)return
+ if(running)return
  running=true
  try{
+  if(!client){await baseDeposits.drain();return}
   const [chain,key,sends,deposits]=await Promise.allSettled([
    lastRun?Promise.resolve(8453):client.getChainId(),cashReviewKey(),journal.drain(client,arcClient),baseDeposits.drain()
   ])
@@ -62,8 +63,14 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
   res.setHeader('Cache-Control','private, no-store')
   const reject=(n:number,code:string)=>res.status(n).json({ok:false,code})
   if(req.method!=='POST')return reject(405,'unsupported')
+  const requestStart=Date.now()
   let owner:string
-  try{owner=(await d.identity(req)).userId;if(!owner)return reject(401,'auth')}catch{return reject(401,'auth')}
+  try{owner=(await d.identity(req)).userId;if(!owner)return reject(401,'auth')}catch(error){
+   const e=error as {status?:number;statusCode?:number;code?:string;name?:string;response?:{status?:number}}
+   const status=e?.status??e?.statusCode??e?.response?.status
+   if(status===429||Number(status)>=500||e?.name==='TimeoutError'||['ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(e?.code??''))return reject(503,'unavailable')
+   return reject(401,'auth')
+  }
   const arc=typeof req.body?.action==='string'&&req.body.action.startsWith('arc-deposit-')
   const b=arc?{...req.body,action:req.body.action.slice(4)}:req.body,action=b?.action
   if(arc&&!arcEnabled()&&!['deposit-status','deposit-active'].includes(action))return reject(503,'unavailable')
@@ -88,6 +95,10 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    const result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
    if(action==='send-balance')return res.json({ok:true,route:'cash-send',...result,...(!arcEnabled()?{arcAvailable:false}:{}),
     destinations:['base',...(arcEnabled()&&d.ready()?['arc']:[]),...(solanaDelivery&&d.ready()?['solana']:[])]})
+   if(deposit&&action==='deposit-review'&&b.fast===true&&result.state==='review'){
+    const elapsed=Math.max(0,Date.now()-requestStart)
+    return res.json({ok:true,route:'base-deposit',...result,reviewElapsedMs:elapsed})
+   }
    return res.json({ok:true,route:deposit?(arc?'arc-deposit':'base-deposit'):'cash-send',...result})
   }catch(error){
    if(action==='send-confirm'&&typeof b.payment==='string'&&error instanceof Error&&

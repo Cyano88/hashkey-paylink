@@ -135,7 +135,11 @@ export async function deliverStockNotices(overrides:Partial<{configured:typeof p
  if(!d.configured())return
  const pushOwners=new Set(await d.listOwners())
  const snapshot=await d.read()
- const pending=Object.values(snapshot.notices).filter(n=>!n.delivered&&!n.pushSuppressed&&pushOwners.has(n.owner)).sort((a,b)=>b.at-a.at).slice(0,100)
+ // Rebuilding trade history or registering a device must not replay old trades.
+ const currentTrade=(n:StockNotice,at:number)=>!(n.trade||n.id.includes(':trade:'))||
+  (Number.isSafeInteger(n.at)&&n.at<=at&&n.at>=at-600000)
+ const now=Date.now()
+ const pending=Object.values(snapshot.notices).filter(n=>!n.delivered&&!n.pushSuppressed&&pushOwners.has(n.owner)&&currentTrade(n,now)).sort((a,b)=>b.at-a.at).slice(0,100)
  const actions=new Map<string,Awaited<ReturnType<typeof listCirclePocketActions>>>()
  const contexts=new Map<string,PocketActivityRow[]>()
  for(const n of pending){
@@ -146,6 +150,7 @@ export async function deliverStockNotices(overrides:Partial<{configured:typeof p
    if(disposition==='suppress'){await d.mutate(s=>{if(s.notices[n.id])s.notices[n.id].pushSuppressed=true});continue}
    if(disposition==='defer'||Date.now()-n.at<30_000)continue
   }
+  if(!currentTrade(n,Date.now()))continue
   const delivered=await d.send(n.owner,'xstocks:'+n.id,{title:n.title,body:n.body,path:n.hash?'/activity?receipt='+encodeURIComponent(n.hash):n.requestId&&snapshot.requests[n.requestId]?.payer!==n.owner?'/xstocks/request':'/xstocks/notifications',tag:'pocket-xstocks:'+n.id});if(delivered)await d.mutate(s=>{if(s.notices[n.id])s.notices[n.id].delivered=true})}
 }
 

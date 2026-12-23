@@ -35,13 +35,16 @@ export function nativeSwapOutput(q:NativeEvmSwapQuote,trace:Trace):bigint|null{
  })
  return amount>=BigInt(q.minimumOutUnits)?amount:null
 }
-const defaults={rpc:nativeSendRpc,record:recordCirclePocketAction}
+import {recoverCashSource} from './cash-source-recovery.js'
+const defaults={rpc:nativeSendRpc,record:recordCirclePocketAction,recoverSource:false}
 export async function reconcileNativeEvmSwap(record:CirclePocketActionRecord,overrides:Partial<typeof defaults>={}){
  const d={...defaults,...overrides}
  if(record.action!=='wallet.native-swap')throw Error('Invalid swap record.')
  if(['completed','failed'].includes(record.status))return {status:record.status,txHash:record.metadata?.txHash,amountOut:record.metadata?.amountOut}
  const q=openNativeEvmSwap(record.metadata?.quoteToken||'',record.ownerId,true)
  if(record.idempotencyKey!=='pocket:native-swap:'+q.id||record.metadata?.network!==q.network)throw Error('Swap reference mismatch.')
+ if(d.recoverSource&&q.purpose==='cash'&&q.network==='base'&&q.to==='USDC'&&!record.metadata?.txHash)
+  record=await recoverCashSource(record,q,d.record)
  const hash=record.metadata?.txHash
  if(!hash)return {status:'pending',challengeId:record.metadata?.challengeId}
  if(!/^0x[0-9a-f]{64}$/i.test(hash))throw Error('Invalid swap hash.')

@@ -80,6 +80,14 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  await db.query("DELETE FROM pocket_gateway_deposit_v1 WHERE id=$1",[converted.id])
  calls=0
  let {id}=await review()
+ // Both reads start together. Neither one can issue a challenge on its own.
+ let ready=false,checking=false,issued=false
+ const parallel=depositService({...deps,create:undefined,
+  baseBalance:async()=>{checking=true;await Promise.resolve();assert.equal(ready,true);return 2000000n},
+  prepareWallet:async()=>{ready=true;assert.equal(checking,true);return async()=>{issued=true;throw Error('unauthorized dispatch')}}
+ })
+ assert.equal((await parallel.handle('me',{action:'deposit-confirm',userToken:'test',approval:'invalid',id})).state,'unauthorized')
+ assert.equal(issued,false)
  const confirm=()=>go('confirm',{approval:'valid',id})
  const status=()=>go('status',{id})
  arcId='changed'
@@ -117,7 +125,15 @@ test('Fast Base is independent of disabled legacy Base and requires Arc',async()
    deposit:async()=>({state:'review'})})
   const run=async body=>{let out;await handler({method:'POST',body:{action:'deposit-review',...body}},{status(){return this},setHeader(){},json(x){out=x}});return out}
   assert.equal((await run({})).code,'wallet')
-  assert.equal((await run({fast:true})).state,'review')
+  const liveReview=await run({fast:true})
+  assert.equal(liveReview.state,'review')
+  assert.ok(liveReview.reviewElapsedMs>=0)
+  for(const status of [401,429,503]){
+   const unavailable=gatewayReviewHandler({identity:async()=>{throw Object.assign(Error(),{status})}})
+   let code
+   await unavailable({method:'POST',body:{action:'deposit-review'}},{status(s){code=s;return this},setHeader(){},json(){}})
+   assert.equal(code,status===401?401:503)
+  }
   process.env.POCKET_GATEWAY_ARC_DEPOSIT='false'
   assert.equal((await run({fast:true})).code,'wallet')
  }finally{process.env=original}
