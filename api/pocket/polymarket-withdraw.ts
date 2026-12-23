@@ -1,3 +1,4 @@
+import {splitCandidate,splitReceipt} from './polymarket-withdraw-split.js'
 import {randomUUID} from 'node:crypto'
 import {createPublicClient,http,parseAbi,encodeFunctionData,erc20Abi,getAddress,zeroAddress,recoverTypedDataAddress,type Address,type Hex} from 'viem'
 import {BuilderConfig} from '@polymarket/builder-signing-sdk'
@@ -10,7 +11,7 @@ import {consumePocketPaymentApproval} from './payment-security.js'
 
 type Account={owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{failure?:'deadline'|'deadline_rejected';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;credited?:string;after?:number}
+type Job=Account&{bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
@@ -74,7 +75,7 @@ const deps={
    return ()=>json(relay+'/submit',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body})
  },
  lookup:(id:string)=>json(relay+'/transaction?id='+encodeURIComponent(id)),
- page:bridgePage,receipt:confirmedReceipt,linked:reconcileSource
+ splitReceipt,page:bridgePage,receipt:confirmedReceipt,linked:reconcileSource
 }
 function route(j:Job):FundingRoute{
  check(j.target)
@@ -176,12 +177,17 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   if(!proof||!verifyMovement(proof.receipt,source,path,'source'))return view(r)
   const debit=r.state==='sent'?r:await update(user,r,{state:'sent',source})
   const page=await d.page(path.target)
-  const dest=creditCandidate(page,path,proof.time),past=history(db)
-  if(!dest||!matchedHistory(page,path,past,dest))return view(debit)
+  const direct=creditCandidate(page,path,proof.time),past=history(db)
+  const pair=direct?undefined:splitCandidate(page,path,proof.time,past)
+  const key=direct??pair?.bridgeId
+  if(!key||!matchedHistory(page,path,past,key,!!pair))return view(debit)
+  const split=pair?await d.splitReceipt(path,proof.receipt.blockNumber,pair,past):undefined
+  const dest=direct??split?.destination
+  if(!dest||past.some(x=>x.destination?.toLowerCase()===dest.toLowerCase()||x.source?.toLowerCase()===source!.toLowerCase()))return view(debit)
   const credit=await d.receipt('source',dest)
   const credited=credit&&verifyMovement(credit.receipt,dest,path,'credit')
-  if(!credit||!credited||!await d.linked(path,{source,time:proof.time,block:proof.receipt.blockNumber,destinationTime:credit.time},past))return view(debit)
-  return view(await update(user,debit,{state:'credited',destination:dest,credited}))
+  if(!credit||!credited||credit.time<proof.time||(pair&&Math.abs(credit.time-pair.time)>90000)||!await d.linked(path,{source,time:proof.time,block:proof.receipt.blockNumber,destinationTime:credit.time},past))return view(debit)
+  return view(await update(user,debit,{...split,state:'credited',destination:dest,credited}))
  }
  async function pending(user:string,a:Account){
   const j=(await d.read(user))?.current

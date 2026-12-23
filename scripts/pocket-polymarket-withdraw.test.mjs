@@ -17,7 +17,8 @@ function fixture(realPrepare=false){
    expiredUnused:async()=>{c.probes=(c.probes||0)+1;return c.unused===true},balance:async()=>amount,approve:async p=>p==='pin',minimum:async()=>2,
    quote:async q=>{assert.equal(q.recipientAddress,a.base);return {quoteId:'q',estToTokenBaseUnit:'1998000'}},
    address:async()=>{c.addresses++;return target},nonce:async()=>c.nonce,
-   page:async()=>({transactions:c.success?[{fromChainId:'137',fromTokenAddress:cash.token,fromAmountBaseUnit:amount,
+   splitReceipt:async()=>c.match?{bridgeId,exitId,reference,destination}:undefined,
+   page:async()=>c.split&&c.success?splitPage:({transactions:c.success?[{fromChainId:'137',fromTokenAddress:cash.token,fromAmountBaseUnit:amount,
      toChainId:'8453',toTokenAddress:base.token,status:'COMPLETED',txHash:destination,createdTimeMs:101000}]:[]}),
    ...(!realPrepare&&{prepare:async body=>async()=>{c.calls++;c.sent=JSON.parse(body);if(c.lost)throw Error();return {transactionID:'id'}}}),
    lookup:async()=>[{state:'STATE_CONFIRMED',transactionID:'id',transactionHash:source}],
@@ -164,4 +165,59 @@ test('deadline diagnostics retain only the normalized constraint',()=>{
  assert.deepEqual(deadlineDetail('deadline must be at least 5 minutes, private data'),{kind:'short',seconds:300})
  assert.deepEqual(deadlineDetail('deadline too far: maximum 3600 seconds'),{kind:'long',seconds:3600})
  assert.deepEqual(deadlineDetail('invalid deadline 1800000000'),{kind:'invalid',seconds:undefined})
+})
+
+import {splitCandidate,originReference,matchesPayout,polygonUsdc} from '../api/pocket/polymarket-withdraw-split.ts'
+import {intermediate} from '../api/pocket/polymarket-funding-wrap.ts'
+import {matchedHistory} from '../api/pocket/polymarket-funding-match.ts'
+const route={reverse:true,wallet:a.market,target,market:a.base,amount}
+const bridgeId='0x'+'5'.repeat(64),exitId='0x'+'6'.repeat(64),reference='0x'+'7'.repeat(64)
+const first={fromChainId:'137',fromTokenAddress:cash.token,fromAmountBaseUnit:amount,toChainId:'137',
+ toTokenAddress:polygonUsdc,status:'COMPLETED',txHash:bridgeId,createdTimeMs:107000}
+const exit={...first,fromTokenAddress:intermediate,toChainId:'8453',toTokenAddress:base.token,txHash:exitId,createdTimeMs:116000}
+const splitPage={transactions:[exit,first],nextCursor:null}
+test('split history binds both bridge identifiers without treating them as transaction receipts',()=>{
+ assert.deepEqual(splitCandidate(splitPage,route,100000,[]),{bridgeId,exitId,time:116000})
+ for(const page of [{transactions:[first]}, {...splitPage,nextCursor:'more'}, {transactions:[first,exit,exit]},
+  {transactions:[first,{...exit,status:'PROCESSING'}]}, {transactions:[first,{...exit,fromAmountBaseUnit:'1999999'}]},
+  {transactions:[exit,{...first,toChainId:'8453'}]}])
+  assert.equal(splitCandidate(page,route,100000,[]),undefined)
+ assert.equal(matchedHistory(splitPage,route,[],bridgeId,true),true)
+ const past=[{...route,state:'credited',source,destination,bridgeId,exitId,reference}]
+ assert.equal(splitCandidate(splitPage,route,100000,past),undefined)
+ assert.equal(matchedHistory(splitPage,route,past),true)
+ assert.equal(matchedHistory(splitPage,route,past,bridgeId,true),false)
+ assert.equal(matchedHistory(splitPage,route,[],destination,true),false)
+})
+test('equal amounts cannot replace a shared reference and exact recipient',()=>{
+ const args=(from,to,units)=>encodeAbiParameters([{type:'address'},{type:'address'},{type:'uint256'}],[from,to,units]).slice(2)
+ const call='0xe8017952'+args(target,intermediate,2000000n)+reference.slice(2)
+ const payout='0x23b872dd'+args(target,a.base,2000000n)+reference.slice(2)
+ assert.equal(originReference(call,route),reference)
+ assert.equal(originReference(call,{...route,target:a.base}),undefined)
+ assert.equal(originReference(call+call.slice(2),route),undefined)
+ assert.equal(matchesPayout(payout,target,a.base,2000000n,reference),true)
+ assert.equal(matchesPayout(payout,target,a.base,2000000n,exitId),false)
+ assert.equal(matchesPayout(payout,target,a.market,2000000n,reference),false)
+ assert.equal(matchesPayout(payout,target,a.base,1999000n,reference),false)
+})
+test('split withdrawal stays pending until a matching Base receipt and credits only once',async()=>{
+ const {c,d}=fixture()
+ c.split=true
+ const {id}=await d.review(user,a,amount)
+ const {typedData}=await d.authorize(user,a,id,'pin')
+ await d.submit(user,a,id,await signer.signTypedData(typedData))
+ c.success=true
+ assert.equal((await d.status(user,a,id)).state,'sent')
+ c.time+=20000;c.match=true;c.wrong=true
+ assert.equal((await d.status(user,a,id)).state,'sent')
+ c.time+=20000;c.wrong=false
+ const result=await d.status(user,a,id)
+ assert.equal(result.state,'credited')
+ assert.equal(result.txHash,destination)
+ assert.equal(result.creditedUnits,'1997900')
+ assert.equal(c.db.current.bridgeId,bridgeId)
+ assert.equal((await d.status(user,a,id)).state,'credited')
+ assert.equal(await d.pending(user,a),null)
+ assert.equal(c.calls,1)
 })

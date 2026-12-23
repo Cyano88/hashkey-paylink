@@ -1,3 +1,4 @@
+import {polygonUsdc} from './polymarket-withdraw-split.js'
 import {intermediate} from './polymarket-funding-wrap.js'
 import {marketBlockTag} from './polymarket-finality.js'
 import {createPublicClient, getAddress, http, parseAbiItem, type Hex} from 'viem'
@@ -21,17 +22,19 @@ export function matchedHistory(page:unknown,r:FundingRoute,history:Prior[],curre
     if(prev.bridgeId&&!validHash(prev.bridgeId))return false
     const id=(prev.bridgeId??prev.destination).toLowerCase()
     if(known.has(id))return false
-    known.set(id,prev.bridgeId?intermediate:dst.token)
+    known.set(id,prev.bridgeId?(r.reverse?polygonUsdc:intermediate):dst.token)
   }
   if(current){
     if(!validHash(current)||known.has(current.toLowerCase()))return false
-    known.set(current.toLowerCase(),wrapped&&!r.reverse?intermediate:dst.token)
+    known.set(current.toLowerCase(),wrapped?(r.reverse?polygonUsdc:intermediate):dst.token)
   }
   for(const item of data.transactions){
     if(!item||typeof item.fromChainId!=='string'||typeof item.fromTokenAddress!=='string'||
       typeof item.fromAmountBaseUnit!=='string'||!/^\d+$/.test(item.fromAmountBaseUnit))return false
     if(item.fromChainId!==src.chainId||!equal(item.fromTokenAddress,src.token)||BigInt(item.fromAmountBaseUnit)!==BigInt(r.amount))continue
-    if(item.toChainId!==dst.chainId||!validHash(item.txHash)||!equal(item.toTokenAddress,known.get(item.txHash.toLowerCase())??'')||item.status!=='COMPLETED'||
+    if(!validHash(item.txHash))return false
+    const expected=known.get(item.txHash.toLowerCase())
+    if(!expected||item.toChainId!==(expected===polygonUsdc?'137':dst.chainId)||!equal(item.toTokenAddress,expected)||item.status!=='COMPLETED'||
       !known.delete(item.txHash.toLowerCase()))return false
   }
   return known.size===0
