@@ -148,6 +148,10 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/json'},body:JSON.stringify(batch)})
    if(!bankPayment&&!response.ok)console.warn('[gateway] cash send provider status',response.status)
+   if(response.ok&&sendOnly&&!bankPayment){
+    // Keep only the fee summary. Never persist the attestation or signature.
+    try{return (await response.json()).fees}catch{return}
+   }
    await response.body?.cancel()
    check(response.ok)
   }})

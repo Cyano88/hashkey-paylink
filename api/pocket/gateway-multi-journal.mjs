@@ -2,6 +2,17 @@ import {randomUUID} from 'node:crypto'
 import {scanSolana,solanaDelivery} from './gateway-solana-delivery.mjs'
 import {deliveryBatch} from './gateway-delivery.mjs'
 
+// Only a matching, single-intent Circle response can price an own-wallet receipt.
+export function withdrawalFee(proof,fees){
+ const r=proof?.sendReceipt,part=fees?.perIntent?.[0]
+ if(!r?.ownWallet||r.credit!==proof.units||fees?.token!=='USDC'||!Array.isArray(fees.perIntent)||fees.perIntent.length!==1||
+    part?.domain!==proof.domain||typeof part?.transferSpecHash!=='string'||part.transferSpecHash.toLowerCase()!==proof.hash||
+    typeof fees.total!=='string'||!/^\d{1,18}(?:\.\d{1,6})?$/.test(fees.total))return
+ const [whole,fraction='']=fees.total.split('.')
+ const units=BigInt(whole+fraction.padEnd(6,'0'))
+ if(BigInt(r.credit)+units<=BigInt(r.maxDebit))return String(units)
+}
+
 // Auto-commit pool only. Never store signatures, PIN tokens or replayable requests.
 export function multiJournal(query,notify){
  let ready,bankMigration
@@ -63,8 +74,10 @@ export function multiJournal(query,notify){
    VALUES ($1,$2,$3,$2,$4,$5,$6,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING claim`,
    [payment,owner,claim,key(6),key(26),key(5)])
   if(!inserted.length)return await lookup(owner,payment)??{state:'busy'}
+  let ownProof
   try{
    const {proofs,total,expiresAt}=await review()
+   if(payment.startsWith('cash-send:')&&proofs.length===1&&proofs[0].sendReceipt?.ownWallet)ownProof=proofs[0]
    const marked=await sql(`UPDATE pocket_gateway_multi_v1 SET dispatched=now(),due=now(),expires=NULL,proofs=$2,total=$3
     WHERE claim=$1 AND dispatched IS NULL AND expires>now() AND to_timestamp($4::double precision/1000)>clock_timestamp() RETURNING claim`,
     [claim,JSON.stringify(proofs),total,expiresAt])
@@ -77,7 +90,13 @@ export function multiJournal(query,notify){
    throw error
   }
   // Even an interrupted or ambiguous dispatch must never be automatically replayed.
-  try{await submit()}catch{return {state:'checking',needsReview:true}}
+  let fees
+  try{fees=await submit()}catch{return {state:'checking',needsReview:true}}
+  if(ownProof)try{
+   const fee=withdrawalFee(ownProof,fees)
+   if(fee!==undefined)await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=jsonb_set(proofs,'{0,sendReceipt,actualFee}',to_jsonb($2::text))
+    WHERE claim=$1 AND dispatched IS NOT NULL AND proofs->0->>'hash'=$3`,[claim,fee,ownProof.hash])
+  }catch{console.warn('[gateway] withdrawal fee unavailable')}
   return {state:'checking'}
  }
  async function drain(base,arc,solana=solanaDelivery,target){
@@ -120,7 +139,8 @@ export function multiJournal(query,notify){
      continue
     }
     const proofs=job.proofs.map(p=>({...p,cursor:result.cursors[p.hash]??p.cursor}))
-    await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=$3,due=now()+CASE
+    await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=CASE WHEN proofs->0->'sendReceipt' ? 'actualFee'
+     THEN jsonb_set($3::jsonb,'{0,sendReceipt}',proofs->0->'sendReceipt') ELSE $3::jsonb END,due=now()+CASE
      WHEN payment LIKE 'cash-send:%' AND attempts<4 AND dispatched>now()-interval '45 seconds'
      THEN CASE attempts WHEN 1 THEN interval '2 seconds' WHEN 2 THEN interval '4 seconds' ELSE interval '7 seconds' END
      ELSE interval '30 seconds' END
