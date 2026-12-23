@@ -10,6 +10,16 @@ const hash='0x'+'44'.repeat(32),dest='0x'+'55'.repeat(32),blockHash='0x'+'66'.re
 const plan={arc,arcId:'arc1',providerFee:'25000',signedQuote:'0x1234',expiry:Date.now()+120000}
 const params={chain:'base',walletAddress:wallet,walletId:'base1',userToken:'secret'}
 const mocks={quote:async()=>plan,rate:async()=>200000000000n,balance:async()=>2000000n,estimator:async()=>async()=>'0.000001'}
+test('failed review logs only the failing stage',async t=>{
+ const warnings=[]
+ t.mock.method(console,'warn',(...args)=>warnings.push(args))
+ for(const stage of ['quote','rate','balance','wallet','simulation']){
+  const fail=async()=>{throw Error('private provider response')}
+  const override=stage==='wallet'?{estimator:fail}:stage==='simulation'?{estimator:async()=>fail}:{[stage]:fail}
+  await assert.rejects(fastReview(params,arc,'arc1','1000000',{...mocks,...override}),/private provider response/)
+  assert.deepEqual(warnings.splice(0),[['[gateway] base-review '+stage]])
+ }
+})
 test('exact debit, allowance reset, no client-supplied calls or extra transfer',async()=>{
  const review=await fastReview(params,arc,'arc1','1000000',mocks)
  assert.equal(review.debit,'1027000')

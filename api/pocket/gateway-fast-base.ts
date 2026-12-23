@@ -68,23 +68,33 @@ const defaults={
  estimator:async(p:Wallet)=>(await import('../circle-solana-email.js')).ownedBatchEstimator(p)
 }
 type Wallet={walletAddress:string;walletId:string;userToken:string;chain:'base'|'arc'}
+// Never log provider errors, wallet identifiers, amounts or credentials.
+async function reviewStep<T>(stage:'quote'|'rate'|'balance'|'wallet'|'simulation',read:()=>Promise<T>):Promise<T>{
+ try{return await read()}catch(error){
+  console.warn('[gateway] base-review '+stage)
+  throw error
+ }
+}
 export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:string,deps:Partial<typeof defaults>={}){
  check(input.chain==='base'&&isAddress(input.walletAddress)&&!!arcId&&/^[1-9][0-9]{0,15}$/.test(credit))
  const d={...defaults,...deps},wallet=input.walletAddress,amount=BigInt(credit)
  const [plan,rate,available,estimate]=await Promise.all([
-  d.quote(wallet,arc,arcId,credit),d.rate(),d.balance(wallet),d.estimator(input)])
+  reviewStep('quote',()=>d.quote(wallet,arc,arcId,credit)),reviewStep('rate',()=>d.rate()),
+  reviewStep('balance',()=>d.balance(wallet)),reviewStep('wallet',()=>d.estimator(input))])
  const provider=BigInt(plan.providerFee)
  let gas=1n
  for(let i=0;i<4;i++){
   const fee=provider+gas,debit=amount+fee
   if(debit>BigInt(Number.MAX_SAFE_INTEGER))return {code:'cap'} as const
   if(debit>available)return {code:'insufficient'} as const
-  const next=nativeFeeToUsdcUnits(await estimate(fastBatch(plan,wallet,amount,fee)),rate)
+  const next=nativeFeeToUsdcUnits(await reviewStep('simulation',()=>estimate(fastBatch(plan,wallet,amount,fee))),rate)
   if(next===gas){
+   if(!(plan.expiry>Date.now()+45000))console.warn('[gateway] base-review expiry')
    check(plan.expiry>Date.now()+45000)
    return {plan,credit,fee:String(fee),debit:String(debit),validMs:30000} as const
   }
   gas=next
  }
+ console.warn('[gateway] base-review unstable-fee')
  throw Error('Fast deposit estimate changed')
 }
