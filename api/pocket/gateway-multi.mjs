@@ -132,7 +132,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     final.total===binding.total&&final.kind===binding.kind&&final.expiresAt===binding.expires&&(sendOnly?final.payer===binding.payer&&final.recipient===binding.recipient&&final.recipient===(to===5?intents[0].spec.destinationRecipient:address(intents[0].spec.destinationRecipient)):final.payer===address(intents[0].spec.destinationRecipient)))
    if(!bankPayment&&sendOnly&&final.receiver&&proofs.length===1){
     const intent=intents[0]
-    proofs[0].sendReceipt={recipient:final.receiver,credit:final.total,
+    proofs[0].sendReceipt={...(final.ownWallet===true?{ownWallet:true}:{}),recipient:final.receiver,credit:final.total,
      network:chains[to],estimatedFee,maxDebit:String(BigInt(final.total)+BigInt(intent.maxFee))}
    }
    stage='authorization'

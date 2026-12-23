@@ -18,7 +18,7 @@ export async function cashSendHistory(owner:string,read=async (sql:string,args:s
     proofs->0->'sendReceipt'->>'maxDebit' AS maximum,transactions->>0 AS tx
     FROM pocket_gateway_multi_v1
     WHERE owner=$1 AND payment LIKE 'cash-send:%' AND dispatched IS NOT NULL
-    ${recentOnly?"AND transactions IS NOT NULL AND dispatched >= now()-interval '24 hours'":""}
+    ${recentOnly?"AND dispatched >= now()-interval '24 hours'":""}
     ORDER BY dispatched DESC LIMIT 500`,[owner])
   const rows:PocketActivityRow[]=[]
   for(const {payment,ts,total,network,recipient,tx,fee,maximum} of entries){

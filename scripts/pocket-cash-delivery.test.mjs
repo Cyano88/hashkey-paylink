@@ -14,6 +14,7 @@ test('wallet ownership, pending state and receipt link',async()=>{
  assert.equal(withdrawalNotice(out),null)
  assert.equal(withdrawalNotice({...own,txHash:''}),null)
  assert.equal(withdrawalNotice({...own,paycrestStatus:'processing'}),null)
+ assert.equal(withdrawalNotice(own).body,'1 USDC added to your Base wallet.')
  assert.equal(own.cashMaxDebit,'1.01')
  assert.equal(own.feeAmount,'0.005')
  assert.equal(withdrawalNotice(own).path,'/activity?receipt='+encodeURIComponent(out.eventId))
@@ -25,12 +26,19 @@ test('wallet ownership, pending state and receipt link',async()=>{
 test('one withdrawal, no raw USDC mint and no days-old replay',async()=>{
  const sent=[]
  const raw={...out,source:'wallet-deposit',direction:'in',payer:'mint',eventId:'raw',paycrestStatus:'confirmed'}
- const result=await runPocketMoneyPushWorker({configured:()=>true,listOwners:async()=>['owner'],selectOwners:async x=>x,
+ let deferred=[]
+ const run=async sends=>runPocketMoneyPushWorker({configured:()=>true,listOwners:async()=>['owner'],selectOwners:async x=>x,
  readWallets:async()=>[],listActions:async()=>[],listRequests:async()=>[],readContext:async()=>[],
  readEventPushes:async()=>[{...raw,txHash:'0x'+'d'.repeat(64),eventId:'old',ts:now-86400001}],
- readDeferred:async()=>[],saveDeferred:async()=>{},acknowledgeEventPushes:async()=>{},
- cashEvents:async()=>[{...event,credited_ms:now-86400001}],cashSends:async()=>[own,own],
+ readDeferred:async()=>deferred,saveDeferred:async(_,rows)=>{deferred=rows},acknowledgeEventPushes:async()=>{},
+ cashEvents:async()=>[{...event,credited_ms:now-86400001}],cashSends:async()=>sends,
  readActivity:async()=>[raw],now:()=>now,sendPush:async(o,id,n)=>{sent.push(n.title);return true}})
+ const pending=await run([{...own,txHash:'',paycrestStatus:'processing'}])
+ assert.equal(pending.errors,0)
+ assert.equal(deferred.length,1)
+ assert.deepEqual(sent,[])
+ const result=await run([own,own])
+ assert.equal(deferred.length,0)
  assert.equal(result.errors,0)
  assert.deepEqual(sent,['Cash withdrawn'])
  assert.equal(await sendPocketPush('fixture','pocket-payment:gateway:a:completed',{occurredAt:now-86400001}),false)

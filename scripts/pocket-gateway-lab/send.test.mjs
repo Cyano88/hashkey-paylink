@@ -143,6 +143,17 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
   move.accounts[1]=4;assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');move.accounts[1]=1
   const data=move.data;move.data=bs.encode(Buffer.alloc(9,3));assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');move.data=data
   tx.meta.err='failed';assert.equal((await scanSolana([proof],proof.units,rpc)).state,'checking');tx.meta.err=null
+  assert.equal(proof.sendReceipt.ownWallet,undefined)
+  const own={...proof,sendReceipt:{...proof.sendReceipt,ownWallet:true}}
+  const quick={...rpc,getAccountInfo:async (_,c)=>{assert.equal(c,'confirmed');return {owner:minter,data:Buffer.alloc(2)}},
+   getSignaturesForAddress:async()=>[{signature:'sig',confirmationStatus:'confirmed',err:null}],
+   getTransaction:async(_,o)=>{assert.equal(o.commitment,'confirmed');return tx}}
+  const post=tx.meta.postTokenBalances[0]
+  post.owner='wrong'
+  assert.equal((await scanSolana([own],proof.units,quick,true)).state,'checking')
+  post.owner=recipient
+  assert.equal((await scanSolana([own],proof.units,quick,true)).state,'funded')
+  await assert.rejects(scanSolana([proof],proof.units,quick,true))
   const status=()=>run({action:'send-status',payment:review.payment})
   await assert.rejects(journal.lookup('other',review.payment))
   if(chain==='arc'){

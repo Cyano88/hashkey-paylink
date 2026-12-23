@@ -89,15 +89,17 @@ export function multiJournal(query,notify){
     ELSE now()+least(60,5*greatest(1,attempts))*interval '1 minute' END
    WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1 WHERE due<=now() ${filter}
     ORDER BY (transactions IS NOT NULL),due LIMIT 3 FOR UPDATE SKIP LOCKED)
-   RETURNING claim,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`,target?[target.owner,target.payment]:[])
+   RETURNING claim,payment,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`,target?[target.owner,target.payment]:[])
   const counts={funded:0,deferred:0,overdue:0}
   const scanBase=deliveryBatch(base),scanArc=arc&&deliveryBatch(arc)
   for(const job of jobs){
    try{
     const network=job.proofs[0]?.destinationDomain
-    const scan=network===5?(rows,total)=>scanSolana(rows,total,solana):network===26?scanArc:scanBase
+    const own=job.payment.startsWith('cash-send:')&&job.proofs.length===1&&job.proofs[0].sendReceipt?.ownWallet===true
+    const early=own&&!job.transactions&&!job.overdue
+    const scan=network===5?(rows,total)=>scanSolana(rows,total,solana,early):network===26?scanArc:scanBase
     if(!scan)throw Error('Missing destination client')
-    const result=await scan(job.proofs,String(job.total),job.transactions)
+    const result=await scan(job.proofs,String(job.total),job.transactions,early)
     if(job.transactions){
      if(result.state==='funded'&&result.transactions.length===1&&result.transactions[0]===job.transactions[0]){
       const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET due=NULL
@@ -108,10 +110,11 @@ export function multiJournal(query,notify){
      continue
     }
     if(result.state==='funded'){
-     const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET transactions=$3,due=NULL,
+     const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET transactions=$3,
+       due=CASE WHEN $4::boolean THEN now()+CASE WHEN $5::boolean THEN interval '15 minutes' ELSE interval '1 minute' END ELSE NULL END,
       active_owner=NULL,base_lock=NULL,arc_lock=NULL,sol_lock=NULL
       WHERE claim=$1 AND attempts=$2 AND transactions IS NULL RETURNING claim,owner,payment`,
-      [job.claim,job.attempts,JSON.stringify(result.transactions)])
+      [job.claim,job.attempts,JSON.stringify(result.transactions),early,(network??6)===6])
      if(changed[0]?.payment?.startsWith('cash-send:'))notify?.(changed[0].owner,changed[0].payment)
      counts.funded+=changed.length
      continue

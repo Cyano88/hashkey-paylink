@@ -21,7 +21,7 @@ export function withdrawalNotice(row:PocketActivityRow):PocketMoneyNotice|null{
     !row.providerReference?.startsWith('cash-send:')||!Number.isFinite(row.ts)||row.ts<=0)return null
  const tag='pocket-payment:'+row.providerReference
  const network=row.chain==='solana'?'Solana':row.chain==='arc'?'Arc':'Base'
- return {eventId:tag+':completed',tag,title:'Cash withdrawn',body:row.amount+' USDC withdrawn to your '+network+' wallet.',
+ return {eventId:tag+':completed',tag,title:'Cash withdrawn',body:row.amount+' USDC added to your '+network+' wallet.',
   path:'/activity?receipt='+encodeURIComponent(row.eventId),occurredAt:row.ts}
 }
 export function gatewayCashNotice(row:Record<string,unknown>):PocketMoneyNotice|null{

@@ -45,7 +45,7 @@ export function deliveryBatch(client){
   getTransactionReceipt:q=>once('receipt:'+q.hash,()=>client.getTransactionReceipt(q)),
   getLogs:q=>client.getLogs(q)
  }
- return (rows,total,observed)=>scanUnifiedDelivery(rows,total,base,observed)
+ return (rows,total,observed,early=false)=>scanUnifiedDelivery(rows,total,base,observed,early)
 }
 async function scanAt(row,base,blockTag,knownTx){
   check(await base.getChainId()===(row.destinationDomain===26?5042:8453))
@@ -80,7 +80,7 @@ async function scanAt(row,base,blockTag,knownTx){
   }
 }
 async function verifyReceipt(row,base,r){
-    if(row.bankRevision){
+    if(row.bankRevision||row.sendReceipt?.ownWallet){
       const transfer=keccak256(toHex('Transfer(address,address,uint256)'))
       check(r.logs.filter(l=>!l.removed&&same(l.address,row.token)&&l.topics.length===3&&
         l.topics[0]===transfer&&l.topics[1]===padHex('0x00')&&l.topics[2]===padHex(row.recipient)&&
@@ -93,7 +93,11 @@ async function verifyReceipt(row,base,r){
 
 // Input must come from the server's original transfer plan, never an HTTP body.
 // Partial delivery cannot release a funding lock or trigger the provider payout.
-export async function scanUnifiedDelivery(rows,total,base,observed=null){
+export async function scanUnifiedDelivery(rows,total,base,observed=null,early=false){
+  const r=rows?.[0],receipt=r?.sendReceipt
+  const withdrawal=rows?.length===1&&!r.bankRevision&&receipt?.ownWallet===true&&
+   receipt.recipient===r.recipient&&receipt.credit===total&&receipt.network===(r.destinationDomain===26?'arc':'base')
+  if(early)check(withdrawal&&!observed)
   check(Array.isArray(rows)&&rows.length>=1&&rows.length<=3&&typeof total==='string'&&/^[1-9]\d{0,17}$/.test(total))
   const seen=new Set(),domains=new Set()
   let sum=0n
@@ -110,13 +114,13 @@ export async function scanUnifiedDelivery(rows,total,base,observed=null){
   check(sum===BigInt(total))
   if(observed!==null){
     check(Array.isArray(observed)&&observed.length===1&&typeof observed[0]==='string'&&/^0x[a-f0-9]{64}$/.test(observed[0])&&
-      rows.length===1&&rows[0].bankRevision&&[6,26].includes(rows[0].domain))
+      rows.length===1&&(rows[0].bankRevision||withdrawal)&&[6,26].includes(rows[0].domain))
   }
   const transactions=[],cursors={}
   for(const row of rows){
-    const result=await scanAt(row,base,'finalized',observed?.[0])
+    const result=await scanAt(row,base,early?'latest':'finalized',observed?.[0])
     if(result.tx)transactions.push(result.tx)
-    else if(result.cursor!==undefined)cursors[row.hash]=String(result.cursor)
+    else if(!early&&result.cursor!==undefined)cursors[row.hash]=String(result.cursor)
   }
   if(transactions.length!==rows.length)return {state:'checking',cursors}
   return {state:'funded',transactions:[...new Set(transactions)]}

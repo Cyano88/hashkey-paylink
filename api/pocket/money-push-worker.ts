@@ -279,6 +279,14 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
         if(row.chain==='base'&&row.direction==='out'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&row.txHash&&stockFees?.has(row.txHash.toLowerCase()))return false
         if (!isConfirmedMoney(row) || !row.txHash) return false
         if(markets.hashes.has(row.txHash.toLowerCase()))return false
+        // Give an in-flight withdrawal time to record the exact mint hash. A
+        // candidate is only deferred; only the actual hash suppresses a deposit.
+        if(row.direction==='in'&&row.assetSymbol==='USDC'&&sends.some(s=>
+          !s.txHash&&s.activityLabel==='Cash withdrawal'&&s.chain===row.chain&&
+          Number(s.amount)===Number(row.amount)&&Math.abs(row.ts-s.ts)<15*60_000&&
+          dependencies.now()-s.ts<20*60_000)){
+          waiting.push(row);return false
+        }
         if(deferMarketPush(row,markets,dependencies.now())){waiting.push(row);return false}
         // Allow durable purchase registration to catch up with chain indexing.
         const disposition=exchangeTransferDisposition(row,currentActions,notificationContext)
