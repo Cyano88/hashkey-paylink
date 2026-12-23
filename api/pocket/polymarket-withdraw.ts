@@ -11,7 +11,7 @@ import {consumePocketPaymentApproval} from './payment-security.js'
 
 type Account={owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;credited?:string;after?:number}
+type Job=Account&{bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
@@ -93,7 +93,7 @@ export function batch(j:Job){
 function view(j:Job){
  return {id:j.id,state:j.state,amountUnits:j.amount,estimatedReceiveUnits:j.estimate,expires:j.expires,
   ...(j.state==='failed'&&j.failure&&{failure:j.failure}),
-  ...(j.state==='credited'&&{creditedUnits:j.credited,txHash:j.destination,sourceHash:j.source,matchKind:'reconciled'})}
+  ...(j.state==='credited'&&{at:j.creditedAt,creditedUnits:j.credited,txHash:j.destination,sourceHash:j.source,matchKind:'reconciled'})}
 }
 export function withdrawals(overrides:Partial<typeof deps>={}){
  const d={...deps,...overrides}
@@ -187,7 +187,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   const credit=await d.receipt('source',dest)
   const credited=credit&&verifyMovement(credit.receipt,dest,path,'credit')
   if(!credit||!credited||credit.time<proof.time||(pair&&Math.abs(credit.time-pair.time)>90000)||!await d.linked(path,{source,time:proof.time,block:proof.receipt.blockNumber,destinationTime:credit.time},past))return view(debit)
-  return view(await update(user,debit,{...split,state:'credited',destination:dest,credited}))
+  return view(await update(user,debit,{...split,state:'credited',creditedAt:credit.time,destination:dest,credited}))
  }
  async function pending(user:string,a:Account){
   const j=(await d.read(user))?.current

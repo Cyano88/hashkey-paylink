@@ -1,3 +1,4 @@
+import {marketEvents,readMarketEvents,marketNotice,deferMarketPush} from './polymarket-activity.js'
 import {stockDisplay} from './base-stock-display.js'
 import {gatewayCashNotice} from './gateway-cash-notification.js'
 import {localCurrencyProfileRepository} from '../local-currency-profile.js'
@@ -44,6 +45,7 @@ type Dependencies = {
   findEvm: typeof findEvmUsdcTransfer
   findSolana: typeof findSolanaUsdcTransfer
   sendPush: typeof sendPocketPush
+  readMarkets:typeof readMarketEvents
   stockFees(owner:string):Promise<Set<string>>
   cashEvents(owner:string):Promise<Record<string,unknown>[]>
   readContext: typeof readPocketNotificationActivity
@@ -90,6 +92,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
     stockFees:async owner=>(await import('./base-stock-received.js')).readStockFeeHashes(owner),
     cashEvents:async owner=>overrides.readContext||process.env.POCKET_GATEWAY_ARC_DEPOSIT!=='true'?[]:(await import('./gateway-base-deposits.js')).baseDeposits.cashEvents(owner),
     readContext: readPocketNotificationActivity,
+    readMarkets:overrides.readContext?async()=>marketEvents():readMarketEvents,
     reconcileUsdt: reconcileUsdtBridge,
     reconcileXLayer: reconcileXLayerBridge,
     reconcileXLayerOutbound:reconcileXLayerOutboundBridge,
@@ -157,6 +160,13 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const currentActions = await dependencies.listActions(ownerId, 500)
       notificationContext = await dependencies.readContext(ownerId)
       for (const hash of actionHashes(currentActions)) ignoredHashes.add(hash)
+      const markets=await dependencies.readMarkets(ownerId)
+      for(const movement of markets.rows){
+        ignoredHashes.add(movement.txHash.toLowerCase())
+        if(movement.ts<cutoff||movement.ts>dependencies.now())continue
+        const notice=marketNotice(movement)
+        if(notice&&await dependencies.sendPush(ownerId,movement.eventId,notice))notifications++
+      }
       const stockEvents=new Set<string>()
       for(const row of currentActions){
         if(row.ownerId!==ownerId||row.action!=='wallet.base-stock')continue
@@ -177,6 +187,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       // refund deposit and every attached funding leg even before delivery.
       for (const row of notificationContext) {
         for (const hash of [row.txHash,row.refundTxHash,row.destinationTxHash,...(row.paymentFunding||[]).flatMap(f=>[f.txHash,f.destinationTxHash])]) if(hash) ignoredHashes.add(hash.toLowerCase())
+        if(markets.hashes.has(row.txHash?.toLowerCase())||deferMarketPush(row,markets,dependencies.now()))continue
         const notice=pocketMoneyNotification(row)
         if(notice && !cashSent.has(notice.eventId) && notice.occurredAt>=cutoff && await sendNotice(notice))notifications++
       }
@@ -254,6 +265,8 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const confirmed = rows.filter(row => {
         if(row.chain==='base'&&row.direction==='out'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&row.txHash&&stockFees?.has(row.txHash.toLowerCase()))return false
         if (!isConfirmedMoney(row) || !row.txHash) return false
+        if(markets.hashes.has(row.txHash.toLowerCase()))return false
+        if(deferMarketPush(row,markets,dependencies.now())){waiting.push(row);return false}
         // Allow durable purchase registration to catch up with chain indexing.
         const disposition=exchangeTransferDisposition(row,currentActions,notificationContext)
         if(disposition==='suppress')return false

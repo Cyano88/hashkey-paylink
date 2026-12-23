@@ -9,7 +9,7 @@ import {createMarketWallet} from './polymarket-wallet.js'
 import {bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
 
 type State='review'|'issuing'|'approval'|'sent'|'cancelled'|'failed'|'credited'
-type Intent=FundingRoute & {id:string;state:State;walletId:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;bridgeId?:Hex;observedCredit?:Hex;destination?:Hex;credited?:string;checkAfter?:number}
+type Intent=FundingRoute & {id:string;state:State;walletId:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;bridgeId?:Hex;observedCredit?:Hex;destination?:Hex;creditedAt?:number;credited?:string;checkAfter?:number}
 type Store={current?:Intent;history:Intent[]}
 type Session={chain:'base';walletId:string;walletAddress:Address;userToken:string}
 const key=(id:string)=>'pocket:polymarket:funding:'+id
@@ -38,7 +38,7 @@ function check(v:unknown):asserts v{if(!v)throw Error('Recheck funding')}
 function view(r:Intent){
   return {id:r.id,state:r.state,amountUnits:r.amount,estimatedReceiveUnits:r.estimate,expires:r.expires,
     ...(r.state==='approval'&&{challengeId:r.challenge}),
-    ...(r.state==='credited'&&{creditedUnits:r.credited,txHash:r.destination,sourceHash:r.source,matchKind:"reconciled"})}
+    ...(r.state==='credited'&&{at:r.creditedAt,creditedUnits:r.credited,txHash:r.destination,sourceHash:r.source,matchKind:"reconciled"})}
 }
 export function createFunding(overrides:Partial<typeof defaults>={}){
   const d={...defaults,...overrides}
@@ -146,7 +146,7 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     onCredit?.()
     if(r.observedCredit!==destination||!matchedHistory(page,r,s.history,wrap?.bridgeId??destination,!!wrap)||
        !await d.linked(r,evidence,s.history))return view(r)
-    return view(await change(user,r,{state:'credited',destination,credited,...(wrap&&{bridgeId:wrap.bridgeId})}))
+    return view(await change(user,r,{state:'credited',creditedAt:proof.time,destination,credited,...(wrap&&{bridgeId:wrap.bridgeId})}))
   }
   // Read-only from the wallet's perspective. Never recover, create or reopen a Circle approval here.
   async function progress(user:string,market:Address){

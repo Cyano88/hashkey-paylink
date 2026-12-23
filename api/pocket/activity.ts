@@ -1,4 +1,5 @@
 import {arcGiftActivity,mergeArcGiftActivity} from './gifts/arc-activity.js'
+import {readMarketEvents,mergeMarketEvents} from './polymarket-activity.js'
 import {queryDurablePostgres} from '../render-durable-store.js'
 import {yearContract} from './year-contract.js'
 import {readPocketMarketplaceActivity} from './marketplace-activity.js'
@@ -520,7 +521,7 @@ const sourceGroups: Record<string, Partial<PocketActivityHandlerDependencies>> =
 export async function transformPocketActivitySnapshot(owner:string, snapshot:import('../../src/pocket/lib/pocketSchemas.js').PocketActivityReadData) {
     // Read persisted bank context before publishing wallet logs. This does not
     // poll Paycrest or wait for bank settlement; the workers own that work.
-    const [hashes, history, bankRoutes, assetActions, marketplaceRows, cashRows, sendRows, giftRows] = await Promise.all([readXPayConversionHashes(owner), pocketBankHistory(owner), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner),cashSendHistory(owner).catch(error=>{if(error?.code!=='42P01')console.warn('[pocket-activity] cash send history unavailable');return []}),process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'?import('./gateway-base-deposits.js').then(m=>m.baseDeposits.cashHistory(owner)).catch(()=>[]):[],process.env.POCKET_ARC_GIFTS_DISABLED==='true'||!process.env.POCKET_ARC_GIFT_AUTHORITY_KEY?[]:arcGiftActivity(owner,queryDurablePostgres,'0x9430879Ea41304a26289E85F4cefcCcaCa85c2b0').catch(()=>{console.warn('[pocket-activity] Arc gifts unavailable');return []})])
+    const [hashes, history, bankRoutes, assetActions, marketplaceRows, cashRows, sendRows, giftRows, markets] = await Promise.all([readXPayConversionHashes(owner), pocketBankHistory(owner), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner),cashSendHistory(owner).catch(error=>{if(error?.code!=='42P01')console.warn('[pocket-activity] cash send history unavailable');return []}),process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'?import('./gateway-base-deposits.js').then(m=>m.baseDeposits.cashHistory(owner)).catch(()=>[]):[],process.env.POCKET_ARC_GIFTS_DISABLED==='true'||!process.env.POCKET_ARC_GIFT_AUTHORITY_KEY?[]:arcGiftActivity(owner,queryDurablePostgres,'0x9430879Ea41304a26289E85F4cefcCcaCa85c2b0').catch(()=>{console.warn('[pocket-activity] Arc gifts unavailable');return []}),readMarketEvents(owner).catch(()=>undefined)])
     const bankRows = history.payments.map(sanitizedActivityRow)
     const assetRows = assetActions.flatMap(record => { const row = bridgeActivityRow(record); return row ? [row] : [] })
     const closedRecords=assetActions.filter(record=>['cancelled','not_submitted'].includes(record.status)&&!record.metadata?.txHash)
@@ -542,7 +543,8 @@ export async function transformPocketActivitySnapshot(owner:string, snapshot:imp
       hashes.add(funding.txHash.toLowerCase())
       if (funding.destinationTxHash) hashes.add(funding.destinationTxHash.toLowerCase())
     }
-    return { ...snapshot, dismissedSwapApprovalIds:[...new Set([...(snapshot.dismissedSwapApprovalIds||[]),...closedApprovals,...closedNativeEvents])], groupedTransactionHashes: [...hashes], payments: mergeArcGiftActivity(payments.filter(row => !row.txHash || !hashes.has(row.txHash.toLowerCase())),giftRows) }
+    const visible=mergeArcGiftActivity(payments.filter(row => !row.txHash || !hashes.has(row.txHash.toLowerCase())),giftRows)
+    return { ...snapshot, dismissedSwapApprovalIds:[...new Set([...(snapshot.dismissedSwapApprovalIds||[]),...closedApprovals,...closedNativeEvents])], groupedTransactionHashes: [...hashes], payments: markets?mergeMarketEvents(visible,markets):visible }
   }
 
 export default createDurablePocketActivityHandler({
