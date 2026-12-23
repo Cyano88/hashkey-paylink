@@ -1,3 +1,4 @@
+import {notifyCashOwner} from './gateway-cash-dispatch.js'
 import {fastReview,fastEnabled,fastBatch} from './gateway-fast-base.js'
 import {fastProof} from './gateway-fast-proof.js'
 import {isAddress,zeroAddress,type Address} from 'viem'
@@ -12,6 +13,7 @@ import {evmGasRecipient} from '../../src/lib/platformFees.js'
 
 type Wallet={chain:'base'|'arc';userToken:string;walletId:string;walletAddress:string}
 const defaults={
+ notify:notifyCashOwner,
  fastReview,fastProof,fastEnabled,
  baseBalance:async(wallet:string)=>(await import('../circle-solana-email.js')).gatewayBaseUsdcBalance(wallet,'base'),
  available:async(wallet:string)=>(await import('../circle-solana-email.js')).gatewayBaseUsdcBalance(wallet,'arc'),
@@ -72,8 +74,9 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    }
   }
   if(verified){
-   await sql(`UPDATE pocket_gateway_deposit_v1 SET state='completed',active_owner=NULL,active_wallet=NULL,due=NULL,credited_at=now(),arc_hash=$3
-    WHERE id=$1 AND state='settling' AND hash=$2`,[id,row.hash,arcHash])
+   const [credited]=await sql(`UPDATE pocket_gateway_deposit_v1 SET state='completed',active_owner=NULL,active_wallet=NULL,due=NULL,credited_at=now(),arc_hash=$3
+    WHERE id=$1 AND state='settling' AND hash=$2 RETURNING owner`,[id,row.hash,arcHash])
+   if(credited&&d.query===defaults.query)d.notify(credited.owner,id)
   }
  }
  async function drain(){

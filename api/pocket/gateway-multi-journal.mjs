@@ -3,7 +3,7 @@ import {scanSolana,solanaDelivery} from './gateway-solana-delivery.mjs'
 import {deliveryBatch} from './gateway-delivery.mjs'
 
 // Auto-commit pool only. Never store signatures, PIN tokens or replayable requests.
-export function multiJournal(query){
+export function multiJournal(query,notify){
  let ready,bankMigration
  async function sql(text,args=[]){
   ready??=query(`CREATE TABLE IF NOT EXISTS pocket_gateway_multi_v1 (
@@ -110,8 +110,9 @@ export function multiJournal(query){
     if(result.state==='funded'){
      const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET transactions=$3,due=NULL,
       active_owner=NULL,base_lock=NULL,arc_lock=NULL,sol_lock=NULL
-      WHERE claim=$1 AND attempts=$2 AND transactions IS NULL RETURNING claim`,
+      WHERE claim=$1 AND attempts=$2 AND transactions IS NULL RETURNING claim,owner,payment`,
       [job.claim,job.attempts,JSON.stringify(result.transactions)])
+     if(changed[0]?.payment?.startsWith('cash-send:'))notify?.(changed[0].owner,changed[0].payment)
      counts.funded+=changed.length
      continue
     }

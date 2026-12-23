@@ -9,7 +9,8 @@ import {cashReviewKey,cashSend} from './gateway-send.js'
 import {multiJournal} from './gateway-multi-journal.mjs'
 import {linkedSources,unifiedAccount} from './gateway-unified.js'
 
-const journal=multiJournal(queryDurablePostgres)
+import {notifyCashOwner} from './gateway-cash-dispatch.js'
+const journal=multiJournal(queryDurablePostgres,notifyCashOwner)
 const rpc=process.env.PRIVATE_RPC_URL?.trim()
 const client=rpc?.startsWith('https://')?createPublicClient({transport:http(rpc,{retryCount:0,timeout:6000})}):null
 const arcClient=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL_ARC_MAINNET?.trim()||'https://rpc.mainnet.arc.io',{retryCount:0,timeout:5000})})

@@ -24,7 +24,8 @@ export async function cashReviewKey(){
  return storedKey??=createKey().catch(e=>{storedKey=undefined;throw e})
 }
 const defaultArcClient=createPublicClient({transport:http(process.env.PRIVATE_RPC_URL_ARC_MAINNET||'https://rpc.mainnet.arc.io',{retryCount:0,timeout:6000})})
-const journal=multiJournal(queryDurablePostgres)
+import {notifyCashOwner} from './gateway-cash-dispatch.js'
+const journal=multiJournal(queryDurablePostgres,notifyCashOwner)
 function check(v:unknown):asserts v{if(!v)throw Error('Review transfer again')}
 const defaults={read:readCircleLink,profile:(id:string)=>localCurrencyProfileRepository.getByPocketId(id),request:fetch,
  journal,authorize:consumePocketPaymentApproval,

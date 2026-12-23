@@ -1,3 +1,4 @@
+import {sharedAssetPrice} from './shared-asset-pricing.js'
 import type {Request,Response} from 'express'
 import {readCrossBridgePrices} from './cross-bridge-prices.js'
 
@@ -12,6 +13,16 @@ export function createSendDisplayPrice(read=readCrossBridgePrices,now=Date.now){
   const key=req.query.symbol
   if(typeof key!=='string'||!Object.hasOwn(networks,key))return res.status(400).json({ok:false})
   const symbol=key as Symbol
+  if(read===readCrossBridgePrices&&['SOL','ETH','EURC'].includes(symbol)){
+   try{
+    const quote=await sharedAssetPrice(symbol)
+    res.setHeader('Cache-Control','no-store')
+    return res.json({symbol,...quote})
+   }catch{
+    res.setHeader('Cache-Control','no-store')
+    return res.status(503).json({ok:false})
+   }
+  }
   let entry=cache.get(symbol)
   if(!entry||entry.until<=now()){
    const request=read(networks[symbol],symbol).then(({assetPrice})=>{

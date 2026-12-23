@@ -2,13 +2,11 @@ import {providerUsageFetch,circleUsageOperation} from './provider-usage.js'
 import {readDisplaySettlement,assertDisplaySnapshotCurrent} from './display-balance-settlement.js'
 import {readDisplayNativeRpc} from './display-balance-rpc.js'
 import {circleLinkKey,type CircleLinkRecord} from '../privy-circle-link.js'
-import {createHmac} from 'node:crypto'
-import {okxCredentials} from './xstocks-swap-provider.js'
+import {createSharedAssetPricing,sharedAssetPrice} from './shared-asset-pricing.js'
 import {pocketNativeOnNetwork,type PocketNativeBalance} from '../../src/pocket/lib/pocketNativeAssets.js'
 
 const networks=['ethereum','base','arbitrum','polygon','solana'] as const
 const chains={ethereum:'ETH',base:'BASE',arbitrum:'ARB',polygon:'MATIC',solana:'SOL'} as const
-const priceAssets=[{symbol:'ETH',chainIndex:'1',tokenContractAddress:'0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'},{symbol:'POL',chainIndex:'137',tokenContractAddress:'0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'},{symbol:'SOL',chainIndex:'501',tokenContractAddress:'11111111111111111111111111111111'}] as const
 
 /** Provider display reads only. Never feeds a payment quote or changes RPC use. */
 export async function fetchCircleNativeBalance(link:CircleLinkRecord,fetcher=fetch,settlement=readDisplaySettlement) {
@@ -56,26 +54,9 @@ async function within<T>(work:Promise<T>,ms:number):Promise<T>{
 export function createNativeBalanceReader(read=fetchCircleNativeBalance,fetcher=fetch,now=Date.now,waitMs=4500) {
  const failedUntil=new Map<string,number>()
  const cache=new Map<string,{at:number;quantity:number}>(),pending=new Map<string,Promise<number>>()
- let prices:{at:number;values:Partial<Record<string,number>>}|undefined,pricePending:Promise<Partial<Record<string,number>>>|undefined
- const readPrices=async()=>{
-  if(prices&&now()-prices.at<60000)return prices.values
-  if(pricePending)return pricePending
-  pricePending=(async()=>{try{
-   const c=okxCredentials();if(!c.key||!c.secret||!c.passphrase)throw Error('Price unavailable')
-   const path='/api/v6/dex/market/price',body=JSON.stringify(priceAssets.map(({chainIndex,tokenContractAddress})=>({chainIndex,tokenContractAddress}))),timestamp=new Date(now()).toISOString()
-   const signature=createHmac('sha256',c.secret).update(timestamp+'POST'+path+body).digest('base64')
-   const r=await providerUsageFetch({feature:'balance-display',network:'multi',operation:'price'},fetcher)('https://web3.okx.com'+path,{method:'POST',headers:{'Content-Type':'application/json','OK-ACCESS-KEY':c.key,'OK-ACCESS-SIGN':signature,'OK-ACCESS-PASSPHRASE':c.passphrase,'OK-ACCESS-TIMESTAMP':timestamp},body,signal:AbortSignal.timeout(5000),redirect:'error'})
-   if(!r.ok)throw Error('Price unavailable')
-   const b=await r.json(),values:Partial<Record<string,number>>={}
-   if(String(b.code)!=='0'||!Array.isArray(b.data))throw Error('Price unavailable')
-   for(const asset of priceAssets){const matches=b.data.filter((p:any)=>String(p.chainIndex)===asset.chainIndex&&p.tokenContractAddress===asset.tokenContractAddress);if(matches.length!==1)continue;const p=matches[0],usd=Number(p.price),time=Number(p.time);if(Number.isFinite(usd)&&usd>0&&Number.isFinite(time)&&now()-time<60000&&time<=now()+5000)values[asset.symbol]=usd}
-   prices={at:now(),values};return values
-  }catch{return {}}})().finally(()=>{pricePending=undefined})
-  return pricePending
- }
+ const priceFor=fetcher===fetch&&now===Date.now?sharedAssetPrice:createSharedAssetPricing(fetcher,now)
  return async(userId:string,readLink:(key:string)=>Promise<CircleLinkRecord|null>):Promise<PocketNativeBalance[]>=>{
   const began=Date.now()
-  const market=within(readPrices(),waitMs).catch(():Partial<Record<string,number>>=>({}))
   return Promise.all(networks.map(async network=>{
    const asset=pocketNativeOnNetwork(network)!,base={network,symbol:asset.symbol,observedAt:now()};let address:string|null=null
    let stage="link",linkMs=0,quantityMs=0
@@ -110,7 +91,7 @@ export function createNativeBalanceReader(read=fetchCircleNativeBalance,fetcher=
     }
     quantityMs=Date.now()-began-linkMs
     stage="price"
-    const price=quantity===0?undefined:(await market)[asset.symbol]
+    const price=quantity===0?undefined:await within(priceFor(asset.symbol),waitMs).then(q=>q.usd).catch(()=>undefined)
     const elapsedMs=Date.now()-began
     if(elapsedMs>=2500||(quantity>0&&!price))console.warn('[pocket-native-timing]',{network,linkMs,quantityMs,priceWaitMs:elapsedMs-linkMs-quantityMs,missingPrice:quantity>0&&!price})
     return {...base,address,quantity,valueUsd:quantity===0?0:price?quantity*price:null,status:'ok' as const}

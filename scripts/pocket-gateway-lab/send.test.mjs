@@ -114,6 +114,9 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
  assert.equal(pending.chain,to)
  assert.equal(pending.recipient,recipient)
  assert.equal(pending.amount,'0.4')
+ assert.equal(pending.feeAmount,'0.001')
+ assert.equal(pending.feeAsset,'USDC')
+ assert.ok(Number(pending.cashMaxDebit)>=0.401)
  assert.equal(pending.paycrestStatus,'processing')
  assert.equal(pending.providerReference,review.payment)
  const proof=(await db.query('SELECT proofs FROM pocket_gateway_multi_v1')).rows[0].proofs[0]

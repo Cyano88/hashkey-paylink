@@ -1,6 +1,7 @@
 import {marketEvents,readMarketEvents,marketNotice,deferMarketPush} from './polymarket-activity.js'
 import {stockDisplay} from './base-stock-display.js'
-import {gatewayCashNotice} from './gateway-cash-notification.js'
+import {cashSendHistory} from './gateway-send-history.js'
+import {gatewayCashNotice,markCashWithdrawals,withdrawalNotice} from './gateway-cash-notification.js'
 import {localCurrencyProfileRepository} from '../local-currency-profile.js'
 import {readPocketPaycrestQuote} from './fx-quote.js'
 import {cashNotificationBody} from './cash-notification-body.js'
@@ -47,6 +48,7 @@ type Dependencies = {
   sendPush: typeof sendPocketPush
   readMarkets:typeof readMarketEvents
   stockFees(owner:string):Promise<Set<string>>
+  cashSends(owner:string):Promise<Awaited<ReturnType<typeof cashSendHistory>>>
   cashEvents(owner:string):Promise<Record<string,unknown>[]>
   readContext: typeof readPocketNotificationActivity
   reconcileUsdt: typeof reconcileUsdtBridge
@@ -90,6 +92,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
     findSolana: findSolanaUsdcTransfer,
     sendPush: sendPocketPush,
     stockFees:async owner=>(await import('./base-stock-received.js')).readStockFeeHashes(owner),
+    cashSends:async owner=>overrides.readContext?[]:cashSendHistory(owner,undefined,true).then(rows=>markCashWithdrawals(owner,rows)).catch(error=>{if(error?.code==='42P01')return [];throw error}),
     cashEvents:async owner=>overrides.readContext||process.env.POCKET_GATEWAY_ARC_DEPOSIT!=='true'?[]:(await import('./gateway-base-deposits.js')).baseDeposits.cashEvents(owner),
     readContext: readPocketNotificationActivity,
     readMarkets:overrides.readContext?async()=>marketEvents():readMarketEvents,
@@ -121,9 +124,15 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const cutoff = dependencies.now() - lookbackMs
       // Cash receipts already carry the verified credit. An unrelated wallet scan
       // must not delay their push or age them out during a worker restart.
-      const [context,gateway]=await Promise.all([dependencies.readContext(ownerId),dependencies.cashEvents(ownerId).catch(()=>[])])
+      const [credits,withdrawals,activity]=await Promise.allSettled([
+        dependencies.cashEvents(ownerId),dependencies.cashSends(ownerId),dependencies.readContext(ownerId)
+      ])
+      const gateway=credits.status==='fulfilled'?credits.value:[]
+      const sends=withdrawals.status==='fulfilled'?withdrawals.value:[]
+      const context=activity.status==='fulfilled'?activity.value:[]
       const since = dependencies.now() - 24 * 60 * 60_000
-      const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since)
+      const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since && n.occurredAt<=dependencies.now())
+      for(const row of sends){const notice=withdrawalNotice(row);if(notice&&notice.occurredAt>=since&&notice.occurredAt<=dependencies.now())cashNotices.push(notice)}
       const cashSent = cashNotices.length && dependencies.sendPush === sendPocketPush
         ? await deliveredPocketPushEvents(ownerId,cashNotices.map(n=>n.eventId)) : new Set<string>()
       for (const notice of cashNotices) {
@@ -133,6 +142,8 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
           notifications++
         }
       }
+      // Without the full journal we cannot classify raw wallet logs safely.
+      if([credits,withdrawals,activity].some(r=>r.status==='rejected'))throw Error('Payment history deferred')
       const [rawRows, wallets, actions, requests] = await Promise.all([
         dependencies.readActivity(ownerId, { timeoutMs: 8_000, limit: 100 }),
         dependencies.readWallets(ownerId),
@@ -145,6 +156,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const rows = mergePocketActivityRows([...deferred,...eventPushes],rawRows)
       const ownWallets = new Set(wallets.map(item => item.walletAddress.toLowerCase()))
       const ignoredHashes = actionHashes(actions)
+      for(const row of sends)if(row.txHash)ignoredHashes.add(row.txHash.toLowerCase())
       for(const entry of gateway)if(typeof entry.hash==='string')ignoredHashes.add(entry.hash.toLowerCase())
       let notificationContext = context
       // Recover bridge context before generic transfer notifications race it.
@@ -196,6 +208,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
         return (source === 'wallet-deposit' || source === 'wallet-withdrawal')
           && String(row.paycrestStatus ?? '').toLowerCase() === 'confirmed'
           && Boolean(row.txHash)
+          && row.ts>=since && row.ts<=dependencies.now()
           && (deferredIds.has(row.eventId) || row.ts >= (row.chain==='bsc'?dependencies.now()-24*60*60_000:cutoff))
       }
       const matchingAcceptedRequest = (row: (typeof rows)[number]) => requests.find(request => {

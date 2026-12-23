@@ -100,7 +100,7 @@ async function firebaseAccessToken(serviceAccount: FirebaseServiceAccount) {
   signer.update(unsigned)
   const assertion = unsigned + '.' + base64Url(signer.sign(serviceAccount.private_key))
   const response = await fetch(serviceAccount.token_uri || 'https://oauth2.googleapis.com/token', {
-    method: 'POST',
+    method: 'POST',signal:AbortSignal.timeout(10000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
   })
@@ -167,6 +167,7 @@ async function sendApplePush(
       'apns-topic': credentials.topic,
       'apns-push-type': 'alert',
       'apns-priority': '10',
+      ...(input.path.startsWith('/activity')?{'apns-expiration':String(Math.floor(Date.now()/1000)+600)}:{}),
       'content-type': 'application/json',
     })
     let status = 0
@@ -200,7 +201,20 @@ export async function deliveredPocketPushEvents(ownerId:string,eventIds:string[]
   return new Set(eventIds.filter(id=>Boolean(delivered[ownerId+':'+id])))
 }
 
-export async function sendPocketPush(ownerId: string, eventId: string, input: { category?: PocketNoticeCategory; title: string; body: string; path: string; tag?: string; occurredAt?: number }) {
+type PushInput={ category?: PocketNoticeCategory; title: string; body: string; path: string; tag?: string; occurredAt?: number }
+const activeCashPushes=new Map<string,Promise<boolean>>()
+export async function sendPocketPush(ownerId:string,eventId:string,input:PushInput){
+  const cash=/^pocket-payment:(gateway|cash-send):/.test(eventId)
+  if(!cash)return deliverPocketPush(ownerId,eventId,input,false)
+  if(!input.occurredAt||!Number.isFinite(input.occurredAt)||input.occurredAt<Date.now()-86400000)return false
+  const key=ownerId+':'+eventId
+  const existing=activeCashPushes.get(key)
+  if(existing)return existing
+  const pending=deliverPocketPush(ownerId,eventId,input,true).finally(()=>activeCashPushes.delete(key))
+  activeCashPushes.set(key,pending)
+  return pending
+}
+async function deliverPocketPush(ownerId:string,eventId:string,input:PushInput,cash:boolean){
   if (isPocketInboxNotice(input)) await savePocketNotice(ownerId,eventId,input)
   const serviceAccount = firebaseServiceAccount()
   const appleCredentials = applePushCredentials()
@@ -212,8 +226,8 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
   if (snapshot.delivered[deliveryKey]) return true
   const devices = Object.values(snapshot.devices).filter(device => device.ownerId === ownerId).slice(0, 500)
   if (!devices.length) return false
-  const gift=eventId.startsWith('cash-gift:')
-  const accessToken = serviceAccount ? await firebaseAccessToken(serviceAccount).catch(error=>{if(!gift)throw error;return ''}) : ''
+  const trackDevices=cash||eventId.startsWith('cash-gift:')
+  const accessToken = serviceAccount ? await firebaseAccessToken(serviceAccount).catch(error=>{if(!trackDevices)throw error;return ''}) : ''
   const send=async (device:PocketPushDevice) => {
     if (device.platform === 'ios') {
       if (!appleCredentials) return { token: device.token, ok: false, body: 'Apple push is not configured.' }
@@ -222,7 +236,7 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
     }
     if (!serviceAccount) return { token: device.token, ok: false, body: 'Firebase push is not configured.' }
     const response = await fetch(`https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`, {
-      method: 'POST',
+      method: 'POST',signal:AbortSignal.timeout(10000),
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: {
         token: device.token,
@@ -234,15 +248,15 @@ export async function sendPocketPush(ownerId: string, eventId: string, input: { 
     })
     return { token: device.token, ok: response.ok, body: response.ok ? '' : await response.text() }
   }
-  const {results:responses,complete}=gift?await deliverGiftDevices(deliveryKey,devices,snapshot.delivered,send)
+  const {results:responses,complete}=trackDevices?await deliverGiftDevices(deliveryKey,devices,snapshot.delivered,send)
     :{results:await Promise.all(devices.map(send)),complete:false}
-  const delivered=gift?complete:responses.some(result=>result.ok)
+  const delivered=trackDevices?complete:responses.some(result=>result.ok)
   await mutateDurableJson<PocketPushStore>(STORE_KEY, current => {
     const store = normalized(current)
     const cutoff = Date.now() - 45 * 24 * 60 * 60_000
     Object.entries(store.delivered).forEach(([key, deliveredAt]) => { if (deliveredAt < cutoff) delete store.delivered[key] })
     if (delivered) store.delivered[deliveryKey] = Date.now()
-    if(gift&&!delivered)for(const result of responses)if(result.ok)store.delivered[deviceDelivery(deliveryKey,result.token)]=Date.now()
+    if(trackDevices&&!delivered)for(const result of responses)if(result.ok)store.delivered[deviceDelivery(deliveryKey,result.token)]=Date.now()
     responses.forEach(result => {
       if (!result.ok && /UNREGISTERED|registration-token-not-registered|invalid-registration-token|BadDeviceToken|DeviceTokenNotForTopic/i.test(result.body)) {
         if(store.devices[result.token]?.ownerId===ownerId)delete store.devices[result.token]
