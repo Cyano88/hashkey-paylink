@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {encodeEventTopics,erc20Abi,encodeAbiParameters,decodeFunctionData} from 'viem'
 import {generatePrivateKey,privateKeyToAccount} from 'viem/accounts'
-import {withdrawals} from '../api/pocket/polymarket-withdraw.ts'
+import {withdrawals,deadlineDetail} from '../api/pocket/polymarket-withdraw.ts'
 import {requestValid} from '../api/pocket/polymarket-transfer.ts'
 import {base,cash} from '../api/pocket/polymarket-cash.ts'
 import {buildDepositWalletBatchRequest} from '@polymarket/builder-relayer-client'
@@ -39,7 +39,7 @@ test('withdrawal: review does not allocate addresses, signature matches official
  assert.equal(c.addresses,0)
  const {typedData}=await d.authorize(user,a,id,'pin')
  const sig=await signer.signTypedData(typedData)
- assert.equal(Number(typedData.message.deadline),Math.floor(c.time/1000)+240)
+ assert.equal(Number(typedData.message.deadline),Math.floor(c.time/1000)+600)
  const sdk=await buildDepositWalletBatchRequest({signTypedData:(domain,types,message,primaryType)=>signer.signTypedData({domain,types,message,primaryType})},
    {from:a.owner,chainId:137,walletAddress:a.market,nonce:'3',deadline:typedData.message.deadline,calls:typedData.message.calls},getContractConfig(137).DepositWalletContracts)
  const call=sdk.depositWalletParams.calls[0]
@@ -66,7 +66,7 @@ test('withdrawal rejects insufficient, wrong account, altered signature, stale n
  await assert.rejects(d.submit(user,a,id,await privateKeyToAccount(generatePrivateKey()).signTypedData(typedData)))
  const sig=await signer.signTypedData(typedData)
  c.nonce='4';await assert.rejects(d.submit(user,a,id,sig))
- c.nonce='3';c.time+=245000;assert.equal((await d.submit(user,a,id,sig)).failure,'deadline')
+ c.nonce='3';c.time+=605000;assert.equal((await d.submit(user,a,id,sig)).failure,'deadline')
  assert.equal(c.calls,0)
 })
 test('ambiguous relay result cannot double-submit',async()=>{
@@ -120,7 +120,7 @@ test('lost acknowledgement only unlocks after expiry and finalized proof of unus
  assert.equal(c.sent.signature,sig)
  assert.equal((await d.status(user,a,id)).state,'submitting')
  assert.equal(c.probes,undefined)
- c.time+=245000
+ c.time+=605000
  assert.equal((await d.status(user,a,id)).state,'submitting')
  await assert.rejects(d.review(user,a,amount))
  c.unused=true
@@ -153,9 +153,15 @@ test('explicit relayer deadline rejection ends processing, ambiguous timeout sta
   const sig=await signer.signTypedData(typedData)
   const result=await d.submit(user,a,id,sig)
   assert.equal(result.state,status===400?'failed':'submitting')
-  assert.equal(result.failure,status===400?'deadline':undefined)
+  assert.equal(result.failure,status===400?'deadline_rejected':undefined)
   await assert.rejects(d.submit(user,a,id,sig))
   if(status===400)assert.notEqual((await d.review(user,a,amount)).id,id)
   else await assert.rejects(d.review(user,a,amount))
  }
+})
+
+test('deadline diagnostics retain only the normalized constraint',()=>{
+ assert.deepEqual(deadlineDetail('deadline must be at least 5 minutes, private data'),{kind:'short',seconds:300})
+ assert.deepEqual(deadlineDetail('deadline too far: maximum 3600 seconds'),{kind:'long',seconds:3600})
+ assert.deepEqual(deadlineDetail('invalid deadline 1800000000'),{kind:'invalid',seconds:undefined})
 })

@@ -10,21 +10,33 @@ import {consumePocketPaymentApproval} from './payment-security.js'
 
 type Account={owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{failure?:'deadline';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;credited?:string;after?:number}
+type Job=Account&{failure?:'deadline'|'deadline_rejected';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
 const factory='0x00000000000Fb5C9ADea0298D729A0CB3823Cc07'
 function check(v:unknown):asserts v{if(!v)throw Error('Check withdrawal')}
 const units=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,17}$/.test(v)
+// Polymarket ts-sdk packages/client/src/actions/gasless.ts. This is independent of quote expiry.
+const walletDeadlineSeconds=600
 class DeadlineRejected extends Error {}
+// Keep only normalized constraints. Never retain upstream text, addresses or signatures.
+export function deadlineDetail(message:string){
+ const limit=message.match(/\b(\d{1,5})\s*(seconds?|minutes?|secs?|mins?|s|m)\b/i)
+ const seconds=limit?Number(limit[1])*(/^m/i.test(limit[2])?60:1):undefined
+ const kind=/too short|too close|minimum|at least/i.test(message)?'short':
+   /too long|too far|maximum|at most/i.test(message)?'long':
+   /expired|past/i.test(message)?'expired':'invalid'
+ return {kind,seconds}
+}
 async function json(url:string,opts:RequestInit={}){
  const res=await fetch(url,{...opts,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000)})
  if(!res.ok&&url===relay+'/submit'){
   // Never log payloads, signatures, headers, or raw provider error text.
   const message=(await res.text().catch(()=>'')).slice(0,512)
   const reason=['signature','nonce','deadline','expired','quota','rate limit','unauthorized','invalid payload','insufficient','revert','restricted'].find(k=>message.toLowerCase().includes(k))??'unknown'
-  console.warn('market-withdraw-rejected',{status:res.status,reason})
+  const detail=reason==='deadline'?deadlineDetail(message):undefined
+  console.warn('market-withdraw-rejected',{status:res.status,reason,detail})
   if(res.status===400&&reason==='deadline')throw new DeadlineRejected()
  }
  check(res.ok)
@@ -116,7 +128,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   check(![zeroAddress,a.owner,a.base,a.market,getAddress(cash.token),getAddress(base.token),getAddress(factory)].includes(target))
   const [nonce,page]=await Promise.all([d.nonce(a.owner),d.page(target)])
   check(typeof nonce==='string'&&/^\d{1,78}$/.test(nonce)&&matchedHistory(page,route({...j,target}),history(db))&&j.expires>d.now())
-  const signed=await update(user,j,{target,nonce,deadline:String(Math.floor(d.now()/1000)+240),state:'sign'})
+  const signed=await update(user,j,{target,nonce,deadline:String(Math.floor(d.now()/1000)+walletDeadlineSeconds),state:'sign'})
   return {...view(signed),typedData:batch(signed),target}
  }
  async function submit(user:string,a:Account,id:string,signature:Hex){
@@ -137,7 +149,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
    check(typeof relayId==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(relayId))
    return view(await update(user,reserved,{state:'submitted',relayId}))
   }catch(error){
-   if(error instanceof DeadlineRejected)return view(await update(user,reserved,{state:'failed',failure:'deadline'}))
+   if(error instanceof DeadlineRejected)return view(await update(user,reserved,{state:'failed',failure:'deadline_rejected'}))
    console.warn('market-withdraw-unconfirmed',error instanceof Error&&error.name==='TimeoutError'?'timeout':'missing-relay-id')
    return view(reserved)
   }
