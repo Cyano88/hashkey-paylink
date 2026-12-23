@@ -1,4 +1,5 @@
 import {encodeFunctionData,isAddress,parseAbi,zeroAddress,type Hex} from 'viem'
+import {coversDepositGas} from './gateway-gas-quote.js'
 import {nativeFeeToUsdcUnits,readEthUsdcRate} from '../payment-network-fees.js'
 import {evmGasRecipient} from '../../src/lib/platformFees.js'
 import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
@@ -60,7 +61,7 @@ export async function directDepositReview(owner:string,credit:string,userToken:s
   const validMs=expires-d.now()
   check(validMs>1000)
   // Only accept a simulated batch whose quoted reimbursement covers its own cost.
-  if(next===fee||(fixedDebit&&next<fee&&fee-next<=1n)){
+  if(next===fee||(fixedDebit&&coversDepositGas(fee,next))){
    return {ok:true,reviewOnly:true,route:chain==='arc'?'arc-direct':'base-direct',credit:String(amount),debit:String(amount+fee),fee:String(fee),validMs} as const
   }
   fee=next

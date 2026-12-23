@@ -10,6 +10,16 @@ const hash='0x'+'44'.repeat(32),dest='0x'+'55'.repeat(32),blockHash='0x'+'66'.re
 const plan={arc,arcId:'arc1',providerFee:'25000',signedQuote:'0x1234',expiry:Date.now()+120000}
 const params={chain:'base',walletAddress:wallet,walletId:'base1',userToken:'secret'}
 const mocks={quote:async()=>plan,rate:async()=>200000000000n,balance:async()=>2000000n,estimator:async()=>async()=>'0.000001'}
+test('Base gas estimate can settle down slightly but cannot underfund or apply a large cushion',async()=>{
+ const {coversDepositGas}=await import('../../api/pocket/gateway-gas-quote.ts')
+ for(const [gas,current,ok] of [[2000,1995,true],[2000,2001,false],[2000,1979,false],[50000,49899,false],[1,0,false],[201,200,true]])
+  assert.equal(coversDepositGas(BigInt(gas),BigInt(current)),ok)
+ let calls=0
+ const review=await fastReview(params,arc,'arc1','1000000',{...mocks,estimator:async()=>async()=>++calls%2?'0.000001005':'0.000001'})
+ assert.equal(calls,2)
+ assert.equal(review.fee,'27010')
+ assert.equal(review.debit,'1027010')
+})
 test('failed review logs only the failing stage',async t=>{
  const warnings=[]
  t.mock.method(console,'warn',(...args)=>warnings.push(args))

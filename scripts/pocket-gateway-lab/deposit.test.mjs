@@ -72,6 +72,15 @@ test('pausing Arc hides new routes and leaves status checks and Base available',
  }finally{if(previous===undefined)delete process.env.POCKET_GATEWAY_ARC_DEPOSIT;else process.env.POCKET_GATEWAY_ARC_DEPOSIT=previous}
 })
 
+test('Arc fixed debit stays within budget when the simulation moves by a few units',async()=>{
+ let calls=0
+ const arc={...deps,read:async()=>({...link,chain:'arc',circleBlockchain:'ARC'}),simulate:async()=>++calls%2?'0.00201':'0.002'}
+ const q=await directDepositReview('me','1000000','test',arc,'arc',true)
+ assert.equal(calls,2)
+ assert.equal(q.debit,'1000000')
+ assert.equal(q.credit,'997990')
+ assert.equal(q.fee,'2010')
+})
 test('Arc fixed debit absorbs changing gas without overdrawing the delivery',async()=>{
  let calls=0
  const arc={...deps,read:async()=>({...link,chain:'arc',circleBlockchain:'ARC'}),simulate:async()=>++calls===1?'0.002':'0.0021'}

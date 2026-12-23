@@ -1,4 +1,5 @@
 import {encodeAbiParameters,encodeFunctionData,parseAbi,padHex,concatHex,toHex,isAddress,zeroAddress,type Address,type Hex} from 'viem'
+import {coversDepositGas} from './gateway-gas-quote.js'
 import {nativeFeeToUsdcUnits,readEthUsdcRate} from '../payment-network-fees.js'
 import {evmGasRecipient} from '../../src/lib/platformFees.js'
 
@@ -88,7 +89,7 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
   if(debit>BigInt(Number.MAX_SAFE_INTEGER))return {code:'cap'} as const
   if(debit>available)return {code:'insufficient'} as const
   const next=nativeFeeToUsdcUnits(await reviewStep('simulation',()=>estimate(fastBatch(plan,wallet,amount,fee))),rate)
-  if(next===gas){
+  if(coversDepositGas(gas,next)){
    if(!(plan.expiry>Date.now()+45000))console.warn('[gateway] base-review expiry')
    check(plan.expiry>Date.now()+45000)
    return {plan,credit,fee:String(fee),debit:String(debit),validMs:30000} as const
