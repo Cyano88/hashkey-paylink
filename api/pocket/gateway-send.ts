@@ -85,6 +85,8 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
  const destination=to==='solana'?await recipientAccount(receiver,solana):receiver
  if(!destination)return {state:'missing-account',sourceChain:from}
  check(!['0x3600000000000000000000000000000000000000','0x833589fcd6edb6e08f4c7c32d4f71b54bda02913','0x77777777dcc4d5a8b6e418fd04d8997ef11000ee','0x2222222d7164433c4c09b0b0d809a9b52c04c205'].includes(destination))
+ const withdrawMax=(maximum||preview)&&b.withdrawMax==='1'
+ if(withdrawMax)check(!pocketId&&await account(owner,to)===receiver)
  const readPayment=async()=>{
   const payer=await account(owner)
   let target=''
@@ -96,12 +98,12 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
   }
   // Only a server-verified self transfer may use the early wallet-credit path.
   const ownWallet=!preview&&!pocketId&&(to==='base'?payer:await account(owner,to).catch(()=>null))===receiver
-  return {kind:'send',ownWallet,receiver,destinationDomain,state:'review',owner,payment,payer,total:credit,recipient:destination,expiresAt,
+  return {kind:'send',ownWallet,withdrawMax,receiver,destinationDomain,state:'review',owner,payment,payer,total:credit,recipient:destination,expiresAt,
    revision:JSON.stringify([target,pocketId,destination,credit,...(to!=='base'?[to,receiver]:[])])}
  }
  if(maximum){
   const payer=await account(owner,from)
-  const maximum=await baseSendMax({domain,depositor:payer},destination,d.request,destinationDomain)
+  const maximum=await baseSendMax({domain,depositor:payer},destination,d.request,destinationDomain,withdrawMax)
   return from==='arc'?{...maximum,sourceChain:from}:maximum
  }
  const secret=await cashReviewKey()

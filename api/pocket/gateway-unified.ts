@@ -102,7 +102,9 @@ export async function prepareUnified(input:{sources:Source[];total:string;fundin
  return plan(input,deps)
 }
 // Unsigned preview only. The actual review and dispatch both reprice the selected credit.
-export async function baseSendMax(source:Source,recipient:string,request:typeof fetch,to:Domain=6){
+// Reserve at most one thousandth of USDC inside a self-withdrawal budget.
+const maxWithdrawalAllowance=1000n
+export async function baseSendMax(source:Source,recipient:string,request:typeof fetch,to:Domain=6,withdrawMax=false){
  check((source.domain===6||source.domain===26)&&(to===5?/^0x[0-9a-f]{64}$/.test(recipient):isAddress(recipient)&&recipient!==zeroAddress))
  const signal=AbortSignal.timeout(8500)
  const snapshot=await holdings([source],request,signal)
@@ -113,16 +115,23 @@ export async function baseSendMax(source:Source,recipient:string,request:typeof 
  for(let i=0;i<3;i++){
   const {maximum}=await price(snapshot.rows,[credit],recipient,request,signal,to)
   if(maximum>=budget)return {state:'insufficient'} as const
+  if(withdrawMax){
+   // The following signed review reprices this exact output and caps the
+   // allowance at the available balance. Do not consume the last unit.
+   const room=budget-maximum
+   const reserve=room>maxWithdrawalAllowance?maxWithdrawalAllowance:(room-1n)/2n
+   return {state:'maximum',credit:String(room-reserve),maxDebit:String(budget)} as const
+  }
   if(credit+maximum<=budget)return {state:'maximum',credit:String(credit),maxDebit:String(credit+maximum)} as const
   credit=budget-maximum
  }
  return {state:'unavailable'} as const
 }
-export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview=false,to:Domain=6){
+export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview:boolean|'withdrawMax'=false,to:Domain=6){
  check((source.domain===6||source.domain===26)&&(to===5?/^0x[0-9a-f]{64}$/.test(recipient):isAddress(recipient)&&recipient!==zeroAddress))
  return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview,to)
 }
-async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview=false,to:Domain=6){
+async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview:boolean|'withdrawMax'=false,to:Domain=6){
  const {sources,total,funding}=input,request=deps.request??fetch
  const base=sources.find(s=>s.domain===6)?.depositor
  check(((funding==='gateway-send'&&recipient&&sources.length===1&&isAddress(sources[0].depositor)&&sources[0].depositor!==zeroAddress)||(base&&isAddress(base)&&base!==zeroAddress))&&/^[1-9]\d{0,17}$/.test(total))
@@ -159,7 +168,7 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
     if(bankReview){
      check(funding==='gateway-send'&&intents.length===1&&group.length===1)
      // Round only the displayed and signed ceiling. Never change the exact Paycrest deposit.
-     const rounded=(maximum+999n)/1000n*1000n
+     const rounded=bankReview==='withdrawMax'?maximum+maxWithdrawalAllowance:(maximum+999n)/1000n*1000n
      const available=group[0].cash<limit?group[0].cash:limit
      if(target+maximum>available)return {state:'cap'} as const
      reviewed=target+rounded<=available?rounded:available-target

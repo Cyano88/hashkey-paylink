@@ -7,7 +7,7 @@ import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
 import {multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
 import {PublicKey,Keypair} from '@solana/web3.js'
 import {toHex} from 'viem'
-for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(chain+' to '+to+' cash send binds recipient, fee, authority and one durable dispatch',async()=>{
+for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])for(const ownMax of [false,true])test(chain+' to '+to+(ownMax?' own Max withstands a small fee increase':' cash send binds recipient, fee, authority and one durable dispatch'),async()=>{
  const {PGlite}=await import(process.env.POCKET_PGLITE)
  const db=new PGlite()
  try{
@@ -30,7 +30,7 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
  let account=recipient,posts=0,pin=false,fee='1000',balance='1',digest,submitted
  const journal=multiJournal((q,a)=>db.query(q,a))
  const deps={journal,profile:async id=>id==='lola'?{privyUserId:'p'}:null,
- read:async key=>key==='p:solana'?{privyUserId:'p',chain:'solana',purpose:'payment',circleWalletId:key,circleBlockchain:'SOL',circleWalletAddress:account}:key==='p:arc-mainnet'?{privyUserId:'p',chain:'arc',purpose:'payment',circleWalletId:key,circleBlockchain:'ARC',circleWalletAddress:account}:key==='u:arc-mainnet'?{privyUserId:'u',chain:'arc',purpose:'payment',circleWalletId:key,circleBlockchain:'ARC',circleWalletAddress:arc}:['u:base','p:base'].includes(key)?{privyUserId:key[0],chain:'base',purpose:'payment',circleWalletId:key,
+ read:async key=>ownMax&&sol&&key==='u:solana'?{privyUserId:'u',chain:'solana',purpose:'payment',circleWalletId:key,circleBlockchain:'SOL',circleWalletAddress:recipient}:key==='p:solana'?{privyUserId:'p',chain:'solana',purpose:'payment',circleWalletId:key,circleBlockchain:'SOL',circleWalletAddress:account}:key==='p:arc-mainnet'?{privyUserId:'p',chain:'arc',purpose:'payment',circleWalletId:key,circleBlockchain:'ARC',circleWalletAddress:account}:key==='u:arc-mainnet'?{privyUserId:'u',chain:'arc',purpose:'payment',circleWalletId:key,circleBlockchain:'ARC',circleWalletAddress:arc}:['u:base','p:base'].includes(key)?{privyUserId:key[0],chain:'base',purpose:'payment',circleWalletId:key,
  circleBlockchain:'BASE',circleWalletAddress:key==='u:base'?payer:account}:null,
  wallet:async(token,id,c)=>({id:c==='arc'?'u:arc-mainnet':'u:base',address:c==='arc'?arc:payer,blockchain:c.toUpperCase(),state:'LIVE',custodyType:'ENDUSER',accountType:'SCA'}),
  authorize:async()=>pin,request:async(url,o)=>{
@@ -46,6 +46,24 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])test(c
   const r=await cashSend('u',{sourceChain:chain,destinationChain:to,...b},deps,client,{...client,getChainId:async()=>5042},rpc)
   if(b.action==='send-max'&&chain==='arc'){assert.equal(r.sourceChain,'arc');const {sourceChain,...rest}=r;return rest}
   return r
+ }
+ if(ownMax){
+  data[108]=1
+  const destWallet=sol?recipient:to==='arc'?arc:payer
+  const draft={recipient:destWallet,pocketId:'',withdrawMax:'1'}
+  if(!sol)await assert.rejects(run({...draft,action:'send-max',recipient}))
+  const max=await run({...draft,action:'send-max'})
+  assert.equal(max.credit,'998000')
+  const review=await run({...draft,action:'send-review',credit:max.credit})
+  assert.equal(review.maxDebit,'1000000')
+  assert.equal(review.estimatedFee,'1000')
+  assert.equal(review.data.message.maxFee,'2000')
+  digest=review.digest;pin=true;fee='1047'
+  await run({action:'send-confirm',recipient:destWallet,pocketId:'',credit:max.credit,payment:review.payment,token:review.token,expiresAt:review.expiresAt,signature:'0xab',approval:'a',userToken:'test'})
+  assert.equal(posts,1)
+  assert.equal(submitted[0].burnIntent.spec.value,max.credit)
+  assert.equal((await journal.lookup('u',review.payment)).receipt.ownWallet,true)
+  return
  }
  const input={action:'send-review',recipient,pocketId:'lola',credit:'400000'}
  assert.equal((await run({action:'send-balance'})).units,'1000000')
