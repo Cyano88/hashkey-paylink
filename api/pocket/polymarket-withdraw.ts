@@ -10,13 +10,14 @@ import {consumePocketPaymentApproval} from './payment-security.js'
 
 type Account={owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;credited?:string;after?:number}
+type Job=Account&{failure?:'deadline';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
 const factory='0x00000000000Fb5C9ADea0298D729A0CB3823Cc07'
 function check(v:unknown):asserts v{if(!v)throw Error('Check withdrawal')}
 const units=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,17}$/.test(v)
+class DeadlineRejected extends Error {}
 async function json(url:string,opts:RequestInit={}){
  const res=await fetch(url,{...opts,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000)})
  if(!res.ok&&url===relay+'/submit'){
@@ -24,6 +25,7 @@ async function json(url:string,opts:RequestInit={}){
   const message=(await res.text().catch(()=>'')).slice(0,512)
   const reason=['signature','nonce','deadline','expired','quota','rate limit','unauthorized','invalid payload','insufficient','revert','restricted'].find(k=>message.toLowerCase().includes(k))??'unknown'
   console.warn('market-withdraw-rejected',{status:res.status,reason})
+  if(res.status===400&&reason==='deadline')throw new DeadlineRejected()
  }
  check(res.ok)
  return res.json()
@@ -77,6 +79,7 @@ export function batch(j:Job){
 }
 function view(j:Job){
  return {id:j.id,state:j.state,amountUnits:j.amount,estimatedReceiveUnits:j.estimate,expires:j.expires,
+  ...(j.state==='failed'&&j.failure&&{failure:j.failure}),
   ...(j.state==='credited'&&{creditedUnits:j.credited,txHash:j.destination,sourceHash:j.source,matchKind:'reconciled'})}
 }
 export function withdrawals(overrides:Partial<typeof deps>={}){
@@ -113,26 +116,28 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   check(![zeroAddress,a.owner,a.base,a.market,getAddress(cash.token),getAddress(base.token),getAddress(factory)].includes(target))
   const [nonce,page]=await Promise.all([d.nonce(a.owner),d.page(target)])
   check(typeof nonce==='string'&&/^\d{1,78}$/.test(nonce)&&matchedHistory(page,route({...j,target}),history(db))&&j.expires>d.now())
-  const signed=await update(user,j,{target,nonce,deadline:String(Math.floor(d.now()/1000)+120),state:'sign'})
+  const signed=await update(user,j,{target,nonce,deadline:String(Math.floor(d.now()/1000)+240),state:'sign'})
   return {...view(signed),typedData:batch(signed),target}
  }
  async function submit(user:string,a:Account,id:string,signature:Hex){
   const {j}=await current(user,a,id)
-  check(j.state==='sign'&&Number(j.deadline)*1000>d.now()&&/^0x[0-9a-f]{130}$/i.test(signature))
+  check(j.state==='sign'&&j.deadline&&/^\d{1,10}$/.test(j.deadline)&&/^0x[0-9a-f]{130}$/i.test(signature))
   const data=batch(j)
   if(signature.endsWith('00')||signature.endsWith('01'))signature=(signature.slice(0,-2)+(signature.endsWith('00')?'1b':'1c')) as Hex
   check(getAddress(await recoverTypedDataAddress({...data,signature}))===a.owner)
   const body=JSON.stringify({type:'WALLET',from:a.owner,to:factory,nonce:j.nonce,signature,
    depositWalletParams:{depositWallet:a.market,deadline:j.deadline,calls:data.message.calls}})
+  if(Number(j.deadline)*1000<=d.now()+5000)return view(await update(user,j,{state:'failed',failure:'deadline'}))
   check(await d.nonce(a.owner)===j.nonce&&BigInt(await d.balance(a.market))>=BigInt(j.amount))
   const send=await d.prepare(body)
-  check(Number(j.deadline)*1000>d.now()+5000)
+  if(Number(j.deadline)*1000<=d.now()+5000)return view(await update(user,j,{state:'failed',failure:'deadline'}))
   const reserved=await update(user,j,{state:'submitting'})
   try{
    const relayId=(await send()).transactionID
    check(typeof relayId==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(relayId))
    return view(await update(user,reserved,{state:'submitted',relayId}))
   }catch(error){
+   if(error instanceof DeadlineRejected)return view(await update(user,reserved,{state:'failed',failure:'deadline'}))
    console.warn('market-withdraw-unconfirmed',error instanceof Error&&error.name==='TimeoutError'?'timeout':'missing-relay-id')
    return view(reserved)
   }
@@ -142,7 +147,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   if(j.state==='submitting'&&j.deadline&&j.nonce&&Number(j.deadline)*1000<d.now()&&(j.after??0)<=d.now()){
    const reserved=await update(user,j,{after:d.now()+30000})
    const unused=await d.expiredUnused(j.market,j.nonce,j.deadline).catch(()=>false)
-   return view(unused?await update(user,reserved,{state:'failed'}):reserved)
+   return view(unused?await update(user,reserved,{state:'failed',failure:'deadline'}):reserved)
   }
   if(!['submitted','sent'].includes(j.state)||(j.after??0)>d.now())return view(j)
   const r=await update(user,j,{after:d.now()+15000})

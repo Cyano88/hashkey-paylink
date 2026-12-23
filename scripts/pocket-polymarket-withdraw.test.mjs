@@ -11,7 +11,7 @@ const user='fixture',target='0x'+'4'.repeat(40),amount='2000000'
 const signer=privateKeyToAccount(generatePrivateKey())
 const a={owner:signer.address,base:'0x'+'1'.repeat(40),market:'0x'+'2'.repeat(40)}
 const source='0x'+'a'.repeat(64),destination='0x'+'b'.repeat(64)
-function fixture(){
+function fixture(realPrepare=false){
  const c={time:100000,db:{history:[]},calls:0,addresses:0,nonce:'3',success:false}
  const d=withdrawals({now:()=>c.time,read:async()=>c.db,update:async(_,fn)=>c.db=fn(c.db),
    expiredUnused:async()=>{c.probes=(c.probes||0)+1;return c.unused===true},balance:async()=>amount,approve:async p=>p==='pin',minimum:async()=>2,
@@ -19,7 +19,7 @@ function fixture(){
    address:async()=>{c.addresses++;return target},nonce:async()=>c.nonce,
    page:async()=>({transactions:c.success?[{fromChainId:'137',fromTokenAddress:cash.token,fromAmountBaseUnit:amount,
      toChainId:'8453',toTokenAddress:base.token,status:'COMPLETED',txHash:destination,createdTimeMs:101000}]:[]}),
-   prepare:async body=>async()=>{c.calls++;c.sent=JSON.parse(body);if(c.lost)throw Error();return {transactionID:'id'}},
+   ...(!realPrepare&&{prepare:async body=>async()=>{c.calls++;c.sent=JSON.parse(body);if(c.lost)throw Error();return {transactionID:'id'}}}),
    lookup:async()=>[{state:'STATE_CONFIRMED',transactionID:'id',transactionHash:source}],
    receipt:async(leg,tx)=>{
      const debit=leg==='credit'
@@ -39,6 +39,7 @@ test('withdrawal: review does not allocate addresses, signature matches official
  assert.equal(c.addresses,0)
  const {typedData}=await d.authorize(user,a,id,'pin')
  const sig=await signer.signTypedData(typedData)
+ assert.equal(Number(typedData.message.deadline),Math.floor(c.time/1000)+240)
  const sdk=await buildDepositWalletBatchRequest({signTypedData:(domain,types,message,primaryType)=>signer.signTypedData({domain,types,message,primaryType})},
    {from:a.owner,chainId:137,walletAddress:a.market,nonce:'3',deadline:typedData.message.deadline,calls:typedData.message.calls},getContractConfig(137).DepositWalletContracts)
  const call=sdk.depositWalletParams.calls[0]
@@ -65,7 +66,7 @@ test('withdrawal rejects insufficient, wrong account, altered signature, stale n
  await assert.rejects(d.submit(user,a,id,await privateKeyToAccount(generatePrivateKey()).signTypedData(typedData)))
  const sig=await signer.signTypedData(typedData)
  c.nonce='4';await assert.rejects(d.submit(user,a,id,sig))
- c.nonce='3';c.time+=125000;await assert.rejects(d.submit(user,a,id,sig))
+ c.nonce='3';c.time+=245000;assert.equal((await d.submit(user,a,id,sig)).failure,'deadline')
  assert.equal(c.calls,0)
 })
 test('ambiguous relay result cannot double-submit',async()=>{
@@ -119,7 +120,7 @@ test('lost acknowledgement only unlocks after expiry and finalized proof of unus
  assert.equal(c.sent.signature,sig)
  assert.equal((await d.status(user,a,id)).state,'submitting')
  assert.equal(c.probes,undefined)
- c.time+=125000
+ c.time+=245000
  assert.equal((await d.status(user,a,id)).state,'submitting')
  await assert.rejects(d.review(user,a,amount))
  c.unused=true
@@ -128,7 +129,33 @@ test('lost acknowledgement only unlocks after expiry and finalized proof of unus
  c.time+=31000
  assert.equal(await d.pending(user,a),null)
  assert.equal(c.db.current.state,'failed')
+ assert.equal(c.db.current.failure,'deadline')
  await assert.rejects(d.submit(user,a,id,sig))
  assert.notEqual((await d.review(user,a,amount)).id,id)
  assert.equal(c.calls,1)
+})
+
+test('explicit relayer deadline rejection ends processing, ambiguous timeout stays locked',async t=>{
+ for(const name of ['API_KEY','SECRET','PASSPHRASE']){
+  const key='POLYMARKET_BUILDER_'+name,old=process.env[key]
+  t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old})
+  process.env[key]=Buffer.from('fixture-only').toString('base64')
+ }
+ let status=400
+ t.mock.method(globalThis,'fetch',async url=>{
+  assert.equal(url,'https://relayer-v2.polymarket.com/submit')
+  return Response.json({error:'invalid deadline'},{status})
+ })
+ for(status of [400,504]){
+  const {d}=fixture(true)
+  const {id}=await d.review(user,a,amount)
+  const {typedData}=await d.authorize(user,a,id,'pin')
+  const sig=await signer.signTypedData(typedData)
+  const result=await d.submit(user,a,id,sig)
+  assert.equal(result.state,status===400?'failed':'submitting')
+  assert.equal(result.failure,status===400?'deadline':undefined)
+  await assert.rejects(d.submit(user,a,id,sig))
+  if(status===400)assert.notEqual((await d.review(user,a,amount)).id,id)
+  else await assert.rejects(d.review(user,a,amount))
+ }
 })
