@@ -33,7 +33,7 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  let sends=0,fee='2000',state={status:'pending'},verified=false,fail=false
  const query=(sql,args)=>db.query(sql,args)
  const deps={query,read:async()=>({privyUserId:'me',chain,purpose:'payment',circleBlockchain:chain.toUpperCase(),circleWalletId:'w',circleWalletAddress:wallet}),
-  quote:async()=>({credit:'500000',fee,debit:'502000',validMs:30000}),
+  quote:async()=>({credit:'1000000',fee,debit:'1002000',validMs:30000}),
   authorize:async token=>token==='valid',
   create:async p=>{sends++;assert.equal(p.chain,chain);assert.ok(p.callData.startsWith('0x'));assert.equal(p.refId,'gateway:'+p.idempotencyKey);if(fail)throw Error('dropped');return {challengeId:'challenge-'+sends}},
   inspect:async()=>state,verify:async()=>verified}
@@ -41,19 +41,33 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  const active=()=>depositService(deps).handle('me',{action:'deposit-active'})
  assert.equal((await active()).state,'idle')
  const go=(action,input={})=>s.handle('me',{action:'deposit-'+action,userToken:'private',...input},chain)
- const review=()=>go('review',{credit:'500000'})
+ assert.equal((await go('review',{credit:'999999'})).state,'minimum')
+ const review=()=>go('review',{credit:'1000000'})
  if(chain==='arc'){
-  let estimates=0,available=501999n
+  const arcService=depositService({...deps,create:async()=>({challengeId:'net-sol-challenge'}),verifiedCashSource:async(o,w,c,ref,u)=>o==='me'&&w===wallet&&c==='arc'&&ref==='verified-sol'&&u==='980000',
+   available:async()=>1000000n,quote:async(_,budget)=>({credit:String(BigInt(budget)-2000n),debit:budget,fee:'2000',validMs:30000})})
+  const arcReview=(budget,fundingRef)=>arcService.handle('me',{action:'deposit-review',userToken:'private',budget,...(fundingRef?{fundingRef}:{})},'arc')
+  assert.equal((await arcReview('1000000')).credit,'998000')
+  assert.equal((await arcReview('980000','fake')).state,'minimum')
+  assert.equal((await arcReview('979999','verified-sol')).state,'minimum')
+  const net=await arcReview('980000','verified-sol')
+  assert.equal(net.credit,'978000')
+  assert.equal((await arcService.handle('me',{action:'deposit-confirm',id:net.id,userToken:'private',approval:'valid'},'arc')).state,'approval')
+  await db.query("UPDATE pocket_gateway_deposit_v1 SET state='cancelled',active_owner=null,active_wallet=null WHERE id=$1",[net.id])
+  assert.equal((await arcReview('980000','verified-sol')).state,'review')
+  sends=0
+  let estimates=0,available=1001999n
   const fixed=depositService({...deps,create:async p=>{await deps.create(p);return {challengeId:'fixed-challenge'}},available:async()=>available,quote:async(...args)=>{estimates++;assert.equal(args[5],true);return deps.quote()}})
   const run=(action,body)=>fixed.handle('me',{action:'deposit-'+action,userToken:'private',...body},chain)
-  await assert.rejects(run('review',{budget:'502001'}))
-  const q=await run('review',{budget:'502000'})
+  await assert.rejects(run('review',{budget:'1002001'}))
+  assert.equal((await run('review',{budget:'999999'})).state,'minimum')
+  const q=await run('review',{budget:'1002000'})
   const submit=()=>run('confirm',{id:q.id,approval:'valid'})
   assert.equal((await submit()).state,'expired')
-  available=502000n
+  available=1002000n
   assert.equal((await submit()).state,'approval')
   state={status:'awaiting_approval'}
-  assert.deepEqual((await run('status',{id:q.id})).unsigned,{credit:'500000',fee:'2000'})
+  assert.deepEqual((await run('status',{id:q.id})).unsigned,{credit:'1000000',fee:'2000'})
   await assert.rejects(run('confirm',{id:q.id,approval:'invalid',resume:true}))
   assert.equal((await run('confirm',{id:q.id,approval:'valid',resume:true})).challengeId,'fixed-challenge')
   state={status:'pending'}
@@ -95,17 +109,17 @@ test(chain+' one-shot approval, cancellation, restart and interrupted dispatch',
  assert.equal(history.length,chain==='arc'?1:0)
  assert.deepEqual(await restart.cashHistory('other'),[])
  if(chain==='arc'){
-  assert.equal(history[0].cashReceivedAmount,'0.5');assert.equal(history[0].amount,'0.502')
+  assert.equal(history[0].cashReceivedAmount,'1');assert.equal(history[0].amount,'1.002')
   assert.equal(history[0].feeAmount,'0.002');assert.equal(history[0].txHash,hash)
   assert.ok((await import('../../src/pocket/lib/pocketSchemas.ts')).isPocketActivityRow(history[0]))
  }
  const events=await restart.cashEvents('me')
  assert.equal(events.length,chain==='arc'?1:0)
- if(chain==='arc'){assert.equal(events[0].credit,'500000');assert.ok(Number(events[0].credited_ms)>0)}
+ if(chain==='arc'){assert.equal(events[0].credit,'1000000');assert.ok(Number(events[0].credited_ms)>0)}
  assert.deepEqual(await restart.cashEvents('other'),[])
  const completed=await status()
  assert.equal(completed.state,'completed')
- assert.deepEqual(completed.receipt,{credit:'500000',fee:'2000',txHash:hash,chain})
+ assert.deepEqual(completed.receipt,{credit:'1000000',fee:'2000',txHash:hash,chain})
  assert.equal((await active()).state,'idle')
  assert.equal((await confirm()).state,'completed')
  assert.equal(sends,2)

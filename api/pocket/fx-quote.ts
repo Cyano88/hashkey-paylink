@@ -107,7 +107,7 @@ type PocketFxQuoteHandlerDependencies = {
 
 export async function readBankQuote(currency:PocketFxQuote['currency'],asset:NonNullable<PocketFxQuote['asset']>,
   readQuote:PocketFxQuoteHandlerDependencies['readQuote']=readPocketPaycrestQuote,readBand=readBankBand) {
-  // Price one dollar of payout principal before fees, even for older clients requesting 0.5.
+  // One dollar is the FX reference. Nigeria has a separate local payout floor.
   let minimum='1'
   const quote=await readQuote(minimum,currency,asset).catch(async error=>{
     const band=await readBand(currency,asset)
@@ -118,7 +118,11 @@ export async function readBankQuote(currency:PocketFxQuote['currency'],asset:Non
   if(quote.amount!==minimum || quote.currency!==currency || (quote.asset??'USDC')!==asset ||
     quote.stale || !(quote.expiresAt>Date.now()) || !Number.isFinite(quote.rate) || quote.rate<=0)
     throw Error('Bank rates are unavailable. Try again shortly.')
-  return {...quote,bankMinimum:minimum}
+  const scale=currency==='UGX'?1:100
+  const bandFiat=Math.ceil(Number(minimum)*quote.rate*scale-1e-9)/scale
+  const bankMinimumFiat=currency==='NGN'?Math.max(1000,minimum==='1'?0:bandFiat):bandFiat
+  if(!Number.isFinite(bankMinimumFiat)||bankMinimumFiat<=0)throw Error('Bank rates are unavailable.')
+  return {...quote,bankMinimum:minimum,bankMinimumFiat}
 }
 
 export function createPocketFxQuoteHandler({ readQuote,readBand=readBankBand }: PocketFxQuoteHandlerDependencies) {

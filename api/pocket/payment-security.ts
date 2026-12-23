@@ -11,7 +11,7 @@ const RESET_TTL_MS = 15 * 60_000
 const localStore = new Map<string, unknown>()
 
 type PinRecord = { version: 1; pinLength?: 4 | 6; salt: string; hash: string; failedAttempts: number; lockedUntil: number; createdAt: number; updatedAt: number }
-type ApprovalRecord = { version: 1; ownerId: string; expiresAt: number; uses: number }
+type ApprovalRecord = { version: 1; ownerId: string; expiresAt: number; uses: number; cashCompleted?:boolean }
 type ResetRecord = { version: 1; ownerId: string; previousAuthorizationHash: string; previousSessionId?: string; previousEmailVerifiedAt?: number; startedAt?: number; expiresAt: number; used: boolean }
 type Dependencies = { verifyUser(req: Request): Promise<VerifiedLinkUser>; now(): number; random(size: number): Buffer }
 
@@ -93,6 +93,18 @@ export async function consumePocketPaymentApproval(token: string, ownerId: strin
     return { ...current, uses: current.uses + 1 }
   })
   return accepted
+}
+
+// Called only after verifying the dedicated source binding and the exact proceeds.
+export async function consumeCashCompletion(token:string,owner:string){
+ if(!hasRenderDurableStore())return false
+ const attempt=randomBytes(16).toString('hex')
+ const saved=await mutateDurableJson<ApprovalRecord&{cashClaim?:string}>(approvalKey(token),current=>{
+  if(!current||current.ownerId!==owner||current.uses!==1||!Number.isSafeInteger(current.expiresAt)||current.expiresAt<=Date.now()||current.cashCompleted)
+   return current??{version:1,ownerId:'',expiresAt:0,uses:1}
+  return {...current,cashCompleted:true,cashClaim:attempt}
+ })
+ return saved.cashClaim===attempt
 }
 
 export function createPocketPaymentSecurityHandler(overrides: Partial<Dependencies> = {}) {

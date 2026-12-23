@@ -13,6 +13,7 @@ import {nativeSendRpc} from './native-send-reconciliation.js'
 import {nativeSwapPair} from '../../src/pocket/lib/pocketNativeSwap.js'
 import {openNativeEvmSwap,quoteReimbursedNativeEvmSwap,sealNativeEvmSwap,type NativeEvmSwapQuote} from './native-evm-swap-quote.js'
 import {reconcileNativeEvmSwap} from './native-evm-swap-reconciliation.js'
+import {cashBinding} from './cash-continuation.js'
 const actionName='wallet.native-swap',balanceAbi=parseAbi(['function balanceOf(address owner) view returns(uint256)'])
 const defaults={identity:verifiedPrivyUser,readLink:readCircleLink,claim:claimCirclePocketAction,find:findCirclePocketAction,list:listCirclePocketActions,record:recordCirclePocketAction,approval:consumePocketPaymentApproval,estimate:estimateCircleNativeSend,challenge:createCircleGasStationEvmChallenge,challengeStatus:readCircleEvmChallenge,recoverChallenge:recoverCircleNativeSendChallenge,rpc:nativeSendRpc,quote:quoteReimbursedNativeEvmSwap,rate:readNativeUsdcRate,now:Date.now,enabled:(network?:NativeEvmNetwork)=>nativeEvmExecutionEnabled(process.env.POCKET_NATIVE_EVM_SWAP_ENABLED)&&(!network||Boolean(({ethereum:process.env.PRIVATE_RPC_URL_ETHEREUM,base:process.env.PRIVATE_RPC_URL,arbitrum:process.env.PRIVATE_RPC_URL_ARB,polygon:process.env.PRIVATE_RPC_URL_POLYGON})[network]))}
 export function nativeSwapReview(q:NativeEvmSwapQuote){
@@ -90,7 +91,7 @@ export function createNativeEvmSwapHandler(overrides:Partial<typeof defaults>={}
     if(quote.expiresAt<=d.now())return res.status(409).json({ok:false,code:'swap_quote_expired',error:'Swap quote expired. Review the updated amount.'})
     if(nativeRequired>BigInt(quote.feeUnits)||feeInsufficient)return res.status(409).json({ok:false,error:'Network fees changed. Review the updated estimate.'})
     const review=nativeSwapReview(quote)
-    const metadata={...(quote.purpose==='cash'?{purpose:'cash'}:{}),feeAmount:review.fee,feeAsset:review.feeAsset,quoteToken:token,network,walletAddress,amount:quote.amount,assetSymbol:quote.from,toAsset:quote.to,intentFingerprint:network+':'+walletId}
+    const metadata={...(quote.purpose==='cash'&&network==='base'&&quote.to==='USDC'?{purpose:'cash',cashBinding:cashBinding(String(req.headers['x-pocket-payment-approval']))}:{}),feeAmount:review.fee,feeAsset:review.feeAsset,quoteToken:token,network,walletAddress,amount:quote.amount,assetSymbol:quote.from,toAsset:quote.to,intentFingerprint:network+':'+walletId}
     const claim=await d.claim({ownerId,idempotencyKey:key,action:actionName,metadata,dedupe:{metadataKey:'intentFingerprint',metadataValue:metadata.intentFingerprint,statuses:['started','submitted']}})
     if(!claim.claimed)return res.status(409).json({ok:false,error:'A swap from this wallet is still being checked.'})
     const result=await d.challenge({chain:network,userToken,walletId,walletAddress,callData:quote.callData,idempotencyKey:quote.id,refId:key})

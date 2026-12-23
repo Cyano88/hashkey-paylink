@@ -59,11 +59,26 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  read:async key=>{const chain=key.endsWith(':arc-mainnet')?'arc':'base';return {privyUserId:'me',chain,purpose:'payment',circleBlockchain:chain.toUpperCase(),circleWalletId:chain==='arc'?arcId:'base1',circleWalletAddress:chain==='arc'?arc:wallet}},
  authorize:async a=>a==='valid',baseBalance:mocks.balance,create:async()=>({challengeId:'challenge-'+(++calls)}),
  inspect:async()=>observed,fastProof:async()=>landed?dest:null}
+ deps.verifiedCashSource=async(owner,w,c,ref,units)=>owner==='me'&&w===wallet&&c==='base'&&ref==='swap:real'&&units==='980000'
  let service=depositService(deps)
  const go=(action,body)=>service.handle('me',{action:'deposit-'+action,userToken:'secret',...body})
  const review=()=>go('review',{credit:'1000000',fast:true})
  await assert.rejects(review())
  enabled=true
+ const small=(credit,extra={})=>go('review',{credit,fast:true,...extra})
+ assert.equal((await small('999999')).state,'minimum')
+ assert.equal((await small('953000',{maxBudget:'980000',conversionRef:'swap:fake'})).state,'minimum')
+ const probe=await small('500000',{maxBudget:'1000000'})
+ assert.equal(probe.state,'review')
+ await assert.rejects(go('confirm',{approval:'valid',id:probe.id}))
+ assert.equal((await small('973000',{maxBudget:'1000000'})).debit,'1000000')
+ const converted=await small('953000',{maxBudget:'980000',conversionRef:'swap:real'})
+ assert.equal(converted.debit,'980000')
+ assert.equal((await go('confirm',{approval:'valid',id:converted.id})).state,'approval')
+ await db.query("UPDATE pocket_gateway_deposit_v1 SET state='completed',active_owner=null,active_wallet=null WHERE id=$1",[converted.id])
+ assert.equal((await small('953000',{maxBudget:'980000',conversionRef:'swap:real'})).state,'minimum')
+ await db.query("DELETE FROM pocket_gateway_deposit_v1 WHERE id=$1",[converted.id])
+ calls=0
  let {id}=await review()
  const confirm=()=>go('confirm',{approval:'valid',id})
  const status=()=>go('status',{id})

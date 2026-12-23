@@ -37,5 +37,6 @@ test('bank minimum prices one dollar independently of request amount, or a verif
   assert.deepEqual(calls,mode==='regular'?['0.5']:mode==='higher'?['1','2']:['1'])
   if(mode==='stale'||mode==='offline'){assert.equal(ok,false);continue}
   assert.equal(quote.bankMinimum,mode==='regular'?undefined:mode==='higher'?'2':'1')
+  assert.equal(quote.bankMinimumFiat,mode==='regular'?undefined:mode==='higher'?3000:1000)
  }
 })
