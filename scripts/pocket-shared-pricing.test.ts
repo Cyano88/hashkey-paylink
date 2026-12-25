@@ -5,6 +5,35 @@ import {createSpotBatch} from '../api/pocket/market-tape.ts'
 import {createNativeBalanceReader} from '../api/pocket/native-balances.ts'
 import {readPocketEurcBalances} from '../api/pocket/eurc-balances.ts'
 for(const name of ['OKX_DEX_API_KEY','OKX_DEX_SECRET_KEY','OKX_DEX_PASSPHRASE','COINGECKO_PRO_API_KEY'])process.env[name]='fixture'
+test('stalled primary body falls back once and cannot overwrite a later quote',async()=>{
+ let time=1800000000000,reads=0,backups=0,late!:(v:unknown)=>void
+ const fetcher:typeof fetch=async(url,init)=>{
+  if(String(url).includes('coingecko')){
+   backups++
+   return Response.json({solana:{usd:40,last_updated_at:time/1000},'euro-coin':{usd:1.1,last_updated_at:time/1000}})
+  }
+  const data=JSON.parse(String(init?.body)).map((row:any)=>({...row,price:'50',time}))
+  if(++reads===1)return {ok:true,json:()=>new Promise(resolve=>{late=resolve})} as Response
+  return Response.json({code:0,data})
+ }
+ const read=createSharedAssetPricing(fetcher,()=>time)
+ const result=await Promise.all([read('SOL'),read('EURC'),read('SOL')])
+ assert.deepEqual(result.map(r=>r.usd),[40,1.1,40])
+ assert.deepEqual([reads,backups],[1,1])
+ time+=21000
+ assert.equal((await read('SOL')).usd,50)
+ late({code:0,data:[{chainIndex:'501',tokenContractAddress:'11111111111111111111111111111111',price:'999',time:time+1}]})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal((await read('SOL')).usd,50)
+})
+test('stalled backup releases its shared batch and retries after the cooldown',async()=>{
+ let time=1800000000000
+ const batch=createSpotBatch(()=>time)
+ assert.deepEqual(await batch(()=>new Promise(()=>{})),[])
+ time+=21000
+ const rows=await batch(async()=>Response.json({solana:{usd:40,last_updated_at:time/1000}}))
+ assert.equal(rows[0].price,40)
+})
 function fixture(mode:string){
  let t=1800000000000,okx=0,cg=0
  const now=()=>t

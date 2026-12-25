@@ -1,3 +1,4 @@
+import {displayPriceJson} from './display-price-json.js'
 import {createHmac} from 'node:crypto'
 import {POCKET_EURC} from '../../src/pocket/lib/pocketEurc.js'
 import {okxCredentials} from './xstocks-swap-provider.js'
@@ -23,12 +24,10 @@ export function createSharedAssetPricing(fetcher=fetch,now=Date.now,backup=creat
   const path='/api/v6/dex/market/price',timestamp=new Date(now()).toISOString()
   const body=JSON.stringify(assets.map(({chainIndex,tokenContractAddress})=>({chainIndex,tokenContractAddress})))
   const signature=createHmac('sha256',c.secret).update(timestamp+'POST'+path+body).digest('base64')
-  const response=await providerUsageFetch({feature:'balance-display',network:'multi',operation:'price'},fetcher)(
+  const result=await displayPriceJson(providerUsageFetch({feature:'balance-display',network:'multi',operation:'price'},fetcher),
    'https://web3.okx.com'+path,{method:'POST',headers:{'Content-Type':'application/json','OK-ACCESS-KEY':c.key,
     'OK-ACCESS-SIGN':signature,'OK-ACCESS-PASSPHRASE':c.passphrase,'OK-ACCESS-TIMESTAMP':timestamp},
-    body,signal:AbortSignal.timeout(1800),redirect:'error'})
-  if(!response.ok)return
-  const result=await response.json()
+    body},1800)
   if(String(result?.code)!=='0'||!Array.isArray(result.data))return
   for(const {symbol,chainIndex,tokenContractAddress} of assets){
    const matches=result.data.filter((p:any)=>String(p?.chainIndex)===chainIndex&&typeof p.tokenContractAddress==='string'&&

@@ -1,3 +1,4 @@
+import {displayPriceJson} from './display-price-json.js'
 import {pulseCoinId} from './market-pulse.js'
 
 const symbols=['BTC','SOL','ETH','HYPE','XRP','ZEC']
@@ -15,9 +16,7 @@ export function createSpotBatch(now=Date.now){
     next=now()+20000
     pending=(async()=>{
       const url='https://pro-api.coingecko.com/api/v3/simple/price?vs_currencies=usd&include_last_updated_at=true&include_24hr_change=true&ids='+[...ids.values()].join(',')
-      const response=await fetcher(url,{headers:{'x-cg-pro-api-key':key},signal:AbortSignal.timeout(2400),redirect:'error'})
-      if(!response.ok)return
-      const data=await response.json()
+      const data=await displayPriceJson(fetcher,url,{headers:{'x-cg-pro-api-key':key}},2400)
       for(const [asset,id] of ids){
         const row=data?.[id],time=row?.last_updated_at*1000
         if(!Number.isSafeInteger(time)||time>now()+5000||time<=now()-60000||
