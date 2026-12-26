@@ -909,10 +909,8 @@ export async function createNgPosBankReceive(req: Request, body: Record<string, 
   const ownerId = session.userId
   await requirePocketBasicKyc(ownerId)
   if (review && body.direct_payout === true) {
-    // Start the existing single-flight capacity read early. The mandatory
-    // allowance check still waits for a valid value before creating an order.
+    // Check capacity only for the actual debit during bank review.
     review.quote ??= readBankQuote(currency, baseStablecoin(body.source_asset)).catch(() => null)
-    void import('./pocket/spending-limits.js').then(m => m.readPocketBankPayoutLimit(currency)).catch(() => undefined)
   }
   const idempotencyKey = creationIdempotencyKey(req, body)
   if (!idempotencyKey) throw ngPosRequestError(400, 'Missing or invalid idempotency key.')

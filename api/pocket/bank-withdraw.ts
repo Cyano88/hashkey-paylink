@@ -9,7 +9,8 @@ import type { Request, Response } from 'express'
 import { createHash } from 'node:crypto'
 import { parseUnits } from 'viem'
 import { handleNgPos, type BankReviewContext, createNgPosBankReceive, listNgPosHistoryForOwner, ownsNgPosMerchant, listPocketBankRecipients } from '../ng-pos.js'
-import { verifiedPrivyUser, type VerifiedLinkUser } from '../privy-circle-link.js'
+import { verifyBankUser } from './bank-auth.js'
+import type { verifiedPrivyUser, VerifiedLinkUser } from '../privy-circle-link.js'
 import { isPocketIdempotencyKey } from '../../src/pocket/lib/pocketSchemas.js'
 import { claimCirclePocketAction, listCirclePocketActions, recordCirclePocketAction, type CirclePocketActionRecord } from '../circle-pocket-action-journal.js'
 import { paymentExecutionRepository, type PaymentExecutionIntent, type PaymentExecutionRepository } from './payment-execution-intents.js'
@@ -242,7 +243,7 @@ async function assertOwnedOrder(req: Request, identity: VerifiedLinkUser, id: st
 
 export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawDependencies> = {}) {
   const dependencies: BankWithdrawDependencies = {
-    verifyUser: verifiedPrivyUser,
+    verifyUser: verifyBankUser,
     createBankReceive: createNgPosBankReceive,
     listHistory: listNgPosHistoryForOwner,
     ownsMerchant: ownsNgPosMerchant,
