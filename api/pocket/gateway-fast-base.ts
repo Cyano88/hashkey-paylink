@@ -89,7 +89,9 @@ async function reviewStep<T>(stage:'quote'|'rate'|'balance'|'wallet'|'simulation
 }
 // Max requests a second quote for the net amount. Seed its first simulation
 // with the previous gas estimate only. Never reuse a quote or an approval.
-const gasSeeds=new Map<string,{gas:bigint;until:number}>()
+// A starting guess only. Reprice the native estimate using today's live
+// quote rate, then require an exact simulation for this wallet and batch.
+const gasSeeds=new Map<string,{native:string;until:number}>()
 export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:string,deps:Partial<typeof defaults>={}){
  check(input.chain==='base'&&isAddress(input.walletAddress)&&!!arcId&&/^[1-9][0-9]{0,15}$/.test(credit))
  const d={...defaults,...deps},wallet=input.walletAddress,amount=BigInt(credit)
@@ -100,7 +102,8 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
  const provider=BigInt(plan.providerFee)
  const key=input.walletId+':'+wallet.toLowerCase()
  const seed=gasSeeds.get(key)
- let gas=seed&&seed.until>Date.now()&&amount+provider+seed.gas<=available?seed.gas:1n
+ const guess=seed&&seed.until>Date.now()?nativeFeeToUsdcUnits(seed.native,rate):1n
+ let gas=amount+provider+guess<=available?guess:1n
  const simulationStart=Date.now()
  for(let i=0;i<5;i++){
   // One extra pass on the same live plan instead of replaying the entire review.
@@ -122,7 +125,7 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
    if(!(plan.expiry>Date.now()+45000))console.warn('[gateway] base-review expiry')
    check(plan.expiry>Date.now()+45000)
    if(gasSeeds.size>=128)gasSeeds.clear()
-   gasSeeds.set(key,{gas:next,until:Date.now()+120000})
+   gasSeeds.set(key,{native,until:Date.now()+900000})
    if(Date.now()-started>1000)console.info('[gateway] fast review','setupMs',simulationStart-started,'simulations',i+1,'simulationMs',Date.now()-simulationStart)
    return {plan,credit,fee:String(fee),debit:String(debit),validMs:30000} as const
   }

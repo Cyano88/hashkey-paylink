@@ -66,6 +66,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   check(row.source_chain==='arc'||row.source_chain==='base')
   let verified=false,arcHash:Hex|null=null
   let pending
+  const proofStart=performance.now()
   try{
    if(row.fast_plan){
     check(row.source_chain==='base')
@@ -80,10 +81,13 @@ export function depositService(overrides:Partial<typeof defaults>={}){
     await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 second') WHERE id=$1 AND state='settling' AND settlement_checks=$2",[id,row.settlement_checks,delay])
    }
    if(!verified&&(row.source_chain==='arc'||row.fast_plan)&&row.settlement_checks<=5){
-    const seconds=[2,3,5,10,20][row.settlement_checks-1]
+    // Space the first checks from proof start, including provider latency.
+    // Keep a one-second floor after slow reads and the existing backoff thereafter.
+    const retryMs=row.settlement_checks===1?Math.max(1000,2000-Math.floor(performance.now()-proofStart)):
+     [2000,3000,5000,10000,20000][row.settlement_checks-1]
     // Reuse the state only when this lease still owns the retry. On a race
     // leave it undefined so status reloads the winning row.
-    pending=(await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 second') WHERE id=$1 AND state='settling' AND settlement_checks=$2 RETURNING state",[id,row.settlement_checks,seconds]))[0]
+    pending=(await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 millisecond') WHERE id=$1 AND state='settling' AND settlement_checks=$2 RETURNING state,$3::integer AS retry_ms",[id,row.settlement_checks,retryMs]))[0]
    }
   }
   if(verified){
@@ -203,6 +207,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    if(chain==='base'&&!row.fast_plan&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')return {state:'expired',id}
    check(typeof b.approval==='string'&&Object.keys(b).length===4)
    if(new Date(row.expires).getTime()<=Date.now())return {state:'expired',id}
+   const preparing=Date.now()
    let issue:Awaited<ReturnType<typeof prepareIssue>>
    if(row.fast_plan){
     const plan=row.fast_plan
@@ -225,6 +230,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    if((row.fast_plan&&row.fast_plan.expiry<=Date.now()+30000)||recipient()!==row.recipient||
     latest?.circleWalletId!==input.walletId||latest?.circleWalletAddress.toLowerCase()!==wallet)return {state:'expired',id}
    const callData=row.fast_plan?fastBatch(row.fast_plan,wallet as Address,BigInt(row.credit),BigInt(row.fee)):depositBatch(BigInt(row.credit),BigInt(row.fee),chain)
+   const authorizing=Date.now()
    const approved=b.approval.startsWith('cash:')
     ?await authorizeCashContinuation(b.approval,{owner,wallet,chain,credit:row.credit,fee:row.fee,fast:!!row.fast_plan,fixed:!!row.fixed_debit,ref:row.funding_ref})
     :await d.authorize(b.approval,owner)
@@ -236,9 +242,12 @@ export function depositService(overrides:Partial<typeof defaults>={}){
     const latestState=(await get()).state
     return {state:latestState==='review'?'expired':latestState,id}
    }
+   const issuing=Date.now()
    const challenge=await issue({callData,refId:'gateway:'+id,idempotencyKey:id})
    check(typeof challenge.challengeId==='string'&&/^[a-zA-Z0-9_-]{1,256}$/.test(challenge.challengeId))
    await sql("UPDATE pocket_gateway_deposit_v1 SET state='approval',challenge=$2 WHERE id=$1 AND state='creating'",[id,challenge.challengeId])
+   if(Date.now()-preparing>=500)console.info('[gateway] challenge ms','prepare',authorizing-preparing,
+    'authorize',issuing-authorizing,'issue',Date.now()-issuing)
    return {id,state:'approval',challengeId:challenge.challengeId}
   }
   let observedHash:string|undefined
@@ -270,6 +279,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   if(final.state==='completed')return {id,state:'completed',receipt:{
    credit:final.credit,fee:final.fee,txHash:final.hash,chain:final.source_chain,...(final.fast_plan?{fast:true}:{})
   }}
+  if(b.afterApproval===true&&final.state==='settling'&&checked?.retry_ms)return {id,state:'settling',retryMs:checked.retry_ms}
   return {id,state:final.state==='review'?'expired':final.state}
  }
  async function cashEvents(owner:string){

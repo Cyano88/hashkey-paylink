@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, scrypt as nodeScrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Request, Response } from 'express'
+import { verifyBankUser } from './bank-auth.js'
 import { verifiedPrivyUser, type VerifiedLinkUser } from '../privy-circle-link.js'
 import { deleteDurableJson, hasRenderDurableStore, mutateDurableJson, readDurableJson, writeDurableJson } from '../render-durable-store.js'
 
@@ -114,7 +115,13 @@ export function createPocketPaymentSecurityHandler(overrides: Partial<Dependenci
     res.setHeader('Pragma', 'no-cache')
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
     try {
-      const identity = await dependencies.verifyUser(req)
+      // Payment verification shares only the short-lived public verification
+      // key with Gateway. Always verify this token and fetch its live user.
+      const verify = req.method === 'POST' && req.body?.action === 'verify' && !overrides.verifyUser
+        ? verifyBankUser : dependencies.verifyUser
+      const started = Date.now()
+      const identity = await verify(req)
+      const authenticated = Date.now()
       const key = ownerKey(identity.userId)
       const current = await readStore<PinRecord>(key)
       if (req.method === 'GET') return res.json({ ok: true, configured: Boolean(current), pinLength: current ? current.pinLength ?? 6 : 4, lockedUntil: current?.lockedUntil ?? 0 })
@@ -180,6 +187,7 @@ export function createPocketPaymentSecurityHandler(overrides: Partial<Dependenci
         const token = dependencies.random(32).toString('base64url')
         const expiresAt = now + APPROVAL_TTL_MS
         await writeStore(approvalKey(token), { version: 1, ownerId: identity.userId, expiresAt, uses: 0 } satisfies ApprovalRecord)
+        if (Date.now() - started >= 500) console.info('[pocket] slow approval ms', 'identity', authenticated - started, 'verification', Date.now() - authenticated)
         return res.json({ ok: true, approvalToken: token, expiresAt })
       }
       return res.status(400).json({ ok: false, error: 'Unsupported payment security action.' })

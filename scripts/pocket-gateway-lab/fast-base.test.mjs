@@ -70,6 +70,16 @@ test('Max saves a simulation but rechecks the exact batch and accepts no stale f
  assert.equal((await fastReview(p,arc,'arc1','1971001',deps)).code,'insufficient')
  assert.equal(calls,1)
 })
+test('a changed ETH rate reprices the seed but still requires exact fresh simulation',async()=>{
+ const p={...params,walletId:'reprice'}
+ let calls=0
+ const deps={...mocks,estimator:async()=>async()=>{calls++;return '0.000001'}}
+ await fastReview(p,arc,'arc1','1000000',deps)
+ calls=0
+ const next=await fastReview(p,arc,'arc1','1000000',{...deps,rate:async()=>210000000000n})
+ assert.equal(calls,1)
+ assert.equal(next.fee,'27100')
+})
 test('simulation overlaps validation but rejected quotes cannot produce a review', {timeout:3000},async()=>{
  for(const valid of [false,true]){
   let release,started,calls=0
@@ -209,7 +219,11 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  id=(await review()).id
  await confirm()
  observed={txHash:hash,status:'pending'}
- const racing=await Promise.all([status(),status()])
+ const firstRead=()=>go('status',{id,afterApproval:true})
+ const racing=await Promise.all([firstRead(),firstRead()])
+ const delays=racing.map(r=>r.retryMs).filter(Boolean)
+ assert.equal(delays.length,1)
+ assert.ok(delays[0]>=1000&&delays[0]<=2000)
  assert.ok(racing.every(r=>r.state==='settling'))
  assert.equal(proofs,1)
  assert.equal((await review()).id,id)

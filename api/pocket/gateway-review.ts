@@ -145,11 +145,12 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    let result=prepared?prepared.value:deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
    // The first post-approval check can race Circle indexing. Fold one normal
    // status poll into this authenticated request. Never retry a confirmation.
-   if(action==='deposit-status'&&b.afterApproval===true&&'id' in result&&result.id===b.id&&
+   const retryMs='retryMs' in result&&typeof result.retryMs==='number'?result.retryMs:2000
+   if(action==='deposit-status'&&b.afterApproval===true&&retryMs<=2000&&'id' in result&&result.id===b.id&&
       (result.state==='approval'||result.state==='settling')&&!('unsigned' in result)&&
       Date.now()-requestStart<5000&&!req.aborted&&!res.destroyed){
     const followupStart=Date.now()
-    await new Promise(resolve=>setTimeout(resolve,result.state==='settling'?2100:1000))
+    await new Promise(resolve=>setTimeout(resolve,result.state==='settling'?Math.max(1000,retryMs)+100:1000))
     if(!req.aborted&&!res.destroyed){
      const status={action:'deposit-status',id:b.id,userToken:b.userToken}
      result=await d.deposit(owner,status,arc?'arc':'base')
