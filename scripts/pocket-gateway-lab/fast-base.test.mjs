@@ -160,7 +160,7 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  const deps={query:(s,a)=>db.query(s,a),fastEnabled:()=>enabled,fastReview:(...a)=>fastReview(...a,mocks),
  read:async key=>{const chain=key.endsWith(':arc-mainnet')?'arc':'base';return {privyUserId:'me',chain,purpose:'payment',circleBlockchain:chain.toUpperCase(),circleWalletId:chain==='arc'?arcId:'base1',circleWalletAddress:chain==='arc'?arc:wallet}},
  authorize:async a=>a==='valid',baseBalance:mocks.balance,create:async()=>({challengeId:'challenge-'+(++calls)}),
- inspect:async()=>observed,fastProof:async()=>{proofs++;return landed?dest:null}}
+ inspect:async()=>observed,fastProof:async()=>{proofs++;if(proofs===2)await new Promise(r=>setTimeout(r,150));return landed?dest:null}}
  deps.verifiedCashSource=async(owner,w,c,ref,units)=>owner==='me'&&w===wallet&&c==='base'&&ref==='swap:real'&&units==='980000'
  let service=depositService(deps)
  const go=(action,body)=>service.handle('me',{action:'deposit-'+action,userToken:'secret',...body})
@@ -241,6 +241,12 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  assert.ok(delays[0]>=1000&&delays[0]<=2000)
  assert.ok(racing.every(r=>r.state==='settling'))
  assert.equal(proofs,1)
+ await db.query("UPDATE pocket_gateway_deposit_v1 SET due=now() WHERE state='settling'")
+ const nextCheck=await status()
+ assert.equal(nextCheck.state,'settling')
+ assert.ok(nextCheck.retryMs>=1000&&nextCheck.retryMs<=2900)
+ await status()
+ assert.equal(proofs,2)
  assert.equal((await review()).id,id)
  enabled=false
  service=depositService(deps)
@@ -251,7 +257,7 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  assert.equal(paid.receipt.txHash,hash)
  assert.equal(paid.receipt.fast,true)
  assert.deepEqual(await status(),paid)
- assert.equal(proofs,2)
+ assert.equal(proofs,3)
  assert.equal((await service.cashHistory('me')).length,1)
  assert.equal((await service.cashHistory('other')).length,0)
  assert.equal(calls,3) // expired, cancelled, completed; one challenge per top-up

@@ -81,10 +81,10 @@ export function depositService(overrides:Partial<typeof defaults>={}){
     await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 second') WHERE id=$1 AND state='settling' AND settlement_checks=$2",[id,row.settlement_checks,delay])
    }
    if(!verified&&(row.source_chain==='arc'||row.fast_plan)&&row.settlement_checks<=5){
-    // Space the first checks from proof start, including provider latency.
-    // Keep a one-second floor after slow reads and the existing backoff thereafter.
-    const retryMs=row.settlement_checks===1?Math.max(1000,2000-Math.floor(performance.now()-proofStart)):
-     [2000,3000,5000,10000,20000][row.settlement_checks-1]
+    // Measure cadence from the start of each proof. A slow provider read
+    // already spent part of the interval. Always leave a second between calls.
+    const interval=[2000,3000,5000,10000,20000][row.settlement_checks-1]
+    const retryMs=Math.max(1000,interval-Math.floor(performance.now()-proofStart))
     // Reuse the state only when this lease still owns the retry. On a race
     // leave it undefined so status reloads the winning row.
     pending=(await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 millisecond') WHERE id=$1 AND state='settling' AND settlement_checks=$2 RETURNING state,$3::integer AS retry_ms",[id,row.settlement_checks,retryMs]))[0]
@@ -294,7 +294,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   if(final.state==='completed')return {id,state:'completed',receipt:{
    credit:final.credit,fee:final.fee,txHash:final.hash,chain:final.source_chain,...(final.fast_plan?{fast:true}:{})
   }}
-  if(b.afterApproval===true&&final.state==='settling'&&checked?.retry_ms)return {id,state:'settling',retryMs:checked.retry_ms}
+  if(action==='deposit-status'&&final.state==='settling'&&checked?.retry_ms)return {id,state:'settling',retryMs:checked.retry_ms}
   return {id,state:final.state==='review'?'expired':final.state}
  }
  async function cashEvents(owner:string){
