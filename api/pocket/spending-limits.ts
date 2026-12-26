@@ -55,7 +55,7 @@ async function readBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN') 
   return work;
 }
 
-export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN', reviewUnits?:number) {
+export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN', reviewUnits?:number, quote?:import('./fx-quote.js').PocketFxQuote) {
   const known = cache.get(fiat)
   if (known && known.expiresAt > Date.now()) return known.value
   // A quote review only needs proof of capacity for this debit. Never
@@ -66,7 +66,13 @@ export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'T
     const size = Math.ceil(reviewUnits / 1_000_000)
     if (size <= ceiling) {
       try {
-        const rate = await getPaycrestOfframpRate({network:'base',token:'USDC',fiat,amount:String(size)})
+        // Reuse only the matching Base USDC sell quote from this server review.
+        const now = Date.now()
+        const exact = quote && quote.source==='paycrest' && quote.side==='sell' &&
+          (quote.asset??'USDC')==='USDC' && quote.currency===fiat && quote.amount===String(size) &&
+          quote.stale===false && quote.expiresAt>now && quote.quotedAt<=now && now-quote.quotedAt<5000 &&
+          Number.isFinite(quote.rate) && quote.rate>0
+        const rate = exact ? quote.rate : await getPaycrestOfframpRate({network:'base',token:'USDC',fiat,amount:String(size)})
         const updated = cache.get(fiat)
         if (updated && updated.expiresAt > Date.now()) return updated.value
         if (Number.isFinite(rate) && rate > 0) return {maxUsdc:size, ngnEquivalent:size*rate, asOf:Date.now()}

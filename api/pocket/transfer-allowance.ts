@@ -55,7 +55,7 @@ export async function pocketTransferAllowance(owner:string) {
  const ledger=await readDurableJson<Ledger>(key(owner)),now=Date.now(),dailyLimitUsd=cap(level),usedUsd=activeUsage(ledger,now)/1000000
  return {level:verification.level,country:verification.country,paymentLevel:level,limitCurrency:'USD' as const,dailyLimitUsd,usedUsd,remainingUsd:Math.max(0,dailyLimitUsd-usedUsd),basicDailyLimitUsd:BASIC_BANK_DAILY_USD,advancedDailyLimitUsd:ADVANCED_BANK_DAILY_USD,resetsAt:new Date(nextAllowanceReset(now)).toISOString()}
 }
-export async function reservePocketBankAllowance(owner:string,input:{id:string;amount:string;currency:string;usdc?:string;token?:'USDC'|'USDT';providerOrderId?:string},checkOnly=false,review=false) {
+export async function reservePocketBankAllowance(owner:string,input:{id:string;amount:string;currency:string;usdc?:string;token?:'USDC'|'USDT';providerOrderId?:string},checkOnly=false,review=false,capacityQuote?:import('./fx-quote.js').PocketFxQuote) {
  const [verification,ledger]=await Promise.all([readPocketKycLevel(owner),readDurableJson<Ledger>(key(owner))])
  const level=verification.paymentLevel||verification.level
  if(level==='none')throw failure('KYC_BASIC_REQUIRED','Complete Basic verification to use bank transfers.')
@@ -64,7 +64,7 @@ export async function reservePocketBankAllowance(owner:string,input:{id:string;a
  const probe=async()=>{
   const {readPocketBankPayoutLimit}=await import('./spending-limits.js')
   const fiat=input.currency==='TZS'?'TZS':input.currency==='KES'?'KES':input.currency==='UGX'?'UGX':'NGN'
-  return readPocketBankPayoutLimit(fiat,review?usdUnits(input.usdc):undefined)
+  return readPocketBankPayoutLimit(fiat,review?usdUnits(input.usdc):undefined,review&&input.token==='USDC'?capacityQuote:undefined)
  }
  const early=checkOnly&&review&&['NGN','UGX','KES','TZS'].includes(input.currency)&&!ledger?.charges.some(c=>c.id===input.id)
   ?probe().then(value=>({value}),error=>({error})):null

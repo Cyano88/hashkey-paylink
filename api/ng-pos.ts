@@ -1408,6 +1408,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
       if(!intent?.xpay_checkout_id&&!payerName&&existing?.source!=='hosted-checkout')return res.status(400).json({ok:false,error:'Payer name is required before creating naira settlement.'})
       if(intent?.xpay_checkout_id&&!existing?.tx_hash)await assertUnifiedXPayDestination(intent.xpay_checkout_id,intent.merchant_id,merchant?.updated_at || '',true)
       if (!existing && merchant && await isPosRetired(merchant.merchant_id)) return res.status(410).json({ok:false,error:'This collection is closed.'})
+      let capacityQuote: Awaited<ReturnType<typeof readBankQuote>> | undefined
       const payerIdentity=review?.identity ?? await verifiedPrivyUser(req)
       if(intent?.xpay_checkout_id)payerName=await verifiedQrCheckoutPayer(req,payerIdentity.userId,refundAddress,payerWallet,Boolean(existing))
       else if(existing?.source==='hosted-checkout'||existing?.source==='ngpos'||intent?.source==='pos'){
@@ -1437,9 +1438,10 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
                 error: 'Minimum transfer is ' + currency + ' ' + minimum.toLocaleString('en-US') + ' at the current rate.' })
             }
             usdc = (Number(intent.amount_ngn) / quote.rate).toFixed(6)
+            if(review && asset==='USDC')capacityQuote=quote
           }
         }
-        await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true, Boolean(review))
+        await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true, Boolean(review), capacityQuote)
       }
       review?.mark('allowanceCheck')
       if (existing && !ensurePayable) {
@@ -1496,7 +1498,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
         await reservePocketBankAllowance(payerIdentity.userId, {
           id: intentId, amount: intent.amount_ngn, currency: pocketFiatCurrency(merchant.country),
           usdc: order.amount_usdc, token: baseStablecoin(intent.source_token),
-        }, true, Boolean(review))
+        }, true, Boolean(review), capacityQuote)
       }
       if(order.source==='ngpos')await checkCheckoutBuyerAllowance(payerIdentity.userId,order,true)
       schedulePaycrestOrderReconciliation(order.intent_id)

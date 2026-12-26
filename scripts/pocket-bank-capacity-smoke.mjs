@@ -8,6 +8,15 @@ const result=await build({entryPoints:['api/pocket/spending-limits.ts'],write:fa
 }}]})
 globalThis.probes=[];globalThis.searches=0
 const {readPocketBankPayoutLimit:read}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'))
+const now=Date.now()
+const quote={source:'paycrest',side:'sell',currency:'TZS',amount:'1',rate:2500,quotedAt:now,expiresAt:now+60000,stale:false}
+assert.equal((await read('TZS',706118,quote)).ngnEquivalent,2500)
+assert.deepEqual(globalThis.probes,[])
+for(const change of [{asset:'USDT'},{currency:'NGN'},{amount:'2'},{quotedAt:now-6000},{stale:true},{expiresAt:0},{rate:0},{side:'buy'},{source:'client'}]){
+ assert.equal((await read('TZS',706118,{...quote,...change})).ngnEquivalent,100)
+}
+assert.equal(globalThis.probes.length,9)
+globalThis.probes=[]
 assert.equal((await read('NGN',706118)).maxUsdc,1)
 assert.equal(globalThis.searches,0)
 assert.equal((await read('NGN',1000001)).maxUsdc,2)

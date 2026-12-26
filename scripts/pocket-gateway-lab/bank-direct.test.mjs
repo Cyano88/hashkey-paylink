@@ -64,14 +64,31 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  await journal.lookup('u','bank-direct:old')
  await db.query("CREATE UNIQUE INDEX pocket_bank_gateway_pilot_once ON pocket_gateway_multi_v1(owner) WHERE payment LIKE 'bank-direct:%'")
  const state=structuredClone({execution,order})
- const client={getChainId:async()=>8453,getCode:async()=>'0x1234',getBlockNumber:async()=>100n,
-  readContract:async({args})=>args[0]===digest?'0x1626ba7e':'0xffffffff'}
+ let fault='',contractStarted=false,destinationStarted=false
+ const client={getChainId:async()=>{destinationStarted=true;return fault==='chain'?1:8453},
+  getCode:async({blockNumber})=>{
+   assert.equal(blockNumber,100n)
+   await Promise.resolve()
+   assert.ok(contractStarted,'signature read should overlap the code lookup')
+   contractStarted=false
+   return fault==='code'?'0x':'0x1234'
+  },getBlockNumber:async()=>100n,
+  readContract:async({args,blockNumber})=>{
+   assert.equal(blockNumber,100n)
+   contractStarted=true
+   return fault!=='signature'&&args[0]===digest?'0x1626ba7e':'0xffffffff'
+  }}
  const svc=directBankGateway('u','bank',domain,{journal,recordBankFee:async units=>{recordedFee=units},secret:randomBytes(32),authorize:async()=>pin,
   clients:{base:client,arc:{...client,getChainId:async()=>5042}},
   canAcceptMint:async()=>permit,readOwned:async()=>state,
   readLink:async key=>{const chain=key==='u:base'?'base':key==='u:arc-mainnet'?'arc':''
    return chain?{privyUserId:'u',chain,purpose:'payment',circleWalletId:chain,circleBlockchain:chain.toUpperCase(),circleWalletAddress:chain==='base'?payer:arc}:null},
-  readWallet:async(_,id)=>({id,address:id==='arc'?arc:payer,blockchain:id.toUpperCase(),state:'LIVE',custodyType:'ENDUSER',accountType:'SCA'}),
+  readWallet:async(_,id)=>{
+   await Promise.resolve()
+   assert.ok(destinationStarted,'destination reads should overlap Circle')
+   destinationStarted=false
+   return {id,address:id==='arc'?arc:payer,blockchain:id.toUpperCase(),state:'LIVE',custodyType:'ENDUSER',accountType:'SCA'}
+  },
   request:async(url,o)=>{
     const b=JSON.parse(o.body)
     if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'11'}))})
@@ -112,6 +129,11 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  state.execution.metadata.beneficiaryFingerprint='other'
  await assert.rejects(submit())
  state.execution.metadata.beneficiaryFingerprint='f'
+ for(fault of ['chain','code','signature']){
+  await assert.rejects(submit())
+  assert.equal(posts,0)
+ }
+ fault=''
  assert.equal(posts,0)
  await Promise.all([submit(),submit()])
  assert.equal(recordedFee,domain===6?undefined:'70578')

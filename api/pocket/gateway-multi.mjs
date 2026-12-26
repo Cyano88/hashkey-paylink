@@ -82,10 +82,20 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    check(d===domain&&typeof signature==='string')
    return {burnIntent,signature,...(domain===5?{}:{contractSigner:true})}
   })
+  // Only elapsed stages, never wallet addresses, signatures or payment identifiers.
+  let last=performance.now()
+  const times={}
+  function mark(label){
+   if(!bankPayment)return
+   const at=performance.now()
+   times[label]=Math.round(at-last)
+   last=at
+  }
   return journal.start({owner,payment,sources:binding.sources,review:async()=>{
    let stage='quote'
    try{
    const {binding:fresh,estimate,links}=await context(owner,payment)
+   mark('quote')
    stage='recipient-binding'
    if(bankPayment)check(validBankQuote(estimate))
    check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length)
@@ -95,14 +105,12 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    const destinationClient=clients[chains[to]]
    let cursor=null
    if(bankPayment){
-    const [network,height]=await Promise.all([destinationClient.getChainId(),destinationClient.getBlockNumber({cacheTime:0})])
-    check(to===6&&network===8453)
-    cursor=height
+    check(to===6&&batch.length===1)
    }else if(to!==5){
     check(await destinationClient.getChainId()===(to===26?5042:8453))
     cursor=await destinationClient.getBlockNumber({cacheTime:0})
    }
-   if(to!==5)check(typeof cursor==='bigint'&&cursor>0n)
+   if(!bankPayment&&to!==5)check(typeof cursor==='bigint'&&cursor>0n)
    const proofs=await Promise.all(batch.map(async({burnIntent:intent,signature},i)=>{
     const {spec:s}=intent,domain=s.sourceDomain,chain=chains[domain],link=links[chain]
     const current=estimate.intents[i]
@@ -112,7 +120,18 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     stage='fee'
     if(BigInt(current.maxFee)>BigInt(intent.maxFee))throw Error('cash-fee-changed')
     stage='wallet'
-    const wallet=await readWallet(owner,link.circleWalletId)
+    // One bank leg. Capture the destination cursor while Circle reads the source wallet.
+    // Neither read authorizes a debit. All checks must pass before journal dispatch.
+    let wallet
+    if(bankPayment){
+     const [record,network,block]=await Promise.all([
+      readWallet(owner,link.circleWalletId),destinationClient.getChainId(),destinationClient.getBlockNumber({cacheTime:0})
+     ])
+     check(network===8453&&typeof block==='bigint'&&block>0n)
+     cursor=block
+     wallet=record
+    }else wallet=await readWallet(owner,link.circleWalletId)
+    mark('walletAndNetwork')
     stage='signature'
     const client=clients[chain]
     let height
@@ -123,7 +142,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
      height=await client.getBlockHeight('confirmed')
      check(Number.isSafeInteger(height))
     }else{
-     check(await checkGatewaySignature({owner,link,wallet,digest:signing(intent).digest,signature},client,chain))
+     check(await checkGatewaySignature({owner,link,wallet,digest:signing(intent).digest,signature},client,chain,bankPayment))
      height=await client.getBlockNumber({cacheTime:0})
      check(typeof height==='bigint')
     }
@@ -133,6 +152,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     return {...(to===26?{destinationDomain:to}:{}),...(bankPayment?{bankRevision:binding.revision}:{}),domain,source:s.sourceDepositor,units:s.value,hash:transferHash(s),cursor:String(cursor),
      minter:address(s.destinationContract),token:address(s.destinationToken),recipient:address(s.destinationRecipient)}
    }))
+   mark('signature')
    stage='recipient-recheck'
    const final=await readPayment(owner,payment)
    check(final.owner===owner&&final.payment===payment&&final.state==='review'&&final.revision===binding.revision&&
@@ -142,8 +162,10 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     proofs[0].sendReceipt={...(final.ownWallet===true?{ownWallet:true}:{}),recipient:final.receiver,credit:final.total,
      network:chains[to],estimatedFee,maxDebit:String(BigInt(final.total)+BigInt(intent.maxFee))}
    }
+   mark('recipient')
    stage='authorization'
    check(now()<expiresAt&&await authorize({owner,payment,digest:'0x'+digest.toString('hex'),revision:binding.revision,expiresAt})===true&&now()<expiresAt)
+   mark('authorization')
    return {proofs,total:binding.total,expiresAt}
    }catch(error){
     if(!bankPayment)console.warn('[gateway] cash send stopped before dispatch',now()>=expiresAt?'expired':stage)
@@ -151,9 +173,11 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    }
   },submit:async()=>{
    check(now()<expiresAt)
+   mark('journal')
    const response=await request('https://gateway-api.circle.com/v1/transfer?enableForwarder=true',{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/json'},body:JSON.stringify(batch)})
+   if(bankPayment){mark('gateway');console.info('[bank-dispatch-ms]',JSON.stringify(times))}
    if(!bankPayment&&!response.ok)console.warn('[gateway] cash send provider status',response.status)
    if(response.ok&&sendOnly&&!bankPayment){
     // Keep only the fee summary. Never persist the attestation or signature.
