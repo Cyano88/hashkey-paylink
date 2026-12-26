@@ -126,20 +126,20 @@ export async function baseSendMax(source:Source,recipient:string,request:typeof 
  }
  return {state:'unavailable'} as const
 }
-export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview:boolean|'withdrawMax'=false,to:Domain=6,bankPayment=false){
+export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview:boolean|'withdrawMax'=false,to:Domain=6,parallelExact=false){
  check((source.domain===6||source.domain===26)&&(to===5?/^0x[0-9a-f]{64}$/.test(recipient):isAddress(recipient)&&recipient!==zeroAddress))
- return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview,to,bankPayment)
+ return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview,to,parallelExact)
 }
-async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview:boolean|'withdrawMax'=false,to:Domain=6,bankPayment=false){
+async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview:boolean|'withdrawMax'=false,to:Domain=6,parallelExact=false){
  const {sources,total,funding}=input,request=deps.request??fetch
  const base=sources.find(s=>s.domain===6)?.depositor
  check(((funding==='gateway-send'&&recipient&&sources.length===1&&isAddress(sources[0].depositor)&&sources[0].depositor!==zeroAddress)||(base&&isAddress(base)&&base!==zeroAddress))&&/^[1-9]\d{0,17}$/.test(total))
  const target=BigInt(total)
  if(target>limit)return {state:'cap'} as const
  const signal=AbortSignal.timeout(6500)
- // Bank orders are exact, single-source payments. Price does not depend on
+ // Bank orders and reviewed withdrawals are exact, single-source payments. Price does not depend on
  // holdings. Keep balance errors authoritative even if estimation also fails.
- const exact=bankPayment&&recipient&&to===6&&sources.length===1
+ const exact=parallelExact&&recipient&&sources.length===1
   ?price(sources,[target],recipient,request,signal,to).then(value=>({value}),error=>({error}))
   :null
  const snapshot=await holdings(sources,request,signal)

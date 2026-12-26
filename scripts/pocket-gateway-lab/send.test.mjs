@@ -2,6 +2,7 @@ import {cashSendHistory} from '../../api/pocket/gateway-send-history.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
+import {prepareBaseSend} from '../../api/pocket/gateway-unified.ts'
 import {cashSend} from '../../api/pocket/gateway-send.ts'
 import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
 import {multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
@@ -59,8 +60,27 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])for(co
   assert.equal(review.estimatedFee,'1000')
   assert.equal(review.data.message.maxFee,'2000')
   digest=review.digest;pin=true;fee='1047'
+  // Prove overlap without timing assumptions or live RPCs.
+  const request=deps.request
+  let pricing=false,parallelPrice=false
+  deps.request=async(url,options)=>{
+   if(url.includes('/estimate?')){
+    pricing=true
+    try{return await request(url,options)}finally{pricing=false}
+   }
+   if(url.endsWith('/balances'))parallelPrice=pricing
+   return request(url,options)
+  }
+  let walletPending=false,codePending=false,parallelHeight=false,parallelSignature=false
+  const wallet=deps.wallet,block=client.getBlockNumber,code=client.getCode,signature=client.readContract
+  deps.wallet=async(...args)=>{walletPending=true;try{return await wallet(...args)}finally{walletPending=false}}
+  client.getBlockNumber=async()=>{if(walletPending)parallelHeight=true;return block()}
+  client.getCode=async()=>{codePending=true;try{return await code()}finally{codePending=false}}
+  client.readContract=async args=>{parallelSignature=codePending;return signature(args)}
   await run({action:'send-confirm',recipient:destWallet,pocketId:'',credit:max.credit,payment:review.payment,token:review.token,expiresAt:review.expiresAt,signature:'0xab',approval:'a',userToken:'test'})
   assert.equal(posts,1)
+  assert.equal(parallelPrice,true);assert.equal(parallelHeight,!sol)
+  assert.equal(parallelSignature,true)
   assert.equal(submitted[0].burnIntent.spec.value,max.credit)
   assert.equal((await journal.lookup('u',review.payment)).receipt.ownWallet,true)
   return
@@ -223,4 +243,17 @@ test('only reports non-submission for the matching rejected send',async()=>{
  for(const [action,error] of [['send-review',rejected],['send-confirm',new Error('lost response')],['send-confirm',Object.assign(new Error(),{unsubmittedPayment:payment+'x'})]]){
   assert.deepEqual(await run(action,error),{status:503,body:{ok:false,code:'unavailable'}})
  }
+})
+
+for(const state of ['insufficient','pending'])test('parallel withdrawal pricing respects '+state+' cash even when price fails',async()=>{
+ const source={domain:26,depositor:'0x'+'1'.repeat(40)}
+ let estimates=0
+ const request=async url=>{
+  if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:[{...source,balance:'0',pendingBatch:state==='pending'?'1':'0'}]})
+  estimates++
+  throw Error('price unavailable')
+ }
+ const result=await prepareBaseSend(source,'0x'+'2'.repeat(40),'1000000',request,false,6,true)
+ assert.equal(result.state,state)
+ assert.equal(estimates,1)
 })

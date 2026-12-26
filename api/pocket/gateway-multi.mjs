@@ -51,10 +51,10 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
   const to=bankPayment?6:quote.destinationDomain??6
   check(to===6||to===26||to===5)
-  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,review&&quote.withdrawMax===true&&!bankPayment?'withdrawMax':review,to,bankPayment):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,review&&quote.withdrawMax===true&&!bankPayment?'withdrawMax':review,to,bankPayment||(!review&&quote.ownWallet===true)):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
-  return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
+  return {links,estimate,ownWallet:quote.ownWallet===true,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
  }
  async function prepare(owner,payment){
   const {binding,estimate}=await context(owner,payment,true)
@@ -94,7 +94,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   return journal.start({owner,payment,sources:binding.sources,review:async()=>{
    let stage='quote'
    try{
-   const {binding:fresh,estimate,links}=await context(owner,payment)
+   const {binding:fresh,estimate,links,ownWallet}=await context(owner,payment)
    mark('quote')
    stage='recipient-binding'
    if(bankPayment)check(validBankQuote(estimate))
@@ -103,14 +103,16 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    check((to===6||(to===26||to===5)&&!bankPayment)&&intents.every(i=>i.spec.destinationDomain===to))
    stage='network'
    const destinationClient=clients[chains[to]]
+   const withdrawal=sendOnly&&!bankPayment&&ownWallet&&batch.length===1
+   const parallelDestination=bankPayment||(withdrawal&&to!==5)
    let cursor=null
    if(bankPayment){
     check(to===6&&batch.length===1)
-   }else if(to!==5){
+   }else if(to!==5&&!parallelDestination){
     check(await destinationClient.getChainId()===(to===26?5042:8453))
     cursor=await destinationClient.getBlockNumber({cacheTime:0})
    }
-   if(!bankPayment&&to!==5)check(typeof cursor==='bigint'&&cursor>0n)
+   if(!parallelDestination&&to!==5)check(typeof cursor==='bigint'&&cursor>0n)
    const proofs=await Promise.all(batch.map(async({burnIntent:intent,signature},i)=>{
     const {spec:s}=intent,domain=s.sourceDomain,chain=chains[domain],link=links[chain]
     const current=estimate.intents[i]
@@ -120,14 +122,14 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     stage='fee'
     if(BigInt(current.maxFee)>BigInt(intent.maxFee))throw Error('cash-fee-changed')
     stage='wallet'
-    // One bank leg. Capture the destination cursor while Circle reads the source wallet.
+    // Single-leg bank transfers and verified self withdrawals share independent reads.
     // Neither read authorizes a debit. All checks must pass before journal dispatch.
     let wallet
-    if(bankPayment){
+    if(parallelDestination){
      const [record,network,block]=await Promise.all([
       readWallet(owner,link.circleWalletId),destinationClient.getChainId(),destinationClient.getBlockNumber({cacheTime:0})
      ])
-     check(network===8453&&typeof block==='bigint'&&block>0n)
+     check(network===(to===26?5042:8453)&&typeof block==='bigint'&&block>0n)
      cursor=block
      wallet=record
     }else wallet=await readWallet(owner,link.circleWalletId)
@@ -142,7 +144,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
      height=await client.getBlockHeight('confirmed')
      check(Number.isSafeInteger(height))
     }else{
-     check(await checkGatewaySignature({owner,link,wallet,digest:signing(intent).digest,signature},client,chain,bankPayment))
+     check(await checkGatewaySignature({owner,link,wallet,digest:signing(intent).digest,signature},client,chain,bankPayment||withdrawal))
      height=await client.getBlockNumber({cacheTime:0})
      check(typeof height==='bigint')
     }
