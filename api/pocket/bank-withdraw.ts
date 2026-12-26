@@ -284,7 +284,13 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
       }
       if (action === 'recipients' || action === 'favouriteRecipient') {
         res.setHeader('Cache-Control', 'no-store')
-        const recipients = await dependencies.listRecipients(identity.userId)
+        const readPreferences = () => dependencies.listActions(identity.userId, 500, 'bank-recipient.preference')
+        // Mutations must read preferences only after their write commits.
+        const [recipients, existing] = await Promise.all([
+          dependencies.listRecipients(identity.userId),
+          action === 'recipients' ? readPreferences() : undefined,
+        ])
+        mark('directory')
         if (action === 'favouriteRecipient') {
           const recipient = recipients.find(item => item.id === text(req.body?.recipientId))
           if (!recipient) return res.status(404).json({ ok: false, error: 'Recipient not found.' })
@@ -292,7 +298,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
           const fingerprint = beneficiaryFingerprint(recipient.bankCode, recipient.accountNumber)
           await dependencies.recordAction({ ownerId: identity.userId, idempotencyKey: 'bank-favourite:' + fingerprint, action: 'bank-recipient.preference', status: 'completed', resourceId: fingerprint, metadata: { favourite: String(req.body.favourite) } })
         }
-        const preferences = await dependencies.listActions(identity.userId, 500, 'bank-recipient.preference')
+        const preferences = existing ?? await readPreferences()
         const favourites = new Set(preferences.filter(item => item.metadata?.favourite === 'true').map(item => item.resourceId))
         return res.json({ ok: true, data: recipients.map(item => ({ ...item, favourite: favourites.has(beneficiaryFingerprint(item.bankCode, item.accountNumber)) })) })
       }
@@ -647,6 +653,9 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         : error.message || 'Bank payout failed.'
       return res.status(error.status ?? 500).json({ ok: false, error: message,...(error.code?.startsWith('KYC_')?{code:error.code,remainingNgn:error.remainingNgn,dailyLimitNgn:error.dailyLimitNgn,remainingUsd:error.remainingUsd,dailyLimitUsd:error.dailyLimitUsd}:{}) })
     } finally {
+      if (req.body?.action === 'recipients' && dependencies.verifyUser === verifyBankUser) {
+        console.info('[bank-recipients-ms]', JSON.stringify({ ...timings, status:res.statusCode, total: Math.round(performance.now() - started) }))
+      }
       if (req.body?.action === 'prepare') {
         console.info('[bank-review-ms]', JSON.stringify({ ...timings, total: Math.round(performance.now() - started) }))
       }

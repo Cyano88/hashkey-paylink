@@ -37,9 +37,18 @@ export function createBankVerifier(
       current = { appId, until: now() + 60_000, key }
       void key.catch(() => { if (current?.key === key) current = undefined })
     }
+    const start = performance.now()
     const key = await current.key
+    const keyed = performance.now()
     const claims = await client.verifyAuthToken(token, key)
+    const checked = performance.now()
     const user = await client.getUserById(claims.userId)
+    if (req.body?.action === 'recipients' || req.body?.account_number) {
+      console.info('[bank-auth-ms]', JSON.stringify({
+        stage:req.body?.action === 'recipients' ? 'recipients' : 'lookup',
+        key:Math.round(keyed-start), token:Math.round(checked-keyed), profile:Math.round(performance.now()-checked),
+      }))
+    }
     if (!user || user.id !== claims.userId) throw Object.assign(Error('Sign in again.'), { status: 401 })
     const emailAccount = user.linkedAccounts.find(account => account.type === 'email')
     const email = emailAccount?.type === 'email' ? emailAccount.address.toLowerCase() : ''

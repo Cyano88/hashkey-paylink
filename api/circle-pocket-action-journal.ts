@@ -330,6 +330,12 @@ export async function recordCirclePocketAction(input: {
 }
 
 export async function listCirclePocketActions(ownerId: string, limit = 50, action?: string, unresolvedOnly = false) {
+  if (action === 'bank-recipient.preference' && !unresolvedOnly && hasRenderDurableStore()) {
+    const {recipientPreferences} = await import('./pocket/bank-recipient-storage.js')
+    const {rows} = await queryDurablePostgres<{item:CirclePocketActionRecord}>(recipientPreferences,
+      [JOURNAL_STORE_KEY,ownerId,Math.max(1,Math.min(limit,500))])
+    return rows.map(row => row.item).filter(record => record.ownerId === ownerId && record.action === action)
+  }
   const store = await readStore()
   return Object.values(store.actions)
     .filter(record => record.ownerId === ownerId && (!action || record.action === action) && (!unresolvedOnly || record.status === 'started' || record.status === 'submitted'))

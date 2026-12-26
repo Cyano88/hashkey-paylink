@@ -31,6 +31,7 @@ import {
   isPaycrestAmountUnavailable,
   listPaycrestInstitutions,
   listPaycrestPosOrdersForMerchants,
+  listRecipientOrders,
   markPaycrestPosPayment,
   refreshPaycrestOrderStatus,
   resolvePaycrestOfframpAvailability,
@@ -1628,9 +1629,12 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
 
 // Private recipient directory: only funded outgoing orders owned by this session.
 export async function listPocketBankRecipients(ownerId: string) {
-  const store = await readStore()
-  const merchants = Object.values(store.merchants ?? {}).filter(m => m.owner_id === ownerId && m.source === 'bank-withdraw' && m.encrypted_bank_details)
-  const orders = await listPaycrestPosOrdersForMerchants(merchants.map(m => m.merchant_id))
+  if (!ownerId) return []
+  const candidates = HAS_DURABLE_STORE
+    ? (await queryDurablePostgres<{item:MerchantProfile}>((await import('./pocket/bank-recipient-storage.js')).recipientMerchants, [NG_POS_STORE_KEY, ownerId])).rows.map(row => row.item)
+    : Object.values((await readStore()).merchants ?? {})
+  const merchants = candidates.filter(m => m.owner_id === ownerId && m.source === 'bank-withdraw' && m.encrypted_bank_details)
+  const orders = await listRecipientOrders(merchants.map(m => m.merchant_id))
   const lastUsed = new Map<string, number>()
   for (const order of orders) {
     if (!order.tx_hash) continue
