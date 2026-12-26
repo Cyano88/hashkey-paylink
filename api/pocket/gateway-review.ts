@@ -1,5 +1,5 @@
 import {cashPriority} from './cash-review-priority.js'
-import {createBankVerifier} from './bank-auth.js'
+import {verifyBankUser as verifyDepositUser} from './bank-auth.js'
 import {fastEnabled} from './gateway-fast-base.js'
 import type {Request,Response} from 'express'
 import {createPublicClient,http} from 'viem'
@@ -40,7 +40,6 @@ export function gatewayReady(_req:Request,res:Response){
  res.setHeader('Cache-Control','no-store')
  return res.json({ready:ready(),network:'base',asset:'USDC',arcDeposit:ready()&&arcEnabled(),fastBase:ready()&&fastEnabled()})
 }
-const verifyDepositUser=createBankVerifier()
 const defaults={identity:(req:Request,onVerifiedToken?:(owner:string)=>void)=>typeof req.body?.action==='string'&&/^(arc-)?deposit-(active|review|confirm|status)$/.test(req.body.action)
  ? verifyDepositUser(req,onVerifiedToken):verifiedPrivyUser(req),deposit:baseDeposits.handle,send:cashSend,ready,
  async canDeposit(owner:string,chain:'base'|'arc'='base'){
@@ -86,14 +85,32 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
   const routeAllowed=()=>b.fast!==undefined
    ? b.fast===true&&fastEnabled()&&!arc&&action==='deposit-review'
    : arc||action!=='deposit-review'||process.env.POCKET_GATEWAY_BASE_DEPOSIT!=='false'
+  let unlock:((allowed:boolean)=>void)|undefined
+  let preview:Promise<{value:Awaited<ReturnType<typeof d.deposit>>}|{error:unknown}>|undefined
   const startReads=(id:string)=>{
    if(!['deposit-active','deposit-review','deposit-confirm'].includes(action)||Array.isArray(b))return
    cashPriority.begin()
    if(action==='deposit-active'||!d.ready()||arc&&!arcEnabled())return
    if(!routeAllowed())return
-   route={owner:id,result:routeCheck(id).catch(()=>null)}
+   if(route)return
+   const result=routeCheck(id).catch(()=>null)
+   route={owner:id,result}
+   if(action==='deposit-review'&&b.fast===true&&!arc){
+    // Request-local gate. Start read-only pricing after verified JWT and both
+    // wallet checks. Capture early failures until the profile verdict arrives.
+    let refused=false
+    const gate=new Promise<boolean>(resolve=>{unlock=allowed=>{refused=!allowed;resolve(allowed)}})
+    preview=result.then(async allowed=>{
+     if(refused||!allowed||req.aborted||res.destroyed)throw Error('Review unavailable')
+     return {value:await d.deposit(id,b,'base',gate)}
+    }).catch((error:unknown)=>({error}))
+   }
   }
-  try{owner=(await d.identity(req,startReads)).userId;if(!owner)return reject(401,'auth')}catch(error){
+  try{
+   owner=(await d.identity(req,startReads)).userId
+   if(!owner||route&&route.owner!==owner){unlock?.(false);return reject(401,'auth')}
+  }catch(error){
+   unlock?.(false)
    const e=error as {status?:number;statusCode?:number;code?:string;name?:string;response?:{status?:number}}
    const status=e?.status??e?.statusCode??e?.response?.status
    if(status===429||Number(status)>=500||e?.name==='TimeoutError'||['ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(e?.code??''))return reject(503,'unavailable')
@@ -114,7 +131,6 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
     if(!d.ready())return reject(503,'unavailable')
     if(!routeAllowed())return reject(409,'wallet')
     if(deposit){
-     if(route&&route.owner!==owner)return reject(401,'auth')
      const allowed=await (route?.result??routeCheck(owner))
      if(allowed===null)return reject(503,'unavailable')
      if(!allowed)return reject(409,'wallet')
@@ -123,7 +139,10 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    if(!deposit&&b.destinationChain==='arc'&&!arcEnabled())return reject(503,'unavailable')
    const checkedAt=Date.now()
    let followupMs=0
-   let result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
+   unlock?.(!req.aborted&&!res.destroyed)
+   const prepared=await preview
+   if(prepared&&'error' in prepared)throw prepared.error
+   let result=prepared?prepared.value:deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
    // The first post-approval check can race Circle indexing. Fold one normal
    // status poll into this authenticated request. Never retry a confirmation.
    if(action==='deposit-status'&&b.afterApproval===true&&'id' in result&&result.id===b.id&&
@@ -157,6 +176,6 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    }
    if(action==='send-confirm')console.warn('[gateway] cash send response uncertain')
    return reject(503,'unavailable')
-  }
+  }finally{unlock?.(false)}
  }
 }

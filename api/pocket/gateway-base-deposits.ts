@@ -65,6 +65,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   if(!row)return
   check(row.source_chain==='arc'||row.source_chain==='base')
   let verified=false,arcHash:Hex|null=null
+  let pending
   try{
    if(row.fast_plan){
     check(row.source_chain==='base')
@@ -80,7 +81,9 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    }
    if(!verified&&(row.source_chain==='arc'||row.fast_plan)&&row.settlement_checks<=5){
     const seconds=[2,3,5,10,20][row.settlement_checks-1]
-    await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 second') WHERE id=$1 AND state='settling' AND settlement_checks=$2",[id,row.settlement_checks,seconds])
+    // Reuse the state only when this lease still owns the retry. On a race
+    // leave it undefined so status reloads the winning row.
+    pending=(await sql("UPDATE pocket_gateway_deposit_v1 SET due=now()+($3::integer * interval '1 second') WHERE id=$1 AND state='settling' AND settlement_checks=$2 RETURNING state",[id,row.settlement_checks,seconds]))[0]
    }
   }
   if(verified){
@@ -89,6 +92,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    if(credited&&d.query===defaults.query)d.notify(credited.owner,id)
    return credited
   }
+  return pending
  }
  async function recoverDeposit(row:{id:string;wallet_id:string;wallet:string;source_chain:'base'|'arc'}){
   check(validId(row.id)&&!!row.wallet_id&&isAddress(row.wallet)&&(row.source_chain==='base'||row.source_chain==='arc'))
@@ -119,7 +123,9 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   const results=await Promise.allSettled([...rows.map(r=>settle(r.id)),...recover.map(({id,wallet_id,wallet,source_chain})=>recoverDeposit({id,wallet_id,wallet,source_chain}))])
   if(results.some(r=>r.status==='rejected'))throw Error('Deposit reconciliation deferred')
  }
- async function handle(owner:string,b:Record<string,unknown>,chain:'base'|'arc'='base'){
+ async function handle(owner:string,b:Record<string,unknown>,chain:'base'|'arc'='base',profileGate?:Promise<boolean>){
+  // Only quote reads are eligible for overlap. Never enter another action speculatively.
+  if(profileGate)check(chain==='base'&&b?.action==='deposit-review'&&b.fast===true)
   if(owner&&b?.action==='deposit-active'&&Object.keys(b).length===1)return await current(owner)??{state:'idle'}
   check(owner&&b&&typeof b.userToken==='string'&&b.userToken.trim()&&b.userToken.length<=8000)
   const {action,userToken}=b
@@ -167,6 +173,8 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    const start=Date.now()
    if(fast)check(destination)
    const q=destination?await d.fastReview(input,destination.arc,destination.arcId,units):await d.quote(owner,units,userToken,{read},chain,fixed)
+   // No signable review can be created until the live profile and route checks pass.
+   if(profileGate)check(await profileGate)
    if(q.code)return {state:q.code}
    if(fixed)check(q.debit===units&&BigInt(q.credit)>0n&&BigInt(q.fee)>0n&&BigInt(q.credit)+BigInt(q.fee)===BigInt(units))
    // Preserve Circle's signing margin. Do not spend the review window generating the quote.
@@ -257,8 +265,8 @@ export function depositService(overrides:Partial<typeof defaults>={}){
     if(resume)await sql("UPDATE pocket_gateway_deposit_v1 SET state='settling',hash=$2,due=now(),settlement_checks=0 WHERE id=$1 AND state='approval'",[id,observedHash])
    }
   }
-  const credited=action==='deposit-status'&&(observedHash||row.state==='settling')?await settle(id,observedHash):undefined
-  const final=credited??(row.state==='completed'?row:await get())
+  const checked=action==='deposit-status'&&(observedHash||row.state==='settling')?await settle(id,observedHash):undefined
+  const final=checked??(row.state==='completed'?row:await get())
   if(final.state==='completed')return {id,state:'completed',receipt:{
    credit:final.credit,fee:final.fee,txHash:final.hash,chain:final.source_chain,...(final.fast_plan?{fast:true}:{})
   }}

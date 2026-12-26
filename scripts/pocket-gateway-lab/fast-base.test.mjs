@@ -157,6 +157,10 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  const review=()=>go('review',{credit:'1000000',fast:true})
  await assert.rejects(review())
  enabled=true
+ const gated={action:'deposit-review',credit:'1000000',fast:true,userToken:'secret'}
+ await assert.rejects(service.handle('me',gated,'base',Promise.resolve(false)))
+ await assert.rejects(service.handle('me',{...gated,action:'deposit-confirm'},'base',Promise.resolve(true)))
+ assert.equal((await db.query('SELECT id FROM pocket_gateway_deposit_v1')).rows.length,0)
  const small=(credit,extra={})=>go('review',{credit,fast:true,...extra})
  assert.equal((await small('999999')).state,'minimum')
  assert.equal((await small('953000',{maxBudget:'980000',conversionRef:'swap:fake'})).state,'minimum')
@@ -279,6 +283,38 @@ test('first post-approval poll reuses authentication only for a bounded status r
   assert.deepEqual(calls,Array(repeat?2:1).fill(['me','deposit-status','one','arc']))
   if(repeat)assert.equal(out.state,'completed')
  }
+})
+test('Base pricing overlaps profile, with no duplicate quote or unauthorized commit',async()=>{
+ const original=process.env
+ try{
+  process.env={...original,POCKET_GATEWAY_FAST_BASE:'true',POCKET_GATEWAY_ARC_DEPOSIT:'true'}
+  for(const mode of ['ok','mismatch','denied','route','disconnect','quote-error']){
+   let release,reads=0,writes=0,out
+   const profile=new Promise(resolve=>{release=resolve})
+   const handler=gatewayReviewHandler({
+    identity:async(req,start)=>{start('me');await profile;if(mode==='denied')throw Error();return {userId:mode==='mismatch'?'other':'me'}},
+    ready:()=>true,canDeposit:async()=>mode!=='route',
+    deposit:async(id,b,chain,gate)=>{
+     reads++
+     if(mode==='quote-error')throw Error()
+     if(await gate)writes++
+     else throw Error()
+     return {state:'review'}
+    }
+   })
+   const req={method:'POST',body:{action:'deposit-review',fast:true}}
+   const result=handler(req,{status(){return this},setHeader(){},json(x){out=x}})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(reads,mode==='route'?0:1)
+   assert.equal(writes,0)
+   assert.equal(out,undefined)
+   if(mode==='disconnect')req.aborted=true
+   release();await result
+   assert.equal(writes,mode==='ok'?1:0)
+   assert.equal(reads,mode==='route'?0:1)
+   assert.equal(out.ok,mode==='ok')
+  }
+ }finally{process.env=original}
 })
 test('Fast Base is independent of disabled legacy Base and requires Arc',async()=>{
  const original=process.env
