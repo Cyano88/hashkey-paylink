@@ -1010,7 +1010,9 @@ export default async function handler(req: Request, res: Response) {
         walletAddress,
         chain,
         idempotencyKey:paymentIdempotencyKey,
-        refId: `hashpaylink-${chain}`,
+        refId: purpose==='wallet-send'&&chain==='base'&&!quote.checkoutId&&quote.exemption==='none'
+          ? (await import('./pocket/direct-send-notice.js')).directSendRef(walletId,asset,recipient,quote.recipientUnits)
+          : `hashpaylink-${chain}`,
         callData: batchCallData,
       })
       return res.json({ ok: true, ...data, approval: { amount: formatUnits(BigInt(quote.recipientUnits), 6), total: formatUnits(BigInt(quote.totalUnits), 6), asset } })

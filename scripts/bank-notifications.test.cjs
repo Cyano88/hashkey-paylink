@@ -108,3 +108,21 @@ test('no registered device can retry later, unrelated owners receive nothing',as
  await e.add('a');assert.equal(await e.push(),true)
  assert.deepEqual(e.sends.map(x=>x.token[0]),['a'])
 })
+
+test('Base sender notification races with the scheduled scan without duplicate delivery',async()=>{
+ const e=env();await e.add('a')
+ const n={...notice,eventId:'pocket-payment:wallet-withdrawal:base:'+hash+':0x11:completed',title:'USDC sent'}
+ await Promise.all([e.push(e.one,n),e.push(e.two,n)])
+ await e.push(e.two,n)
+ assert.equal(e.sends.length,1)
+ await e.one.unregisterAllPocketPushDevices(owner)
+ await e.add('a')
+ await e.push(e.two,n)
+ assert.equal(e.sends.length,1)
+ const retry={...n,eventId:n.eventId.replace('0x11','0x12')}
+ e.fail.add('a'.repeat(30))
+ assert.equal(await e.push(e.one,retry),false)
+ e.fail.clear()
+ assert.equal(await e.push(e.two,retry),true)
+ assert.equal(e.sends.length,3)
+})

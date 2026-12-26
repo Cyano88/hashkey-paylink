@@ -1,3 +1,4 @@
+import {directSendNotice} from './direct-send-notice.js'
 import {toFunctionSelector} from 'viem'
 import {Connection,PublicKey} from '@solana/web3.js'
 import type {CircleLinkRecord} from '../privy-circle-link.js'
@@ -6,13 +7,19 @@ import {readRecoveryEvmRpc} from '../evm-read.js'
 import {solanaReadFetch} from '../solana-read.js'
 import {providerUsageFetch,withProviderFeature} from './provider-usage.js'
 import {evmActivity,solanaActivityRows} from './wallet-chain-activity.js'
-export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,d={read:readRecoveryEvmRpc,fetch:fetch}){
+export class NotifiedBeforeCompletion extends Error {}
+type DirectNotice=NonNullable<ReturnType<typeof directSendNotice>>
+export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,d={read:readRecoveryEvmRpc,fetch:fetch},notify?:(notice:DirectNotice)=>Promise<boolean>){
  if(event.walletId!==link.circleWalletId||event.blockchain!==link.circleBlockchain)throw Error('Wallet event ownership mismatch.')
  const signal=AbortSignal.timeout(10000)
  const response=await providerUsageFetch({feature:'wallet-activity',network:link.chain,operation:'transaction-read'},d.fetch)('https://api.circle.com/v1/w3s/transactions/'+event.transactionId,{headers:{Authorization:'Bearer '+process.env.CIRCLE_API_KEY},signal,redirect:'error'})
  if(!response.ok)throw Error('Wallet event lookup unavailable.')
  const tx=(await response.json()).data?.transaction
- if(!tx||tx.id!==event.transactionId||tx.walletId!==link.circleWalletId||tx.blockchain!==link.circleBlockchain||tx.state!=='COMPLETE')throw Error('Wallet event not complete.')
+ if(!tx||tx.id!==event.transactionId||tx.walletId!==link.circleWalletId||tx.blockchain!==link.circleBlockchain)throw Error('Wallet event not complete.')
+ const direct=notify&&!event.notified&&!event.inbound&&link.chain==='base'&&tx.operation==='CONTRACT_EXECUTION'&&
+  typeof tx.refId==='string'&&/^ps1-[a-f0-9]{32}$/.test(tx.refId)
+ const early=direct&&event.state==='CONFIRMED'&&tx.state==='CONFIRMED'
+ if(tx.state!=='COMPLETE'&&!early)throw Error('Wallet event not complete.')
  const hash=tx.txHash
  if(link.chain==='solana'){
   if(typeof hash!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(hash))throw Error('Invalid event signature.')
@@ -24,7 +31,7 @@ export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,
  }
  if(typeof hash!=='string'||!/^0x[0-9a-f]{64}$/i.test(hash))throw Error('Invalid event hash.')
  const rpc=(method:string,params:any[])=>withProviderFeature('wallet-activity',()=>d.read(link.chain as Exclude<CircleLinkRecord['chain'],'solana'>,method,params,signal))
- // Activity notification only: Circle COMPLETE plus a canonical mined receipt.
+ // An early sender notification cannot return rows to the settlement or activity feeds.
  // L1 finalization can lag Base activity by minutes. Recovery/settlement retain
  // their own stronger finality policies; this path never authorizes fulfillment.
  const receipt=await rpc('eth_getTransactionReceipt',[hash]) as any,head=await rpc('eth_getBlockByNumber',['latest',false]) as any
@@ -43,5 +50,11 @@ export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,
   }
  }
  const rows=await evmActivity(link.chain,link.circleWalletAddress,signal,d.read,{from:BigInt(receipt.blockNumber),to:BigInt(receipt.blockNumber)})
- return rows.filter(row=>row.txHash?.toLowerCase()===hash.toLowerCase())
+ const matched=rows.filter(row=>row.txHash?.toLowerCase()===hash.toLowerCase())
+ if(direct&&notify){
+  const notice=directSendNotice(matched,event.walletId,link.circleWalletAddress,tx.refId,Date.now())
+  if(notice&&await notify(notice).catch(()=>false)&&early)throw new NotifiedBeforeCompletion()
+ }
+ if(early)throw Error('Wallet event not complete.')
+ return matched
 }

@@ -3,11 +3,11 @@ import {circleNotificationKey} from './circle-notification-key.js'
 import {findPaymentCircleLinkByWallet} from '../privy-circle-link.js'
 import {mutateDurableJson,queryDurablePostgres,withDurableSessionLock,hasRenderDurableStore} from '../render-durable-store.js'
 import {persistObservedWalletActivity} from './activity-feed.js'
-import {verifyWalletEvent} from './wallet-event-proof.js'
+import {NotifiedBeforeCompletion,verifyWalletEvent} from './wallet-event-proof.js'
 import {queueWalletEventPushes} from './wallet-event-push.js'
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
 const chains=new Set(['BASE','ARB','ARC','SOL','ETH','MATIC','POLYGON'])
-export type WalletEvent={inbound?:boolean;walletId:string;transactionId:string;blockchain:string;receivedAt:number;nextAt:number;attempts:number;state?:'CONFIRMED'|'COMPLETE';done?:boolean}
+export type WalletEvent={notified?:boolean;inbound?:boolean;walletId:string;transactionId:string;blockchain:string;receivedAt:number;nextAt:number;attempts:number;state?:'CONFIRMED'|'COMPLETE';done?:boolean}
 const prefix='pocket:wallet-event:v1:'
 export function walletEventKey(e:Pick<WalletEvent,'walletId'|'transactionId'>){return prefix+createHash('sha256').update(e.walletId+':'+e.transactionId).digest('hex')}
 export function mergeWalletEvent(old:WalletEvent|null|undefined, event:WalletEvent):WalletEvent {
@@ -58,12 +58,21 @@ export async function drainWalletEvents(){
    try{
     const link=await findPaymentCircleLinkByWallet(event.walletId)
     if(!link||link.circleBlockchain!==event.blockchain)throw Error('Wallet link unavailable.')
-    const rows=await verifyWalletEvent(event,link)
+    const rows=await verifyWalletEvent(event,link,undefined,async notice=>{
+     const {sendPocketPush}=await import('./push-devices.js')
+     return sendPocketPush(link.privyUserId,notice.eventId,notice)
+    })
     await persistObservedWalletActivity(link.privyUserId,rows)
     await queueWalletEventPushes(link.privyUserId,rows)
     await mutateDurableJson<WalletEvent>(key,old=>({...old!,done:true}))
     console.info('[wallet-events]',JSON.stringify({network:link.chain,result:rows.length?'verified':'no-supported-transfer',rows:rows.length}))
-   }catch{
+   }catch(error){
+    if(error instanceof NotifiedBeforeCompletion){
+     // Keep the durable job open. A concurrent COMPLETE callback must still win.
+     await mutateDurableJson<WalletEvent>(key,old=>old?.done||old?.state==='COMPLETE'?old:{...old!,notified:true,nextAt:Date.now()+30000})
+     console.info('[wallet-events] verified sender notified; completion pending')
+     continue
+    }
     await mutateDurableJson<WalletEvent>(key,old=>old?.done||(old?.state==='COMPLETE'&&event.state!=='COMPLETE')?old:({...old!,attempts:(old?.attempts||0)+1,nextAt:Date.now()+Math.min(3600000,30000*2**Math.min(old?.attempts||0,7))}))
     console.warn('[wallet-events] verification pending')
    }
