@@ -100,7 +100,18 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    }
    if(!deposit&&b.destinationChain==='arc'&&!arcEnabled())return reject(503,'unavailable')
    const checkedAt=Date.now()
-   const result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
+   let result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
+   // The first post-approval check can race Circle indexing. Fold one normal
+   // status poll into this authenticated request. Never retry a confirmation.
+   if(action==='deposit-status'&&b.afterApproval===true&&'id' in result&&result.id===b.id&&
+      (result.state==='approval'||result.state==='settling')&&!('unsigned' in result)&&
+      Date.now()-requestStart<5000&&!req.aborted&&!res.destroyed){
+    await new Promise(resolve=>setTimeout(resolve,result.state==='settling'?2100:1000))
+    if(!req.aborted&&!res.destroyed){
+     const status={action:'deposit-status',id:b.id,userToken:b.userToken}
+     result=await d.deposit(owner,status,arc?'arc':'base')
+    }
+   }
    if(deposit&&Date.now()-requestStart>=1000){
     console.info('[gateway] slow deposit',action,arc?'arc':'base','authMs',authenticatedAt-requestStart,'routeMs',checkedAt-authenticatedAt,'operationMs',Date.now()-checkedAt)
    }

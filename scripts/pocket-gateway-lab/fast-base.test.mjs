@@ -174,6 +174,26 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  assert.equal(calls,2)
 })
 
+test('first post-approval poll reuses authentication only for a bounded status read',async()=>{
+ for(const state of ['approval','settling','completed','cancelled','unsigned','normal']){
+  const calls=[]
+  let auth=0,out
+  const handler=gatewayReviewHandler({
+   identity:async()=>{auth++;return {userId:'me'}},
+   deposit:async(owner,b,chain)=>{
+    calls.push([owner,b.action,b.id,chain])
+    if(state==='unsigned')return {id:'one',state:'approval',unsigned:{}}
+    return {id:'one',state:calls.length===2?'completed':state==='normal'?'approval':state}
+   }
+  })
+  await handler({method:'POST',body:{action:'arc-deposit-status',id:'one',afterApproval:state!=='normal'}},
+   {setHeader(){},status(){return this},json(v){out=v}})
+  const repeat=['approval','settling'].includes(state)
+  assert.equal(auth,1)
+  assert.deepEqual(calls,Array(repeat?2:1).fill(['me','deposit-status','one','arc']))
+  if(repeat)assert.equal(out.state,'completed')
+ }
+})
 test('Fast Base is independent of disabled legacy Base and requires Arc',async()=>{
  const original=process.env
  try{
