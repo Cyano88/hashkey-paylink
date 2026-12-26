@@ -90,21 +90,33 @@ export function directBankGateway(owner,id,domain,deps){
     proof.bankRevision===orderRevision(owner,id,execution,order,recipient,wallet(order.refund_address),proof.units,deadline))
    const detail=await readProviderDetail(order.paycrest_order_id)
    if(detail?.id!==order.paycrest_order_id)return null
-   if(detail.status!=='settled'){
-    // Scheduling hint only. No chain reads or completion based on deposit events.
-    if(Array.isArray(detail.transactionLogs)&&detail.transactionLogs.some(event=>
-     event?.status==='crypto_deposited'&&typeof event.tx_hash==='string'&&/^0x[0-9a-f]{64}$/i.test(event.tx_hash)
-    ))onDeposit?.()
-    return null
-   }
-   // Use only a unique deposit from this settled provider order as a lookup hint.
+   // A deposit event selects the receipt to verify. It is never proof of delivery.
+
    const deposits=Array.isArray(detail.transactionLogs)
     ?detail.transactionLogs.filter(event=>event?.status==='crypto_deposited'):[]
    const hint=deposits.length===1?deposits[0].tx_hash:undefined
+   if(order.gateway_handoff_tx){
+    if(['refunded','refunding'].includes(detail.status))return {state:'verify-refund'}
+    if(['expired','failed','cancelled','canceled','rejected','reverted'].includes(detail.status))return {state:'needs-review'}
+   }
+   if(detail.status!=='settled'){
+    if(!['initiated','created','pending','processing','deposited','fulfilling','fulfilled','validated','settling'].includes(detail.status)||
+       typeof hint!=='string'||!/^0x[0-9a-f]{64}$/i.test(hint))return null
+    onDeposit?.()
+    const hash=hint.toLowerCase()
+    check(!order.funding_tx_hash||order.funding_tx_hash===hash)
+    check(!order.gateway_handoff_tx||order.gateway_handoff_tx===hash)
+    if(!order.gateway_handoff_tx){
+     const observed=await observedBankMint(proof,gateway.clients.base,hash)
+     if(observed.tx!==hash)return null
+    }
+    return {state:'handed-off',tx:hash}
+   }
    const {tx}=await observedBankMint(proof,gateway.clients.base,hint)
    if(!tx)return null
+   check(!order.gateway_handoff_tx||order.gateway_handoff_tx===tx)
    check(!order.funding_tx_hash||order.funding_tx_hash===tx)
-   return {tx,detail,afterSettlement:()=>gateway.journal.bankDelivered(owner,payment,proof.hash,proof.bankRevision,tx)}
+   return {state:'settled',tx,detail,afterSettlement:()=>gateway.journal.bankDelivered(owner,payment,proof.hash,proof.bankRevision,tx)}
   },
   async status(){
    const row=await gateway.journal.lookup(owner,payment)

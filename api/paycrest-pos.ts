@@ -38,6 +38,7 @@ export type PaycrestOrderRecord = {
   payer_name?: string
   source?: 'ngpos' | 'bank-receive' | 'bank-withdraw' | 'bank-send' | 'hosted-checkout'
   tx_hash?: string
+  gateway_handoff_tx?: string // Verified deposit. Does not imply bank settlement or finality.
   funding_tx_hash?: string // Canonically verified customer funding; provider updates cannot replace it.
   provider_tx_hash?: string
   status: string
@@ -678,6 +679,20 @@ export async function readPaycrestOrderSnapshot(providerOrderId:string):Promise<
   const data=await paycrestFetch<any>('/v2/sender/orders/'+encodeURIComponent(providerOrderId),{method:'GET',signal:AbortSignal.timeout(8000)})
   if(data?.id!==providerOrderId)throw new Error('Payout reference did not match.')
   return data
+}
+
+// Record a verified Gateway deposit for Activity without completing the payout.
+export async function recordGatewayBankHandoff(id:string,providerId:string,tx:string) {
+  const order=await getPaycrestPosOrder(id)
+  if(!order||order.source!=='bank-withdraw'||order.intent_id!==id||order.paycrest_order_id!==providerId||
+     !/^0x[a-f0-9]{64}$/.test(tx)||[order.gateway_handoff_tx,order.funding_tx_hash].some(hash=>hash&&hash!==tx))
+    throw Error('Bank deposit mismatch')
+  const active=['initiated','created','pending','processing','deposited','fulfilling','fulfilled','validated','settling']
+  if(!active.includes(order.status))return false
+  if(order.gateway_handoff_tx===tx&&order.tx_hash===tx)return true
+  const status=['initiated','created','pending','processing'].includes(order.status)?'deposited':order.status
+  const saved=await persistPaycrestOrder({...order,status,tx_hash:tx,gateway_handoff_tx:tx,updated_at:new Date().toISOString()})
+  return saved.paycrest_order_id===providerId&&saved.gateway_handoff_tx===tx&&saved.tx_hash===tx&&active.includes(saved.status)
 }
 
 // Persist provider settlement for Activity. Gateway finality separately owns funding_tx_hash.

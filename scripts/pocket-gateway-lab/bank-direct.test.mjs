@@ -163,9 +163,28 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  }
  assert.equal(hints,0)
  detail={id:'p',status:'pending',transactionLogs:[{status:'crypto_deposited',tx_hash:hash}]}
+ assert.equal(reads,0)
+ head=111n
  assert.equal(await quick.paidBeforeFinality(hint),null)
  assert.equal(hints,1)
- assert.equal(reads,0)
+ head=112n
+ mintLogs=[log]
+ await assert.rejects(quick.paidBeforeFinality())
+ mintLogs=[mint,log]
+ assert.deepEqual(await quick.paidBeforeFinality(),{state:'handed-off',tx:hash})
+ assert.equal(await journal.bankUsed('u'),true)
+ assert.equal((await svc.status()).state,'checking')
+ const afterRead=reads
+ state.order.gateway_handoff_tx=hash
+ assert.deepEqual(await quick.paidBeforeFinality(),{state:'handed-off',tx:hash})
+ assert.equal(reads,afterRead)
+ for(const status of ['refunded','refunding','expired','failed','cancelled','unknown']){
+  detail.status=status
+  const expected=status==='unknown'?null:{state:status.startsWith('refund')?'verify-refund':'needs-review'}
+  assert.deepEqual(await quick.paidBeforeFinality(),expected)
+ }
+ delete state.order.gateway_handoff_tx
+ assert.equal(posts,1)
  detail={id:'other',status:'settled'}
  assert.equal(await quick.paidBeforeFinality(),null)
  detail={id:'p',status:'settled'}

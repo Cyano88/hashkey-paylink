@@ -26,7 +26,9 @@ export function withBankFundingSource<T extends object>(owner:string, rows:T[], 
        !('bankOrderId' in row) || typeof row.bankOrderId!=='string' ||
        direct.get(row.providerReference)?.providerReference!==row.bankOrderId)return row
     const paid='bankSettlementStatus' in row&&row.bankSettlementStatus==='settled'
-    const amounts=paid&&'amount' in row?bankCashAmounts(direct.get(row.providerReference)!,row.amount):{}
+    const deposited='bankSettlementStatus' in row&&['deposited','fulfilling','fulfilled','validated','settling'].includes(String(row.bankSettlementStatus))&&
+      'handoffVerified' in row&&row.handoffVerified===true
+    const amounts=(paid||deposited)&&'amount' in row?bankCashAmounts(direct.get(row.providerReference)!,row.amount):{}
     const intent=direct.get(row.providerReference)!
     // Refreshing a provider snapshot must not make an old payment a new alert.
     const returned='bankSettlementStatus' in row&&['refunded','reversed'].includes(String(row.bankSettlementStatus))&&

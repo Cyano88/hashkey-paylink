@@ -10,13 +10,20 @@ export function mergePaycrestOrder(current: PaycrestOrderRecord | undefined, inc
  const held=current.source==='bank-send'&&current.status_detail==='under_review'&&!['settled','refunded'].includes(old)
  const holdRegression=held&&['expired','cancelled','canceled','failed','initiated','created'].includes(next)
  const lateHold=current.source==='bank-send'&&incoming.status_detail==='under_review'&&next==='pending'&&['expired','cancelled','canceled','failed'].includes(old)
- const preserve=stale||(regresses&&!lateHold)||terminalRegression||holdRegression
+ // A delayed deposit write must not roll back a newer provider decision.
+ const lateDeposit=incoming.gateway_handoff_tx&&['expired','failed','cancelled','canceled','rejected','reverted','refunding'].includes(old)&&
+  ['deposited','fulfilling','fulfilled','validated','settling'].includes(next)
+ const preserve=lateDeposit||stale||(regresses&&!lateHold)||terminalRegression||holdRegression
  const merged=preserve?{...incoming,...current}:{...current,...incoming}
  for(const key of ['tx_hash','payer_email','payer_wallet','provider_amount_paid','provider_amount_returned','provider_percent_settled'] as const){
   if(!merged[key])merged[key]=current[key]||incoming[key]
  }
  if(current.funding_tx_hash && incoming.funding_tx_hash && current.funding_tx_hash.toLowerCase()!==incoming.funding_tx_hash.toLowerCase())throw new Error('Verified funding transaction cannot be replaced.')
+ if(current.gateway_handoff_tx&&incoming.gateway_handoff_tx&&current.gateway_handoff_tx!==incoming.gateway_handoff_tx)throw Error('Bank deposit changed.')
+ const handoff=current.gateway_handoff_tx||incoming.gateway_handoff_tx
  const funding=current.funding_tx_hash||incoming.funding_tx_hash
+ if(handoff&&funding&&handoff!==funding)throw Error('Bank deposit and funding disagree.')
+ if(handoff)merged.gateway_handoff_tx=handoff
  if(funding){merged.funding_tx_hash=funding;merged.tx_hash=funding}
  if(merged.source==='bank-send'){
   if(['settled','refunded'].includes(merged.status.toLowerCase()))merged.status_detail=undefined

@@ -10,7 +10,7 @@ import {readCircleLink} from '../privy-circle-link.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 import {readCircleUserWallet} from '../circle-solana-email.js'
 import {reservePocketBankAllowance} from './transfer-allowance.js'
-import {getPaycrestPosOrder,readPaycrestOrderSnapshot,recordGatewayBankSettlement,markPaycrestPosPayment} from '../paycrest-pos.js'
+import {getPaycrestPosOrder,readPaycrestOrderSnapshot,recordGatewayBankHandoff,recordGatewayBankSettlement,markPaycrestPosPayment} from '../paycrest-pos.js'
 import {paymentExecutionRepository as executions} from './payment-execution-intents.js'
 import {bankGatewayRuntime} from './gateway-review.js'
 
@@ -117,16 +117,23 @@ export async function closeDeliveredBank(repository,execution,tx){
  check(e.state==='completed')
  return e
 }
+function bankReceipt(id,original,order,txHash){
+  return {eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
+   ...bankCashAmounts(original,order.amount_usdc),
+   txHash,amount:order.amount_usdc,fiatCurrency:order.fiat_currency,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
+   accountName:order.bank_account_name,providerReference:id,ts:original.createdAt}
+}
+function sentReceipt(id,execution,order,txHash){
+ check(/^0x[a-f0-9]{64}$/.test(txHash)&&(!execution.transactionHash||execution.transactionHash===txHash))
+ return {state:'checking',depositObserved:true,handoffVerified:true,receipt:bankReceipt(id,execution,order,txHash)}
+}
 async function paidReceipt(id,execution,order,txHash){
  const original=execution
  if(execution.state!=='completed'){
   // A failed write leaves the execution in the existing retry queue. Never resend funds.
   execution=await closeDeliveredBank(executions,execution,txHash).catch(()=>console.warn('[gateway] bank ledger update deferred'))
  }
-  const receipt={eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
-   ...bankCashAmounts(original,order.amount_usdc),
-   txHash,amount:order.amount_usdc,fiatCurrency:order.fiat_currency,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
-   accountName:order.bank_account_name,providerReference:id,ts:original.createdAt}
+  const receipt=bankReceipt(id,original,order,txHash)
   // Settlement is durable. A notification outage must never delay a receipt or retry a payout.
   if(execution?.state==='completed'&&execution.transactionHash===txHash&&execution.providerReference===receipt.bankOrderId){
    void notifyDeliveredBank(execution,receipt).catch(()=>console.warn('[gateway] bank push deferred'))
@@ -169,6 +176,12 @@ async function readStatus(owner,id){
   let depositObserved=false
   const paid=await svc.paidBeforeFinality(()=>{depositObserved=true})
   if(!paid)return depositObserved?{state:'checking',depositObserved:true}:{state:'checking'}
+  if(paid.state==='verify-refund'||paid.state==='needs-review')return {state:paid.state}
+  if(paid.state==='handed-off'){
+   if(!await recordGatewayBankHandoff(id,order.paycrest_order_id,paid.tx))return {state:'checking'}
+   return sentReceipt(id,execution,order,paid.tx)
+  }
+  check(paid.state==='settled')
   await recordGatewayBankSettlement(id,paid.detail,paid.tx)
   await paid.afterSettlement()
   return paidReceipt(id,execution,order,paid.tx)
@@ -183,6 +196,9 @@ async function readStatus(owner,id){
  let e=execution
  const update=async(state,extra={})=>{e=await executions.update({ownerId:owner,intentId:e.id,expectedState:e.state,state,...extra})}
  if(e.state==='authorized'&&(r.mintHash||order.funding_tx_hash))await update('submitted',{transactionHash:r.mintHash||order.funding_tx_hash})
+ if(result.state==='awaiting-provider'&&result.mintHash&&['pending','created','initiated','processing','deposited','fulfilling','fulfilled','validated','settling'].includes(current.status)){
+  return sentReceipt(id,e,order,result.mintHash)
+ }
  if(result.state==='settled'&&['submitted','completed'].includes(e.state)){
   await recordGatewayBankSettlement(id,current,e.transactionHash)
   if(e.state==='submitted')await update('completed')
