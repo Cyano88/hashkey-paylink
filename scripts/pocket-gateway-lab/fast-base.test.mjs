@@ -214,6 +214,21 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  await Promise.all([confirm(),confirm()])
  assert.equal(calls,1)
  assert.equal((await status()).unsigned.fast,true)
+ await db.query("UPDATE pocket_gateway_deposit_v1 SET expires=now()-interval '3 minutes',fast_plan=jsonb_set(fast_plan,'{expiry}',to_jsonb($2::bigint)) WHERE id=$1",[id,Date.now()-120000])
+ const readOld=records=>depositService({...deps,discover:async(c,w,r)=>{
+  assert.deepEqual([c,w,r],['base','base1','gateway:'+id])
+  if(records==='offline')throw Error('offline')
+  return records
+ }}).handle('me',{action:'deposit-status',userToken:'secret',id})
+ await assert.rejects(readOld('offline'),/offline/)
+ for(const rows of [null,[{state:'SENT'}],[{state:'INITIATED'}]])assert.equal((await readOld(rows)).state,'approval')
+ observed={status:'pending'}
+ assert.equal((await readOld([])).state,'approval')
+ observed={status:'awaiting_approval'}
+ assert.equal((await readOld([])).state,'expired')
+ assert.equal((await service.handle('me',{action:'deposit-active'})).state,'idle')
+ id=(await review()).id
+ await confirm()
  observed={status:'failed',notSubmitted:true,approvalOutcome:'cancelled'}
  assert.equal((await status()).state,'cancelled')
  id=(await review()).id
@@ -239,9 +254,37 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  assert.equal(proofs,2)
  assert.equal((await service.cashHistory('me')).length,1)
  assert.equal((await service.cashHistory('other')).length,0)
- assert.equal(calls,2)
+ assert.equal(calls,3) // expired, cancelled, completed; one challenge per top-up
 })
 
+test('Circle recovery releases only terminal transactions matching the challenge and deposit',async t=>{
+ const {readCircleEvmChallenge}=await import('../../api/circle-solana-email.ts')
+ const original=process.env.CIRCLE_API_KEY
+ process.env.CIRCLE_API_KEY='fixture'
+ t.after(()=>{if(original===undefined)delete process.env.CIRCLE_API_KEY;else process.env.CIRCLE_API_KEY=original})
+ const input={...params,depositCheck:true,depositRef:'gateway:fixture',challengeId:'challenge'}
+ let challenge={id:'challenge',status:'EXPIRED',correlationIds:['tx']}
+ const valid={id:'tx',walletId:params.walletId,blockchain:'BASE',operation:'CONTRACT_EXECUTION',refId:input.depositRef,state:'CANCELLED'}
+ let transaction=valid
+ t.mock.method(globalThis,'fetch',async url=>{
+  const path=new URL(url).pathname
+  const data=path.endsWith('/wallets/base1')?{wallet:{id:'base1',address:wallet,blockchain:'BASE',accountType:'SCA'}}:
+   path.endsWith('/challenges/challenge')?{challenge}:path.endsWith('/transactions/tx')?{transaction}:assert.fail('Unexpected endpoint')
+  return Response.json({data})
+ })
+ const inspect=()=>readCircleEvmChallenge(input)
+ assert.equal((await inspect()).approvalOutcome,'expired')
+ for(const diff of [{id:'other'},{walletId:'other'},{refId:'other'},{state:'SENT'},{sourceAddress:arc},{txHash:hash}]){
+  transaction={...valid,...diff}
+  assert.notEqual((await inspect()).notSubmitted,true)
+ }
+ challenge={id:'other',status:'PENDING'}
+ assert.equal((await inspect()).status,'pending')
+ challenge={id:'challenge',status:'PENDING'}
+ assert.equal((await inspect()).status,'awaiting_approval')
+ challenge.correlationIds=['tx','extra']
+ assert.equal((await inspect()).status,'pending')
+})
 test('route reads overlap profile but never issue a deposit before both gates pass',async()=>{
  for(const mode of ['ok','invalid','mismatch','route-error','wrong-wallet']){
   let release,checks=0,issued=0,out

@@ -23,7 +23,7 @@ const defaults={
  query:queryDurablePostgres,read:readCircleLink,quote:directDepositReview,authorize:consumePocketPaymentApproval,
  create:async(p:Wallet&{idempotencyKey:string;refId:string;callData:string})=>
   (await import('../circle-solana-email.js')).createCircleGasStationEvmChallenge(p),
- inspect:async(p:Wallet&{challengeId:string})=>(await import('../circle-solana-email.js')).readCircleEvmChallenge({...p,depositCheck:true}),
+ inspect:async(p:Wallet&{challengeId:string;depositRef:string})=>(await import('../circle-solana-email.js')).readCircleEvmChallenge({...p,depositCheck:true}),
  verify:async(p:Parameters<typeof verifyBaseDeposit>[0])=>{
   const url=p.chain==='arc'?process.env.PRIVATE_RPC_URL_ARC_MAINNET?.trim()||'https://rpc.mainnet.arc.io':process.env.PRIVATE_RPC_URL?.trim()
   if(!url?.startsWith('https://'))throw Error('Base RPC unavailable')
@@ -111,8 +111,8 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    const [saved]=await sql(`UPDATE pocket_gateway_deposit_v1 SET state='settling',hash=$2,due=now(),settlement_checks=0
     WHERE id=$1 AND state IN ('creating','approval') AND hash IS NULL RETURNING id`,[row.id,tx.txHash.toLowerCase()])
    if(saved)await settle(row.id)
-  }else if(tx.state==='FAILED'&&(tx.txHash==null||tx.txHash==='')&&typeof tx.id==='string'&&tx.id){
-   await sql("UPDATE pocket_gateway_deposit_v1 SET state='failed',active_owner=NULL,active_wallet=NULL,due=NULL WHERE id=$1 AND state IN ('creating','approval') AND hash IS NULL",[row.id])
+  }else if(['FAILED','DENIED','CANCELLED'].includes(String(tx.state))&&(tx.txHash==null||tx.txHash==='')&&typeof tx.id==='string'&&tx.id){
+   await sql("UPDATE pocket_gateway_deposit_v1 SET state=$2,active_owner=NULL,active_wallet=NULL,due=NULL WHERE id=$1 AND state IN ('creating','approval') AND hash IS NULL",[row.id,tx.state==='CANCELLED'?'cancelled':'failed'])
   }
  }
  async function drain(){
@@ -253,7 +253,22 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   let observedHash:string|undefined
   const resume=action==='deposit-confirm'&&b.resume===true
   if((action==='deposit-status'||resume)&&row.state==='approval'){
-   const observed=await d.inspect({...input,challengeId:row.challenge})
+   const depositRef='gateway:'+id
+   const observed=await d.inspect({...input,challengeId:row.challenge,depositRef})
+   // The signing window can outlive the fast burn quote. Require an unsigned
+   // Circle challenge AND a successful empty lookup for this exact reference.
+   // Never infer non-submission from age, dismissal or a failed provider read.
+   if(observed.status==='awaiting_approval'&&chain==='base'&&row.fast_plan&&
+      Number.isSafeInteger(row.fast_plan.expiry)&&row.fast_plan.expiry>0&&row.fast_plan.expiry+30000<Date.now()){
+    const records=await d.discover(chain,input.walletId,depositRef)
+    if(Array.isArray(records)&&records.length===0){
+     await sql(`UPDATE pocket_gateway_deposit_v1 SET state='expired',active_owner=NULL,active_wallet=NULL,due=NULL
+      WHERE id=$1 AND owner=$2 AND wallet_id=$3 AND challenge=$4 AND state='approval' AND hash IS NULL
+      AND expires<clock_timestamp()`,[id,owner,input.walletId,row.challenge])
+    }
+    const latest=await get()
+    if(latest.state==='expired')return {id,state:'expired'}
+   }
    if(observed.status==='awaiting_approval'&&((chain==='arc'&&row.fixed_debit)||(row.fast_plan&&row.fast_plan.expiry>Date.now()+15000&&d.fastEnabled()))){
     const latest=await get()
     if(latest.state==='approval'&&latest.challenge===row.challenge){

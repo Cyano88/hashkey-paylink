@@ -1467,7 +1467,7 @@ export async function findGatewayDepositTransactions(chain:'base'|'arc',walletId
  return result.transactions
 }
 
-export async function readCircleEvmChallenge(input: { stockCheck?: boolean; depositCheck?: boolean; chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
+export async function readCircleEvmChallenge(input: { stockCheck?: boolean; depositCheck?: boolean; depositRef?: string; chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
   // For an existing deposit the challenge ID came from the owner's stored row.
   // Both reads use the user's Circle token. Check ownership before using the result.
   const readWallet = async () => {
@@ -1481,8 +1481,11 @@ export async function readCircleEvmChallenge(input: { stockCheck?: boolean; depo
   const challenge = response.challenge
   if (!challenge) return { status: 'pending' as const }
   const ids = challenge.correlationIds
+  if(input.depositCheck&&((challenge.id!=null&&challenge.id!==input.challengeId)||
+    (ids!=null&&(!Array.isArray(ids)||ids.length>1||(ids.length===1&&(typeof ids[0]!=='string'||!ids[0]))))))return {status:'pending' as const}
   const transactionId = Array.isArray(ids) && typeof ids[0] === 'string' ? ids[0] : ''
   if (!transactionId) {
+    if(input.depositCheck&&challenge.id!==input.challengeId)return {status:'pending' as const}
     const state = String(challenge.status ?? challenge.state ?? '').toUpperCase()
     if (['FAILED', 'EXPIRED', 'CANCELLED', 'CANCELED'].includes(state)) return { status: 'failed' as const, notSubmitted: true, approvalOutcome: ['CANCELLED', 'CANCELED'].includes(state) ? 'cancelled' as const : state === 'EXPIRED' ? 'expired' as const : 'rejected' as const }
     return { status: state === 'PENDING' ? 'awaiting_approval' as const : 'pending' as const }
@@ -1490,6 +1493,14 @@ export async function readCircleEvmChallenge(input: { stockCheck?: boolean; depo
   const data = await circleJson<{ transaction?: Record<string, unknown> }>('/v1/w3s/transactions/' + encodeURIComponent(transactionId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
   const tx = data.transaction
   if (!tx || tx.walletId !== input.walletId || tx.blockchain !== EVM_CHAINS[input.chain].blockchain) return { status: 'pending' as const }
+  // A cancelled challenge can still have a correlated transaction. Its
+  // terminal state must match this deposit before releasing the reservation.
+  if(input.depositCheck&&challenge.id===input.challengeId&&tx.id===transactionId&&(tx.txHash==null||tx.txHash==='')&&
+     tx.operation==='CONTRACT_EXECUTION'&&tx.refId===input.depositRef&&!!input.depositRef&&
+     (!tx.sourceAddress||String(tx.sourceAddress).toLowerCase()===input.walletAddress.toLowerCase())&&
+     ['FAILED','DENIED','CANCELLED'].includes(String(tx.state))){
+    return {status:'failed' as const,notSubmitted:true as const,approvalOutcome:challenge.status==='EXPIRED'?'expired' as const:tx.state==='CANCELLED'?'cancelled' as const:'rejected' as const}
+  }
   if(input.stockCheck&&input.chain==='base'&&Array.isArray(ids)&&ids.length===1&&tx.id===transactionId&&
      (!challenge.id||challenge.id===input.challengeId)&&(tx.txHash==null||tx.txHash==='')&&String(tx.state??tx.status).toUpperCase()==='FAILED'){
     return {status:'failed' as const,stockFailure:true as const}
