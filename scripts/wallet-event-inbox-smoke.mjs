@@ -60,7 +60,7 @@ assert.equal(alerts[0].eventId,'pocket-payment:wallet-withdrawal:base:'+hash+':0
 assert.equal(alerts[0].body,'USDC 1 sent on Base.')
 for(const e of [{...waiting,inbound:true},{...waiting,notified:true}])await assert.rejects(verifyWalletEvent(e,link,sendDeps,notify),/not complete/)
 for(const logs of [[fee],[log],[{...outbound,topics:[log.topics[0],topic(address),topic('0x'+'4'.repeat(40))]}]]){
- matchedLogs=logs;await assert.rejects(verifyWalletEvent(waiting,link,sendDeps,notify),/not complete/)
+ matchedLogs=logs;await assert.rejects(verifyWalletEvent(waiting,link,sendDeps,notify),/Direct send proof mismatch/)
 }
 matchedLogs=[outbound];changed=true
 await assert.rejects(verifyWalletEvent(waiting,link,sendDeps,notify),/changed/)
@@ -71,3 +71,28 @@ circle={...circle,state:'COMPLETE',refId}
 assert.equal((await verifyWalletEvent({...complete,notified:true},link,sendDeps,notify)).length,1)
 assert.equal(alerts.length,1)
 console.log('PASS only the verified sender principal gets an early alert; final processing remains separate')
+
+const callback={notificationType:'transactions.outbound',notification:{...payload.notification,state:'CONFIRMED',txHash:hash,refId}}
+store.clear()
+assert.equal(await send(callback,true),401)
+assert.equal(store.size,0)
+assert.equal(await send(callback),200)
+const signedEvent=[...store.values()][0]
+assert.deepEqual(signedEvent.signedSend,{hash,reference:refId})
+const offlineLookup={...sendDeps,fetch:async()=>{throw Error('Circle unavailable')}}
+await assert.rejects(verifyWalletEvent(signedEvent,link,offlineLookup,notify),NotifiedBeforeCompletion)
+assert.equal(alerts.length,2)
+await assert.rejects(verifyWalletEvent({...signedEvent,notified:true},link,offlineLookup,notify),/Circle unavailable/)
+await assert.rejects(verifyWalletEvent({...signedEvent,attempts:1},link,offlineLookup,notify),/Circle unavailable/)
+await assert.rejects(verifyWalletEvent(signedEvent,link,offlineLookup,async()=>false),/Sender push deferred/)
+const completed=mergeWalletEvent(signedEvent,complete)
+assert.equal((await verifyWalletEvent({...completed,notified:true},link,sendDeps,notify)).length,1)
+assert.equal(alerts.length,2)
+for(const invalid of [{...callback,notificationType:'transactions.inbound'},...[
+ {state:'COMPLETE'},{refId:'unrelated'},{txHash:'0x0'},{blockchain:'SOL'}
+].map(change=>({...callback,notification:{...callback.notification,...change}}))]){
+ store.clear()
+ assert.equal(await send(invalid),200)
+ assert.equal([...store.values()][0].signedSend,undefined)
+}
+console.log('PASS signed callback can notify with Circle lookup offline, never completes settlement or bypasses retry checks')

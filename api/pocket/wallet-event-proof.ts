@@ -12,11 +12,18 @@ type DirectNotice=NonNullable<ReturnType<typeof directSendNotice>>
 export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,d={read:readRecoveryEvmRpc,fetch:fetch},notify?:(notice:DirectNotice)=>Promise<boolean>){
  if(event.walletId!==link.circleWalletId||event.blockchain!==link.circleBlockchain)throw Error('Wallet event ownership mismatch.')
  const signal=AbortSignal.timeout(10000)
- const response=await providerUsageFetch({feature:'wallet-activity',network:link.chain,operation:'transaction-read'},d.fetch)('https://api.circle.com/v1/w3s/transactions/'+event.transactionId,{headers:{Authorization:'Bearer '+process.env.CIRCLE_API_KEY},signal,redirect:'error'})
- if(!response.ok)throw Error('Wallet event lookup unavailable.')
- const tx=(await response.json()).data?.transaction
- if(!tx||tx.id!==event.transactionId||tx.walletId!==link.circleWalletId||tx.blockchain!==link.circleBlockchain)throw Error('Wallet event not complete.')
- const direct=notify&&!event.notified&&!event.inbound&&link.chain==='base'&&tx.operation==='CONTRACT_EXECUTION'&&
+ // A signed callback can notify once, but it can never finalize the durable job.
+ // Subsequent attempts always check Circle, even if the COMPLETE webhook was lost.
+ const signed=event.attempts===0&&event.state==='CONFIRMED'&&link.chain==='base'&&!event.inbound&&!event.notified&&notify?event.signedSend:undefined
+ const lookup=async()=>{
+  const response=await providerUsageFetch({feature:'wallet-activity',network:link.chain,operation:'transaction-read'},d.fetch)('https://api.circle.com/v1/w3s/transactions/'+event.transactionId,{headers:{Authorization:'Bearer '+process.env.CIRCLE_API_KEY},signal,redirect:'error'})
+  if(!response.ok)throw Error('Wallet event lookup unavailable.')
+  const tx=(await response.json()).data?.transaction
+  if(!tx||tx.id!==event.transactionId||tx.walletId!==link.circleWalletId||tx.blockchain!==link.circleBlockchain)throw Error('Wallet event not complete.')
+  return tx
+ }
+ const tx=signed?{state:'CONFIRMED',txHash:signed.hash,refId:signed.reference}:await lookup()
+ const direct=notify&&!event.notified&&!event.inbound&&link.chain==='base'&&(signed||tx.operation==='CONTRACT_EXECUTION')&&
   typeof tx.refId==='string'&&/^ps1-[a-f0-9]{32}$/.test(tx.refId)
  const early=direct&&event.state==='CONFIRMED'&&tx.state==='CONFIRMED'
  if(tx.state!=='COMPLETE'&&!early)throw Error('Wallet event not complete.')
@@ -53,7 +60,12 @@ export async function verifyWalletEvent(event:WalletEvent,link:CircleLinkRecord,
  const matched=rows.filter(row=>row.txHash?.toLowerCase()===hash.toLowerCase())
  if(direct&&notify){
   const notice=directSendNotice(matched,event.walletId,link.circleWalletAddress,tx.refId,Date.now())
-  if(notice&&await notify(notice).catch(()=>false)&&early)throw new NotifiedBeforeCompletion()
+  if(early&&!notice)throw Error('Direct send proof mismatch.')
+  if(notice){
+   const sent=await notify(notice).catch(()=>false)
+   if(early&&sent)throw new NotifiedBeforeCompletion()
+   if(early)throw Error('Sender push deferred.')
+  }
  }
  if(early)throw Error('Wallet event not complete.')
  return matched
