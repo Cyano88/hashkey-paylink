@@ -6,6 +6,6 @@ export function multiJournal(query:typeof queryDurablePostgres,notify?:(owner:st
   start(options:{owner:string;payment:string;sources:{domain:number;depositor:string}[];review:()=>Promise<{total:string;expiresAt:number;proofs:unknown[]}>;submit:()=>Promise<void>}):Promise<{state:string}>
   bankUsed(owner:string):Promise<boolean>
   activeSend(owner:string):Promise<string|undefined>
-  lookup(owner:string,payment:string):Promise<{state:string;transactions?:string[];receipt?:unknown;fast?:boolean}|null>
-  drain(client:PublicClient,arc?:PublicClient,solana?:import('@solana/web3.js').Connection,target?:{owner:string;payment:string}):Promise<{funded:number;deferred:number;overdue:number}>
+  lookup(owner:string,payment:string):Promise<{state:string;transactions?:string[];receipt?:{ownWallet?:boolean};fast?:boolean;retryMs?:number;dispatchedAt?:number}|null>
+  drain(client:PublicClient,arc?:PublicClient,solana?:import('@solana/web3.js').Connection,target?:{owner:string;payment:string}):Promise<{funded:number;deferred:number;overdue:number;retryMs?:number}>
 }

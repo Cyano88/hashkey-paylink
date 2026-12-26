@@ -35,7 +35,11 @@ export function multiJournal(query,notify){
   if(!row)return null
   if(row.owner!==owner)throw Error('Payment mismatch')
   if(payment.startsWith('cash-send:')&&row.dispatched){
+   const own=row.receipt?.ownWallet===true
+   const retryMs=own&&!row.transactions&&row.due?new Date(row.due).getTime()-Date.now():0
    return {state:row.transactions?'funded':'checking',transactions:row.transactions,receipt:row.receipt,
+    ...(own?{dispatchedAt:new Date(row.dispatched).getTime()}:{}),
+    ...(retryMs>0&&retryMs<=10000?{retryMs}:{}),
     fast:!row.transactions&&row.attempts<4&&row.due&&new Date(row.due).getTime()<=Date.now()}
   }
   if(row.due&&row.transactions)return {state:'checking',delivered:true,transactions:row.transactions,revision:row.revision}
@@ -146,12 +150,18 @@ export function multiJournal(query,notify){
      continue
     }
     const proofs=job.proofs.map(p=>({...p,cursor:result.cursors[p.hash]??p.cursor}))
-    await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=CASE WHEN proofs->0->'sendReceipt' ? 'actualFee'
+    const [scheduled]=await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=CASE WHEN proofs->0->'sendReceipt' ? 'actualFee'
      THEN jsonb_set($3::jsonb,'{0,sendReceipt}',proofs->0->'sendReceipt') ELSE $3::jsonb END,due=now()+CASE
      WHEN payment LIKE 'cash-send:%' AND attempts<4 AND dispatched>now()-interval '45 seconds'
-     THEN CASE attempts WHEN 1 THEN interval '2 seconds' WHEN 2 THEN interval '4 seconds' ELSE interval '7 seconds' END
+     THEN CASE WHEN $4::boolean THEN
+       CASE attempts WHEN 1 THEN interval '2 seconds' WHEN 2 THEN interval '2500 milliseconds' ELSE interval '3500 milliseconds' END
+       ELSE CASE attempts WHEN 1 THEN interval '2 seconds' WHEN 2 THEN interval '4 seconds' ELSE interval '7 seconds' END END
      ELSE interval '30 seconds' END
-     WHERE claim=$1 AND attempts=$2 AND transactions IS NULL`,[job.claim,job.attempts,JSON.stringify(proofs)])
+     WHERE claim=$1 AND attempts=$2 AND transactions IS NULL RETURNING due`,[job.claim,job.attempts,JSON.stringify(proofs),early])
+    if(target&&early&&scheduled){
+     const delay=new Date(scheduled.due).getTime()-Date.now()
+     if(delay>0&&delay<=10000)counts.retryMs=delay
+    }
    }catch{counts.deferred++}
    if(job.overdue)counts.overdue++
   }

@@ -1,3 +1,4 @@
+import {cashSend} from '../../api/pocket/gateway-send.ts'
 import {cashSendHistory} from '../../api/pocket/gateway-send-history.ts'
 import {multiJournal,withdrawalFee} from '../../api/pocket/gateway-multi-journal.mjs'
 import {encodeAbiParameters,padHex,keccak256,toHex} from 'viem'
@@ -34,7 +35,14 @@ for(const network of ['base','arc'])test(network+' verified wallet credit before
  const drain=()=>journal.drain(client,client)
  const nextDue=async()=>(await db.query("SELECT due < now()+interval '8 seconds' AS soon FROM pocket_gateway_multi_v1")).rows[0].soon
  const unavailable={...client,getBlockNumber:async()=>{throw Error('RPC unavailable')}}
- await journal.drain(unavailable,unavailable)
+ const readStatus=()=>cashSend(owner,{action:'send-status',payment},{journal},unavailable,unavailable)
+ const waiting=await readStatus()
+ assert.equal(waiting.state,'checking')
+ assert.ok(waiting.retryMs>0&&waiting.retryMs<=2000)
+ assert.equal(waiting.dispatchedAt,(await history()).ts)
+ const earlyRead=await readStatus()
+ assert.ok(earlyRead.retryMs>0&&earlyRead.retryMs<=waiting.retryMs)
+ assert.equal((await db.query('SELECT attempts FROM pocket_gateway_multi_v1')).rows[0].attempts,1)
  assert.equal(await nextDue(),true,'read errors must not leave the 90s scan lease')
  assert.equal((await journal.lookup(owner,payment)).state,'checking')
  assert.equal(notices.length,0)
@@ -60,6 +68,10 @@ for(const network of ['base','arc'])test(network+' verified wallet credit before
  await Promise.all([drain(),drain()])
  assert.equal((await journal.lookup(owner,payment)).state,'funded')
  assert.equal((await history()).cashDebited,'2.810413')
+ const done=await readStatus()
+ assert.equal(done.state,'sent')
+ assert.equal(done.retryMs,undefined)
+ assert.equal(done.dispatchedAt,waiting.dispatchedAt)
  assert.equal((await history()).feeAmount,'0.055376')
  assert.equal((await journal.lookup(owner,payment)).receipt.actualFee,'55376')
  assert.deepEqual(notices,[[owner,payment]])

@@ -40,8 +40,12 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
   if(row?.fast){
    const result=await d.journal.drain(client,arcClient,solana,{owner,payment:b.payment})
    if(result.funded)row=await d.journal.lookup(owner,b.payment)
+   else if(result.retryMs)row={...row,retryMs:result.retryMs}
   }
-  return {...status(row),checkedAt,...(row?.receipt?{receipt:row.receipt}:{}),
+  return {...status(row),checkedAt,
+   ...(row?.retryMs?{retryMs:row.retryMs}:{}),
+   ...(row?.dispatchedAt?{dispatchedAt:row.dispatchedAt}:{}),
+   ...(row?.receipt?{receipt:row.receipt}:{}),
    ...(row?.state==='funded'&&row.transactions?.[0]?{txHash:row.transactions[0]}:{})}
  }
  const to=b.destinationChain??'base'
