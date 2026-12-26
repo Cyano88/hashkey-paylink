@@ -130,6 +130,15 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const gateway=credits.status==='fulfilled'?credits.value:[]
       const sends=withdrawals.status==='fulfilled'?withdrawals.value:[]
       const context=activity.status==='fulfilled'?activity.value:[]
+      // Bank payouts already have provider evidence. Retry before unrelated wallet scans.
+      const bankAttempts=new Set<string>()
+      const retryBank=async(n:ReturnType<typeof pocketMoneyNotification>)=>{
+        const now=dependencies.now()
+        if(!n||!Number.isFinite(n.occurredAt)||n.occurredAt<Math.max(cutoff,now-600_000)||n.occurredAt>now||bankAttempts.has(n.eventId))return
+        bankAttempts.add(n.eventId)
+        if(await sendNotice(n).catch(()=>false))notifications++
+      }
+      for(const row of context)if(row.source==='bank-withdraw')await retryBank(pocketMoneyNotification(row))
       const since = dependencies.now() - 24 * 60 * 60_000
       const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since && n.occurredAt<=dependencies.now())
       for(const row of sends){const notice=withdrawalNotice(row);if(notice&&notice.occurredAt>=since&&notice.occurredAt<=dependencies.now())cashNotices.push(notice)}
@@ -201,6 +210,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
         for (const hash of [row.txHash,row.refundTxHash,row.destinationTxHash,...(row.paymentFunding||[]).flatMap(f=>[f.txHash,f.destinationTxHash])]) if(hash) ignoredHashes.add(hash.toLowerCase())
         if(markets.hashes.has(row.txHash?.toLowerCase())||deferMarketPush(row,markets,dependencies.now()))continue
         const notice=pocketMoneyNotification(row)
+        if(row.source==='bank-withdraw'){await retryBank(notice);continue}
         if(notice && !cashSent.has(notice.eventId) && notice.occurredAt>=cutoff && await sendNotice(notice))notifications++
       }
       const isConfirmedMoney = (row: (typeof rows)[number]) => {

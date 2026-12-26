@@ -8,13 +8,14 @@ const amount=(value:string,currency:string)=>currency+' '+(['NGN','UGX','KES'].i
 const predictionUsd=(value:string|undefined)=>value&&value.length<=32&&/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(value)?Number(value).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2}):''
 /** Notification truth follows the original purchase, never its funding debit. */
 export function pocketMoneyNotification(row:PocketActivityRow):PocketMoneyNotice|null {
- const source=(row.source||'').replace(/_/g,'-'),state=(row.bankSettlementStatus||row.paycrestStatus||'').toLowerCase()
+ const source=(row.source||'').trim().toLowerCase().replace(/_/g,'-'),state=(row.bankSettlementStatus||row.paycrestStatus||'').trim().toLowerCase().replace(/_/g,' ')
  if(row.fundingOnly||row.fundingParent||source==='request'||source==='collection')return null
  if(source==='wallet-bridge'&&row.destination==='arc'&&row.activityLabel==='Cash top-up'&&state==='completed')return null
  if(source==='wallet-swap'||source==='wallet-bridge')return pocketExchangeNotification(row)
  const refunded=['refunded','reversed'].includes(state),refundAvailable=state==='refund available',failed=['failed','rejected','cancelled','canceled','expired','reverted'].includes(state)
  const bank=source==='bank-withdraw',bill=source==='bills',merchant=isIncomingPosPayment(row)||source==='bank-receive',purchase=source==='purchase'||source==='xpay'
  const success=(bank?['settled','completed']:bill?['delivered']:['confirmed','completed','successful','success','settled','paid']).includes(state)
+ if(bank&&failed&&(row.txHash||row.handoffVerified))return null
  if(!success&&!refunded&&!refundAvailable&&!failed)return null
  if(!row.txHash)return null
  if(source==='wallet-withdrawal'&&/prediction/i.test((row.contextLabel||'')+' '+(row.activityLabel||''))){
@@ -39,8 +40,10 @@ export function pocketMoneyNotification(row:PocketActivityRow):PocketMoneyNotice
   if(!stake)return null
   return {eventId,title:failed?'Prediction not placed':'Prediction placed',body:failed?`Your ${stake} ${assetName[assetCode]} ${side} prediction was not placed.`:`Your ${stake} ${assetName[assetCode]} ${side} position is open.`,path:'/services/predictions/portfolio',tag:'pocket-payment:prediction-order:'+row.eventId,occurredAt:row.statusUpdatedAt||row.ts}
  }
- if(bank&&(!row.amountNgn||!Number.isFinite(Number(row.amountNgn))))return null
- const local=(bank||bill)&&row.amountNgn&&['NGN','UGX','KES'].includes(row.fiatCurrency||'NGN')?amount(row.amountNgn,row.fiatCurrency||'NGN'):amount(row.assetSymbol?formatStockQuantity(row.amount):row.amount,row.assetSymbol||'USDC')
+ const bankCurrency=row.fiatCurrency
+ const symbol=bankCurrency?({NGN:'\u20a6',UGX:'USh',KES:'KSh',TZS:'TSh'} as const)[bankCurrency]:undefined
+ if(bank&&(!symbol||!row.amountNgn||!/^\d+(?:\.\d+)?$/.test(row.amountNgn)||!Number.isFinite(Number(row.amountNgn))||Number(row.amountNgn)<=0))return null
+ const local=bank&&symbol?symbol+(symbol==='\u20a6'?'':' ')+Number(row.amountNgn).toLocaleString('en-US',{maximumFractionDigits:2}):bill&&row.amountNgn&&['NGN','UGX','KES'].includes(row.fiatCurrency||'NGN')?amount(row.amountNgn,row.fiatCurrency||'NGN'):amount(row.assetSymbol?formatStockQuantity(row.amount):row.amount,row.assetSymbol||'USDC')
  const web=source==='hosted-checkout'||row.settlementType==='hosted_checkout'
  const gift=source==='gift'
  const kind=web?'Web payment '+(row.direction==='in'?'received':'sent'):gift?(row.direction==='in'?'Gift received':'Gift funded'):bank?'Bank transfer':bill?({airtime:'Airtime',data:'Data',electricity:'Electricity',tv:'TV'}[row.billCategory||'airtime']):merchant?'XPay payment':purchase?'Payment':source==='wallet-bridge'?'Bridge':source==='wallet-swap'?'Swap completed':row.direction==='in'?(row.assetSymbol||'USDC')+' received':(row.assetSymbol||'USDC')+' sent'

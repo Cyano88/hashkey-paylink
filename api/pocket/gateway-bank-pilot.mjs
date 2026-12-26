@@ -1,5 +1,7 @@
 
 import {parseUnits,isAddress,padHex} from 'viem'
+import {sendPocketPush} from './push-devices.js'
+import {pocketMoneyNotification} from '../../src/pocket/lib/pocketMoneyNotification.js'
 import {bankCashAmounts} from './gateway-bank-history.js'
 import {directBankGateway} from './gateway-bank-direct.mjs'
 import {validBankQuote} from './gateway-multi.mjs'
@@ -98,16 +100,27 @@ export async function closeDeliveredBank(repository,execution,tx){
  check(e.transactionHash===tx)
  if(e.state==='submitted'||e.state==='processing')e=await update('completed')
  check(e.state==='completed')
+ return e
 }
 async function paidReceipt(id,execution,order,txHash){
+ const original=execution
  if(execution.state!=='completed'){
   // A failed write leaves the execution in the existing retry queue. Never resend funds.
-  await closeDeliveredBank(executions,execution,txHash).catch(()=>console.warn('[gateway] bank ledger update deferred'))
+  execution=await closeDeliveredBank(executions,execution,txHash).catch(()=>console.warn('[gateway] bank ledger update deferred'))
  }
-  return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
-   ...bankCashAmounts(execution,order.amount_usdc),
+  const receipt={eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
+   ...bankCashAmounts(original,order.amount_usdc),
    txHash,amount:order.amount_usdc,fiatCurrency:order.fiat_currency,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
-   accountName:order.bank_account_name,providerReference:id,ts:execution.createdAt}}
+   accountName:order.bank_account_name,providerReference:id,ts:original.createdAt}
+  // Settlement is durable. A notification outage must never delay a receipt or retry a payout.
+  if(execution?.state==='completed'&&execution.transactionHash===txHash&&execution.providerReference===receipt.bankOrderId){
+   void notifyDeliveredBank(execution,receipt).catch(()=>console.warn('[gateway] bank push deferred'))
+  }
+  return {state:'settled',receipt}
+}
+async function notifyDeliveredBank(execution,receipt){
+ const notice=pocketMoneyNotification({...receipt,source:'bank-withdraw',direction:'out',bankSettlementStatus:'settled',statusUpdatedAt:execution.updatedAt})
+ if(notice)await sendPocketPush(execution.ownerId,notice.eventId,notice)
 }
 
 // Coalesce simultaneous app and worker polls. No cached response can sign or submit.
