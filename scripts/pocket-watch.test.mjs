@@ -31,6 +31,10 @@ test('separate the approval prompt, verification and processing without reading 
   assert.equal(state(),'processing (disabled)')
  }finally{delete global.document}
 })
+test('time the visible bank lookup indicator without reading recipient data',()=>{
+ global.document={querySelector:selector=>selector.includes('Looking up account name')?{getClientRects:()=>[1]}:null}
+ try{assert.equal(state(),'bank lookup')}finally{delete global.document}
+})
 test('reuse one socket, accept only fixed labels, log transitions without repeated states',async()=>{
  const states=['continue','continue','confirm payment'],out=[]
  const ws={send(command){
