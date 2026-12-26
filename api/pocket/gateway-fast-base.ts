@@ -82,6 +82,7 @@ const gasSeeds=new Map<string,{gas:bigint;until:number}>()
 export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:string,deps:Partial<typeof defaults>={}){
  check(input.chain==='base'&&isAddress(input.walletAddress)&&!!arcId&&/^[1-9][0-9]{0,15}$/.test(credit))
  const d={...defaults,...deps},wallet=input.walletAddress,amount=BigInt(credit)
+ const started=Date.now()
  const [plan,rate,available,estimate]=await Promise.all([
   reviewStep('quote',()=>d.quote(wallet,arc,arcId,credit)),reviewStep('rate',()=>d.rate()),
   reviewStep('balance',()=>d.balance(wallet)),reviewStep('wallet',()=>d.estimator(input))])
@@ -89,7 +90,10 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
  const key=input.walletId+':'+wallet.toLowerCase()
  const seed=gasSeeds.get(key)
  let gas=seed&&seed.until>Date.now()&&amount+provider+seed.gas<=available?seed.gas:1n
- for(let i=0;i<4;i++){
+ const simulationStart=Date.now()
+ for(let i=0;i<5;i++){
+  // One extra pass on the same live plan instead of replaying the entire review.
+  if(i===4&&(Date.now()-started>=10000||plan.expiry<=Date.now()+45000))break
   const fee=provider+gas,debit=amount+fee
   if(debit>BigInt(Number.MAX_SAFE_INTEGER))return {code:'cap'} as const
   if(debit>available)return {code:'insufficient'} as const
@@ -99,11 +103,12 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
    if(!(plan.expiry>Date.now()+45000))console.warn('[gateway] base-review expiry')
    check(plan.expiry>Date.now()+45000)
    if(gasSeeds.size>=128)gasSeeds.clear()
-   gasSeeds.set(key,{gas:next,until:Date.now()+20000})
+   gasSeeds.set(key,{gas:next,until:Date.now()+120000})
+   if(Date.now()-started>1000)console.info('[gateway] fast review','setupMs',simulationStart-started,'simulations',i+1,'simulationMs',Date.now()-simulationStart)
    return {plan,credit,fee:String(fee),debit:String(debit),validMs:30000} as const
   }
   gas=next
  }
  console.warn('[gateway] base-review unstable-fee')
- throw Error('Fast deposit estimate changed')
+ throw Object.assign(Error('Fast deposit estimate changed'),{code:'DEPOSIT_FEE_UNSTABLE'})
 }

@@ -1,3 +1,4 @@
+import {createBankVerifier} from './bank-auth.js'
 import {fastEnabled} from './gateway-fast-base.js'
 import type {Request,Response} from 'express'
 import {createPublicClient,http} from 'viem'
@@ -38,13 +39,18 @@ export function gatewayReady(_req:Request,res:Response){
  res.setHeader('Cache-Control','no-store')
  return res.json({ready:ready(),network:'base',asset:'USDC',arcDeposit:ready()&&arcEnabled(),fastBase:ready()&&fastEnabled()})
 }
-const defaults={identity:verifiedPrivyUser,deposit:baseDeposits.handle,send:cashSend,ready,
+const verifyDepositUser=createBankVerifier()
+const defaults={identity:(req:Request)=>typeof req.body?.action==='string'&&/^(arc-)?deposit-(active|review|confirm|status)$/.test(req.body.action)
+ ? verifyDepositUser(req):verifiedPrivyUser(req),deposit:baseDeposits.handle,send:cashSend,ready,
  async canDeposit(owner:string,chain:'base'|'arc'='base'){
   const link=await readCircleLink(circleLinkKey(owner,chain,'payment'))
   if(!client||!link||link.privyUserId!==owner||link.chain!==chain||link.purpose!=='payment'||link.circleBlockchain!==chain.toUpperCase())return false
   const rpc=chain==='arc'?arcClient:client
-  if(chain==='arc'&&await rpc.getChainId()!==5042)return false
-  const code=await rpc.getCode({address:link.circleWalletAddress as `0x${string}`})
+  const [network,code]=await Promise.all([
+   chain==='arc'?rpc.getChainId():null,
+   rpc.getCode({address:link.circleWalletAddress as `0x${string}`})
+  ])
+  if(chain==='arc'&&network!==5042)return false
   return !!code&&code!=='0x'
  }}
 export async function canFundBaseEarn(owner:string){
@@ -71,6 +77,7 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    if(status===429||Number(status)>=500||e?.name==='TimeoutError'||['ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(e?.code??''))return reject(503,'unavailable')
    return reject(401,'auth')
   }
+  const authenticatedAt=Date.now()
   const arc=typeof req.body?.action==='string'&&req.body.action.startsWith('arc-deposit-')
   const b=arc?{...req.body,action:req.body.action.slice(4)}:req.body,action=b?.action
   if(arc&&!arcEnabled()&&!['deposit-status','deposit-active'].includes(action))return reject(503,'unavailable')
@@ -95,7 +102,7 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    const checkedAt=Date.now()
    const result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
    if(deposit&&Date.now()-requestStart>=1000){
-    console.info('[gateway] slow deposit',action,arc?'arc':'base','precheckMs',checkedAt-requestStart,'operationMs',Date.now()-checkedAt)
+    console.info('[gateway] slow deposit',action,arc?'arc':'base','authMs',authenticatedAt-requestStart,'routeMs',checkedAt-authenticatedAt,'operationMs',Date.now()-checkedAt)
    }
    if(action==='send-balance')return res.json({ok:true,route:'cash-send',...result,...(!arcEnabled()?{arcAvailable:false}:{}),
     destinations:['base',...(arcEnabled()&&d.ready()?['arc']:[]),...(solanaDelivery&&d.ready()?['solana']:[])]})
@@ -105,6 +112,7 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    }
    return res.json({ok:true,route:deposit?(arc?'arc-deposit':'base-deposit'):'cash-send',...result})
   }catch(error){
+   if(action==='deposit-review'&&b.fast===true&&error instanceof Error&&'code' in error&&error.code==='DEPOSIT_FEE_UNSTABLE')return reject(503,'fee-unstable')
    if(action==='send-confirm'&&typeof b.payment==='string'&&error instanceof Error&&
       'unsubmittedPayment' in error&&error.unsubmittedPayment===b.payment){
     return res.json({ok:true,route:'cash-send',state:'not-submitted',payment:b.payment,reason:'reason' in error&&error.reason==='fee'?'fee':'review'})

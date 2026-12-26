@@ -20,6 +20,17 @@ test('Base gas estimate can settle down slightly but cannot underfund or apply a
  assert.equal(review.fee,'27010')
  assert.equal(review.debit,'1027010')
 })
+test('fee drift settles on one plan and persistent drift stops without a review',async()=>{
+ for(const settles of [true,false]){
+  let quotes=0,calls=0
+  const request=fastReview({...params,walletId:'drift-'+settles},arc,'arc1','1000000',{...mocks,
+   quote:async()=>{quotes++;return plan},estimator:async()=>async()=>'0.00000'+Math.min(++calls,settles?4:5)})
+  if(settles)assert.equal((await request).fee,'33000')
+  else await assert.rejects(request,{code:'DEPOSIT_FEE_UNSTABLE'})
+  assert.equal(quotes,1)
+  assert.equal(calls,5)
+ }
+})
 test('failed review logs only the failing stage',async t=>{
  const warnings=[]
  t.mock.method(console,'warn',(...args)=>warnings.push(args))
