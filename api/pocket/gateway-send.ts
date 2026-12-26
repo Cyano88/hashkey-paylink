@@ -54,8 +54,8 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
  const from=b.sourceChain??'base'
  check(from==='base'||from==='arc')
  const domain=from==='arc'?26:6
- async function account(user:string,chain:'arc'|'base'|'solana'='base'){
-  const l=await d.read(circleLinkKey(user,chain,'payment'))
+ async function account(user:string,chain:'arc'|'base'|'solana'='base',read=d.read){
+  const l=await read(circleLinkKey(user,chain,'payment'))
   if(chain==='solana'){
    check(l&&l.privyUserId===user&&l.chain===chain&&l.circleBlockchain==='SOL'&&l.purpose==='payment'&&l.circleWalletId)
    return l.circleWalletAddress
@@ -91,8 +91,8 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
  check(!['0x3600000000000000000000000000000000000000','0x833589fcd6edb6e08f4c7c32d4f71b54bda02913','0x77777777dcc4d5a8b6e418fd04d8997ef11000ee','0x2222222d7164433c4c09b0b0d809a9b52c04c205'].includes(destination))
  const withdrawMax=(maximum||preview)&&b.withdrawMax==='1'
  if(withdrawMax)check(!pocketId&&await account(owner,to)===receiver)
- const readPayment=async()=>{
-  const payer=await account(owner)
+ const readPayment=async(_owner?:string,_payment?:string,read=d.read)=>{
+  const payer=await account(owner,'base',read)
   let target=''
   if(pocketId){
    const profile=await d.profile(pocketId)
@@ -101,7 +101,7 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
    check(await account(target,to)===receiver)
   }
   // Only a server-verified self transfer may use the early wallet-credit path.
-  const ownWallet=!preview&&!pocketId&&(to==='base'?payer:await account(owner,to).catch(()=>null))===receiver
+  const ownWallet=!preview&&!pocketId&&(to==='base'?payer:await account(owner,to,read).catch(()=>null))===receiver
   return {kind:'send',ownWallet,withdrawMax,receiver,destinationDomain,state:'review',owner,payment,payer,total:credit,recipient:destination,expiresAt,
    revision:JSON.stringify([target,pocketId,destination,credit,...(to!=='base'?[to,receiver]:[])])}
  }

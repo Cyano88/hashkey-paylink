@@ -4,7 +4,7 @@ import type {readCircleLink} from '../privy-circle-link.js'
 export function multiAuthorization(options:{
  pilotOwner:string;secret:Buffer;sendOnly:true;sourceDomain?:6|26;readLink:typeof readCircleLink;readWallet:(owner:string,id:string)=>Promise<unknown>
  journal:ReturnType<typeof multiJournal>;request:typeof fetch;clients:{base:PublicClient;arc?:PublicClient}
- readPayment:()=>Promise<{payer:string;recipient:string;total:string;revision:string;expiresAt:number}>
+ readPayment:(owner:string,payment:string,read?:typeof readCircleLink)=>Promise<{payer:string;recipient:string;total:string;revision:string;expiresAt:number}>
  authorize:()=>Promise<boolean>
 }):{
  prepare(owner:string,payment:string):Promise<{legs:{domain:number;digest:Hex;data:unknown}[];token:string;maxDebit:string;estimatedFee:string;expiresAt:number}>

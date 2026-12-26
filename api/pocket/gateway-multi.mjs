@@ -34,11 +34,17 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
  recordBankFee,bankPayment=false,sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
  check((sourceDomain===6||sourceDomain===26)&&sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
  const mac=body=>createHmac('sha256',secret).update((bankPayment?'pocket-bank-direct-v1.':sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
- async function context(owner,payment,review=false){
+ async function context(owner,payment,review=false,expected){
   check(owner===pilotOwner&&typeof payment==='string'&&payment)
   const links={}
-  const [quote,{sources:all,base}]=await Promise.all([readPayment(owner,payment),linkedSources(owner,async key=>{
-   const link=await readLink(key)
+  // One wallet snapshot per context. The pre-dispatch recipient check reads again.
+  const reads=new Map()
+  const read=key=>{
+   if(!reads.has(key))reads.set(key,readLink(key))
+   return reads.get(key)
+  }
+  const [quote,{sources:all,base}]=await Promise.all([readPayment(owner,payment,bankPayment?undefined:read),linkedSources(owner,async key=>{
+   const link=await read(key)
    if(link)links[link.chain]=link
    return link
   })])
@@ -51,10 +57,19 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
   const to=bankPayment?6:quote.destinationDomain??6
   check(to===6||to===26||to===5)
-  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,review&&quote.withdrawMax===true&&!bankPayment?'withdrawMax':review,to,bankPayment||(!review&&quote.ownWallet===true)):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const binding={...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}
+  if(expected)check(isDeepStrictEqual(binding,expected))
+  const withdrawal=expected&&sendOnly&&!bankPayment&&quote.ownWallet===true
+  const pricing=sendOnly?prepareBaseSend(selected,quote.recipient,quote.total,request,review&&quote.withdrawMax===true&&!bankPayment?'withdrawMax':review,to,bankPayment||(!review&&quote.ownWallet===true)):prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  // Only an authenticated, bound self withdrawal may start these read-only checks early.
+  const [estimate,preflight]=await Promise.all([pricing,withdrawal?Promise.all([
+   readWallet(owner,links[chains[sourceDomain]].circleWalletId),
+   to===5?null:clients[chains[to]].getChainId(),
+   to===5?null:clients[chains[to]].getBlockNumber({cacheTime:0})
+  ]):null])
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
-  return {links,estimate,ownWallet:quote.ownWallet===true,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}
+  return {links,estimate,ownWallet:quote.ownWallet===true,binding,preflight}
  }
  async function prepare(owner,payment){
   const {binding,estimate}=await context(owner,payment,true)
@@ -95,12 +110,12 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   return journal.start({owner,payment,sources:binding.sources,review:async()=>{
    let stage='quote'
    try{
-   const {binding:fresh,estimate,links,ownWallet}=await context(owner,payment)
+   const {estimate,links,ownWallet,preflight}=await context(owner,payment,false,binding)
    timedWithdrawal=sendOnly&&!bankPayment&&ownWallet&&batch.length===1
-   mark('quote')
+   mark(timedWithdrawal?'quoteWalletNetwork':'quote')
    stage='recipient-binding'
    if(bankPayment)check(validBankQuote(estimate))
-   check(isDeepStrictEqual(binding,fresh)&&estimate.intents.length===intents.length)
+   check(estimate.intents.length===intents.length)
    const to=intents[0].spec.destinationDomain
    check((to===6||(to===26||to===5)&&!bankPayment)&&intents.every(i=>i.spec.destinationDomain===to))
    stage='network'
@@ -124,10 +139,16 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     stage='fee'
     if(BigInt(current.maxFee)>BigInt(intent.maxFee))throw Error('cash-fee-changed')
     stage='wallet'
-    // Single-leg bank transfers and verified self withdrawals share independent reads.
-    // Neither read authorizes a debit. All checks must pass before journal dispatch.
+    // Self withdrawals already started these reads with pricing. Validate them before dispatch.
     let wallet
-    if(parallelDestination){
+    if(withdrawal){
+     check(domain===sourceDomain&&to===estimate.intents[i].spec.destinationDomain&&preflight)
+     wallet=preflight[0]
+     if(to!==5){
+      check(preflight[1]===(to===26?5042:8453)&&typeof preflight[2]==='bigint'&&preflight[2]>0n)
+      cursor=preflight[2]
+     }
+    }else if(parallelDestination){
      const [record,network,block]=await Promise.all([
       readWallet(owner,link.circleWalletId),destinationClient.getChainId(),destinationClient.getBlockNumber({cacheTime:0})
      ])
@@ -135,7 +156,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
      cursor=block
      wallet=record
     }else wallet=await readWallet(owner,link.circleWalletId)
-    mark('walletAndNetwork')
+    if(!withdrawal)mark('walletAndNetwork')
     stage='signature'
     const client=clients[chain]
     let height
@@ -159,6 +180,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    mark('signature')
    stage='recipient-recheck'
    const final=await readPayment(owner,payment)
+   if(withdrawal)check(final.ownWallet===true)
    check(final.owner===owner&&final.payment===payment&&final.state==='review'&&final.revision===binding.revision&&
     final.total===binding.total&&final.kind===binding.kind&&final.expiresAt===binding.expires&&(sendOnly?final.payer===binding.payer&&final.recipient===binding.recipient&&final.recipient===(to===5?intents[0].spec.destinationRecipient:address(intents[0].spec.destinationRecipient)):final.payer===address(intents[0].spec.destinationRecipient)))
    if(!bankPayment&&sendOnly&&final.receiver&&proofs.length===1){

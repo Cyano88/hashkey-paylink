@@ -62,7 +62,12 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])for(co
   digest=review.digest;pin=true;fee='1047'
   // Prove overlap without timing assumptions or live RPCs.
   const request=deps.request
-  let pricing=false,parallelPrice=false
+  let pricing=false,parallelPrice=false,parallelWallet=false
+  const read=deps.read,readCounts=new Map()
+  deps.read=async key=>{
+   readCounts.set(key,(readCounts.get(key)??0)+1)
+   return read(key)
+  }
   deps.request=async(url,options)=>{
    if(url.includes('/estimate?')){
     pricing=true
@@ -73,14 +78,30 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])for(co
   }
   let walletPending=false,codePending=false,parallelHeight=false,parallelSignature=false
   const wallet=deps.wallet,block=client.getBlockNumber,code=client.getCode,signature=client.readContract
-  deps.wallet=async(...args)=>{walletPending=true;try{return await wallet(...args)}finally{walletPending=false}}
+  deps.wallet=async(...args)=>{parallelWallet=pricing;walletPending=true;try{return await wallet(...args)}finally{walletPending=false}}
   client.getBlockNumber=async()=>{if(walletPending)parallelHeight=true;return block()}
   client.getCode=async()=>{codePending=true;try{return await code()}finally{codePending=false}}
   client.readContract=async args=>{parallelSignature=codePending;return signature(args)}
-  await run({action:'send-confirm',recipient:destWallet,pocketId:'',credit:max.credit,payment:review.payment,token:review.token,expiresAt:review.expiresAt,signature:'0xab',approval:'a',userToken:'test'})
+  const signed={action:'send-confirm',recipient:destWallet,pocketId:'',credit:max.credit,payment:review.payment,token:review.token,expiresAt:review.expiresAt,signature:'0xab',approval:'a',userToken:'test'}
+  const destKey=sol?'u:solana':to==='arc'?'u:arc-mainnet':'u:base'
+  const tracked=deps.read
+  deps.read=async key=>{
+   const current=await tracked(key)
+   return key===destKey&&readCounts.get(key)===2?null:current
+  }
+  await assert.rejects(run(signed))
+  assert.equal(posts,0,'wallet unlinked before dispatch')
+  deps.read=tracked
+  readCounts.clear()
+  parallelPrice=parallelHeight=parallelWallet=parallelSignature=false
+  await run(signed)
   assert.equal(posts,1)
   assert.equal(parallelPrice,true);assert.equal(parallelHeight,!sol)
   assert.equal(parallelSignature,true)
+  assert.equal(parallelWallet,true,'wallet lookup starts alongside pricing')
+  assert.equal(readCounts.get('u:base'),2,'one shared snapshot and a fresh recipient check')
+  assert.equal(readCounts.get('u:arc-mainnet'),to==='arc'?2:1)
+  assert.equal(readCounts.get('u:solana'),sol?2:1)
   assert.equal(submitted[0].burnIntent.spec.value,max.credit)
   assert.equal((await journal.lookup('u',review.payment)).receipt.ownWallet,true)
   return
