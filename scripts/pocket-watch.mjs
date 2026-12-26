@@ -13,11 +13,14 @@ export function endpoint(list,port){
 }
 export function state(){
  if(document.hidden)return 'hidden'
+ // Only inspect the visibility and busy state of the PIN dialog. Never read input fields.
+ const pin=document.querySelector('[role="dialog"][aria-label="Enter Pocket PIN"]')
+ if(pin?.getClientRects().length)return pin.querySelector('button[aria-busy="true"]')?'verifying':'approval prompt'
  const labels=[...document.querySelectorAll('button,h1,h2,[role="alert"]')].filter(x=>x.getClientRects().length)
  if(labels.some(x=>x.matches('[role="alert"]')))return 'alert'
  if([...document.querySelectorAll('iframe')].some(x=>x.getBoundingClientRect().height>100))return 'embedded screen'
  const text=labels.map(x=>x.innerText.trim().toLowerCase())
- for(const label of ['receipt','successful','view receipt','confirming','confirm payment','continue','bank transfer','digital assets','home']){
+ for(const label of ['receipt','successful','view receipt','processing','confirming','confirm payment','continue','bank transfer','digital assets','home']){
   const i=text.indexOf(label)
   if(i!==-1)return label+(labels[i].disabled?' (disabled)':'')
  }
@@ -32,7 +35,7 @@ export async function watch(ws,n,interval,output){
   try{msg=JSON.parse(data)}catch{return fail()}
   if(!pending||msg.id!==pending.id)return
   const value=msg.result?.result?.value
-  if(typeof value!=='string'||!/^(hidden|alert|embedded screen|receipt|successful|view receipt|confirming|confirm payment|continue|bank transfer|digital assets|home|other)( \(disabled\))?$/.test(value))return fail()
+  if(typeof value!=='string'||!/^(hidden|alert|embedded screen|receipt|successful|view receipt|processing|approval prompt|verifying|confirming|confirm payment|continue|bank transfer|digital assets|home|other)( \(disabled\))?$/.test(value))return fail()
   pending.resolve(value)
  }
  const start=performance.now()

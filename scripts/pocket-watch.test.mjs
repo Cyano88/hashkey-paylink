@@ -11,6 +11,26 @@ test('a hidden screen is never read',()=>{
  global.document={hidden:true}
  try{assert.equal(state(),'hidden')}finally{delete global.document}
 })
+test('separate the approval prompt, verification and processing without reading PINs',()=>{
+ let busy=false
+ const dialog={getClientRects:()=>[1],querySelector(selector){
+  assert.equal(selector,'button[aria-busy="true"]')
+  return busy?{}:null
+ }}
+ global.document={querySelector:selector=>{
+  assert.equal(selector,'[role="dialog"][aria-label="Enter Pocket PIN"]')
+  return dialog
+ }}
+ try{
+  assert.equal(state(),'approval prompt')
+  busy=true
+  assert.equal(state(),'verifying')
+  global.document.querySelector=()=>null
+  global.document.querySelectorAll=selector=>selector==='iframe'?[]:[
+   {getClientRects:()=>[1],matches:()=>false,innerText:'Processing',disabled:true}]
+  assert.equal(state(),'processing (disabled)')
+ }finally{delete global.document}
+})
 test('reuse one socket, accept only fixed labels, log transitions without repeated states',async()=>{
  const states=['continue','continue','confirm payment'],out=[]
  const ws={send(command){
