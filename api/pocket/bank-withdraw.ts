@@ -284,10 +284,14 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
       }
       if (action === 'recipients' || action === 'favouriteRecipient') {
         res.setHeader('Cache-Control', 'no-store')
-        const readPreferences = () => dependencies.listActions(identity.userId, 500, 'bank-recipient.preference')
+        const readPreferences = async () => {
+          const begin=performance.now()
+          try { return await dependencies.listActions(identity.userId, 500, 'bank-recipient.preference') }
+          finally { timings.preferences=Math.round(performance.now()-begin) }
+        }
         // Mutations must read preferences only after their write commits.
         const [recipients, existing] = await Promise.all([
-          dependencies.listRecipients(identity.userId),
+          dependencies.listRecipients(identity.userId, timings),
           action === 'recipients' ? readPreferences() : undefined,
         ])
         mark('directory')

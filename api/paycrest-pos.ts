@@ -640,9 +640,9 @@ export async function listRecipientOrders(merchantIds: string[]) {
   if (!HAS_DURABLE_STORE) return listPaycrestPosOrdersForMerchants(merchantIds)
   const wanted = [...new Set(merchantIds.map(id => id.trim()).filter(Boolean))]
   if (!wanted.length) return []
-  const {recipientOrders} = await import('./pocket/bank-recipient-storage.js')
+  const {recipientOrderQuery} = await import('./pocket/bank-recipient-storage.js')
   type Summary = Pick<PaycrestOrderRecord,'merchant_id'|'intent_id'|'paycrest_order_id'|'tx_hash'|'created_at'|'updated_at'>
-  const {rows} = await queryDurablePostgres<Summary>(recipientOrders,[STORE_KEY,wanted])
+  const {rows} = await queryDurablePostgres<Summary>(recipientOrderQuery(wanted.length),[STORE_KEY,wanted])
   return uniqueMerchantOrders(rows)
 }
 

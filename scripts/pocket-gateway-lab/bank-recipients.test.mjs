@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {recipientMerchants, recipientOrders, recipientPreferences} from '../../api/pocket/bank-recipient-storage.ts'
+import {recipientMerchants, recipientOrderQuery, recipientPreferences} from '../../api/pocket/bank-recipient-storage.ts'
 import {createPocketBankWithdrawHandler} from '../../api/pocket/bank-withdraw.ts'
 
 test('recipient queries isolate owners, exclude other services and preserve preference ordering',async()=>{
@@ -16,7 +16,12 @@ test('recipient queries isolate owners, exclude other services and preserve pref
     await put('p',{actions:{a:action,b:{...action,ownerId:'bob',updatedAt:12},c:{...action,action:'other',updatedAt:15},d:{...action,updatedAt:9}}})
     assert.deepEqual((await db.query(recipientMerchants,['m','alice'])).rows,[{item:merchant}])
     assert.deepEqual((await db.query(recipientMerchants,['m','unknown'])).rows,[])
-    const orders=(await db.query(recipientOrders,['o',['a']])).rows
+    const orders=(await db.query(recipientOrderQuery(1),['o',['a']])).rows
+    for(const size of [1,32,33,300]){
+      const keys=['a',...Array.from({length:size-1},(_,i)=>'missing'+i)]
+      assert.deepEqual((await db.query(recipientOrderQuery(size),['o',keys])).rows,orders)
+    }
+    assert.deepEqual((await db.query(recipientOrderQuery(0),['o',[]])).rows,[])
     assert.equal(orders.length,1)
     assert.equal(orders[0].tx_hash,'verified')
     assert.ok(!('unneeded' in orders[0]))

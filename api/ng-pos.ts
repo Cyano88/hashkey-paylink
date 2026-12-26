@@ -1641,13 +1641,18 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
 }
 
 // Private recipient directory: only funded outgoing orders owned by this session.
-export async function listPocketBankRecipients(ownerId: string) {
+export async function listPocketBankRecipients(ownerId: string, timings?:Record<string,number>) {
+  const start=performance.now()
   if (!ownerId) return []
   const candidates = HAS_DURABLE_STORE
     ? (await queryDurablePostgres<{item:MerchantProfile}>((await import('./pocket/bank-recipient-storage.js')).recipientMerchants, [NG_POS_STORE_KEY, ownerId])).rows.map(row => row.item)
     : Object.values((await readStore()).merchants ?? {})
   const merchants = candidates.filter(m => m.owner_id === ownerId && m.source === 'bank-withdraw' && m.encrypted_bank_details)
+  const selected=performance.now()
+  if (timings) timings.merchants=Math.round(selected-start)
   const orders = await listRecipientOrders(merchants.map(m => m.merchant_id))
+  const loaded=performance.now()
+  if (timings) timings.orders=Math.round(loaded-selected)
   const lastUsed = new Map<string, number>()
   for (const order of orders) {
     if (!order.tx_hash) continue
@@ -1665,6 +1670,7 @@ export async function listPocketBankRecipients(ownerId: string) {
     if ((recipients.get(key)?.lastUsedAt || 0) >= lastUsedAt) continue
     recipients.set(key, { id, country: merchant.country || 'NG', bankCode: bank.bank_code, bankName: merchant.bank_name || bank.bank_code, accountNumber: bank.account_number, accountName: bank.account_name, lastUsedAt })
   }
+  if (timings) timings.resolve=Math.round(performance.now()-loaded)
   return [...recipients.values()].sort((a,b) => b.lastUsedAt - a.lastUsedAt).slice(0,500)
 }
 
