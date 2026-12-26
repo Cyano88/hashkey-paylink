@@ -1,4 +1,4 @@
-// Only fresh bank drafts take these paths. PostgreSQL rechecks the predicate
+// Bank draft and handoff fast paths. PostgreSQL rechecks the predicate
 // after a concurrent writer commits. A miss leaves the existing merge rules in charge.
 export const appendAudit = `
   UPDATE render_durable_kv
@@ -12,6 +12,13 @@ export const insertOrder = `
   SET value=jsonb_set(value,'{orders}',(value->'orders') || $2::jsonb), updated_at=now()
   WHERE store_key=$1 AND jsonb_typeof(value->'orders')='object'
     AND NOT (value->'orders' ?| $3::text[])`
+
+// Both keys must still describe the exact order that was verified.
+export const updateBankHandoff = `
+  UPDATE render_durable_kv
+  SET value=jsonb_set(value,'{orders}',(value->'orders') || $5::jsonb), updated_at=now()
+  WHERE store_key=$1 AND value->'orders'->($2::text)=$4::jsonb
+    AND value->'orders'->($3::text)=$4::jsonb`
 
 export const insertExecution = `
   UPDATE render_durable_kv

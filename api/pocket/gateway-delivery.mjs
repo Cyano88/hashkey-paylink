@@ -59,9 +59,12 @@ export function deliveryBatch(client){
  return (rows,total,observed,early=false)=>scanUnifiedDelivery(rows,total,base,observed,early)
 }
 async function scanAt(row,base,blockTag,knownTx){
-  let height
+  let height,earlyReceipt
   if(blockTag==='latest'&&knownTx&&row.bankRevision&&base.getBlockNumber){
-    const [chain,latest]=await Promise.all([base.getChainId(),base.getBlockNumber({cacheTime:0})])
+    const [chain,latest,receipt]=await Promise.all([
+      base.getChainId(),base.getBlockNumber({cacheTime:0}),base.getTransactionReceipt({hash:knownTx})
+    ])
+    earlyReceipt={receipt}
     check(chain===8453&&row.destinationDomain!==26)
     height=latest
   }else{
@@ -72,7 +75,7 @@ async function scanAt(row,base,blockTag,knownTx){
   const fromBlock=BigInt(row.cursor)
   if(typeof number!=='bigint'||number<fromBlock)return {}
   if(knownTx){
-    const receipt=await base.getTransactionReceipt({hash:knownTx})
+    const receipt=earlyReceipt?earlyReceipt.receipt:await base.getTransactionReceipt({hash:knownTx})
     check(receipt?.status==='success'&&receipt.transactionHash===knownTx&&
       typeof receipt.blockNumber==='bigint'&&receipt.blockNumber>=fromBlock&&
       /^0x[0-9a-f]{64}$/.test(receipt.blockHash))

@@ -152,7 +152,13 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  let detail={id:'p',status:'pending'},mintLogs=[mint,log],head=120n
  const quick=directBankGateway('u','bank',domain,{journal,secret:randomBytes(32),request:async()=>{throw Error('no send')},
   readOwned:async()=>state,readProviderDetail:async()=>detail,
-  clients:{base:{...client,getBlockNumber:async()=>{reads++;return head},getBlock:async p=>{reads++;return {number:head,hash:blockHash}},getLogs:async p=>{
+  clients:{base:{...client,getBlockNumber:async()=>{
+    reads++
+    const prior=receipts
+    await Promise.resolve()
+    assert.equal(receipts,prior+1,'receipt starts alongside head read')
+    return head
+   },getBlock:async p=>{reads++;return {number:head,hash:blockHash}},getLogs:async p=>{
     if(p.toBlock==='latest'){
      probes++
      assert.equal(p.args.transferSpecHash,transferHash(spec))
@@ -161,8 +167,8 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
     }
     scans++;return p.toBlock>=110n?[log]:[]
    },
-    getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:mintLogs})}}})
- let reads=0,hints=0,scans=0,probes=0,probeLogs=[]
+    getTransactionReceipt:async()=>{receipts++;return {status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:mintLogs}}}}})
+ let receipts=0,reads=0,hints=0,scans=0,probes=0,probeLogs=[]
  const hint=()=>hints++
  assert.equal(await quick.paidBeforeFinality(hint),null)
  for(const [id,status,tx_hash] of [['other','crypto_deposited',hash],['p','order_pending',hash],['p','crypto_deposited','invalid']]){

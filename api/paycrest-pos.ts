@@ -691,7 +691,17 @@ export async function recordGatewayBankHandoff(id:string,providerId:string,tx:st
   if(!active.includes(order.status))return false
   if(order.gateway_handoff_tx===tx&&order.tx_hash===tx)return true
   const status=['initiated','created','pending','processing'].includes(order.status)?'deposited':order.status
-  const saved=await persistPaycrestOrder({...order,status,tx_hash:tx,gateway_handoff_tx:tx,updated_at:new Date().toISOString()})
+  const incoming={...order,status,tx_hash:tx,gateway_handoff_tx:tx,updated_at:new Date().toISOString()}
+  if(HAS_DURABLE_STORE && id!==providerId){
+    const {updateBankHandoff}=await import('./pocket/bank-review-storage.js')
+    const aliases=updatePaycrestOrderStore({orders:{[id]:order,[providerId]:order}},incoming).orders
+    const updated=await queryDurablePostgres(updateBankHandoff,[STORE_KEY,id,providerId,JSON.stringify(order),JSON.stringify(aliases)])
+    if(updated.rowCount===1){
+      const current=aliases[id]
+      return current.gateway_handoff_tx===tx&&current.tx_hash===tx&&active.includes(current.status)
+    }
+  }
+  const saved=await persistPaycrestOrder(incoming)
   return saved.paycrest_order_id===providerId&&saved.gateway_handoff_tx===tx&&saved.tx_hash===tx&&active.includes(saved.status)
 }
 

@@ -1,4 +1,29 @@
 import {test} from 'node:test'
+import {verifyNgPosBankAccount} from '../api/ng-pos.ts'
+
+test('Kenya and Tanzania resolve and validate with one directory read, retaining route restrictions',async t=>{
+ const key=process.env.PAYCREST_API_KEY
+ t.after(()=>{if(key===undefined) delete process.env.PAYCREST_API_KEY;else process.env.PAYCREST_API_KEY=key})
+ process.env.PAYCREST_API_KEY='fixture'
+ let directories=0,checks=0
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  if(url.includes('/institutions/')){
+   directories++
+   return Response.json({data:[{name:'Test Bank',code:'TESTBANK',type:'bank'},{name:'Other',code:'TESTOTHR',type:'unsupported'}]})
+  }
+  assert.ok(url.endsWith('/verify-account'))
+  assert.equal(JSON.parse(init.body).institution,'TESTBANK')
+  checks++
+  return Response.json({data:{accountName:'Fixture Name'}})
+ })
+ for(const currency of ['KES','TZS']){
+  const request={currency,bank_code:'001',bank_name:'Test Bank',account_number:'0123456789'}
+  assert.equal((await verifyNgPosBankAccount(request)).bank_code,'TESTBANK')
+  await assert.rejects(verifyNgPosBankAccount({...request,bank_name:'Other'}),/Select a bank/)
+ }
+ assert.equal(directories,4)
+ assert.equal(checks,2)
+})
 import assert from 'node:assert/strict'
 import {createPocketBankVerifyHandler} from '../api/pocket/bank-receive-verify.ts'
 import {rateLimit} from '../api/rate-limit.ts'

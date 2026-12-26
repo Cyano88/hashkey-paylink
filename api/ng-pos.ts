@@ -427,7 +427,7 @@ function looksLikePaycrestInstitutionCode(value: string) {
   return /^[A-Z0-9]{8}$/.test(value.trim())
 }
 
-async function resolvePaycrestInstitutionCode(input: { bankCode?: string; bankName?: string; currency?: string }) {
+async function resolvePaycrestInstitutionCode(input: { bankCode?: string; bankName?: string; currency?: string }, directory?: Awaited<ReturnType<typeof listPaycrestInstitutions>>) {
   const rawCode = cleanText(input.bankCode, '').trim()
   const rawName = cleanText(input.bankName, '').trim()
   if (looksLikePaycrestInstitutionCode(rawCode)) return rawCode.toUpperCase()
@@ -435,7 +435,7 @@ async function resolvePaycrestInstitutionCode(input: { bankCode?: string; bankNa
   const lookup = normalizeBankLookup(rawName || rawCode)
   if (!lookup) return rawCode
 
-  const institutions = await listPaycrestInstitutions(input.currency ?? 'NGN')
+  const institutions = directory ?? await listPaycrestInstitutions(input.currency ?? 'NGN')
   const exact = institutions.find(institution =>
     normalizeBankLookup(institution.code) === lookup ||
     normalizeBankLookup(institution.name) === lookup
@@ -746,6 +746,10 @@ export async function listNgPosInstitutions(currency: unknown = 'NGN') {
   }
   const normalizedCurrency = cleanText(currency, 'NGN').toUpperCase()
   const institutions = await listPaycrestInstitutions(normalizedCurrency)
+  return supportedInstitutions(normalizedCurrency, institutions)
+}
+
+function supportedInstitutions(normalizedCurrency: string, institutions: Awaited<ReturnType<typeof listPaycrestInstitutions>>) {
   if (normalizedCurrency !== 'KES' && normalizedCurrency !== 'TZS') return institutions
   return institutions.filter(row => row.type === 'bank' ||
     (row.type === 'mobile_money' && mobilePayout(normalizedCurrency, row.code)))
@@ -763,9 +767,11 @@ export async function verifyNgPosBankAccount(body: Record<string, unknown>) {
   if (!isPaycrestConfigured()) {
     throw ngPosRequestError(400, 'Paycrest is not configured. Add PAYCREST_API_KEY before verifying bank accounts.')
   }
-  const resolvedBankCode = await resolvePaycrestInstitutionCode({ bankCode, bankName, currency })
-  if (currency === 'KES' || currency === 'TZS') {
-    const banks = await listNgPosInstitutions(currency)
+  // Resolve aliases and validate the route against one fresh directory per request.
+  const directory = currency === 'KES' || currency === 'TZS' ? await listPaycrestInstitutions(currency) : undefined
+  const resolvedBankCode = await resolvePaycrestInstitutionCode({ bankCode, bankName, currency }, directory)
+  if (directory) {
+    const banks = supportedInstitutions(currency, directory)
     if (!banks.some(bank => bank.code === resolvedBankCode)) throw ngPosRequestError(400, 'Select a bank or mobile money provider for this country.')
   }
   if (currency === 'UGX' && !['MOMOUGPC', 'AIRTUGPC'].includes(resolvedBankCode)) throw ngPosRequestError(400, 'Select a supported Uganda mobile money provider.')
