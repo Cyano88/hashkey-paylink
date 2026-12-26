@@ -166,8 +166,9 @@ async function readStatus(owner,id){
   await markPaycrestPosPayment({id,txHash:r.mintHash,payerWallet:order.payer_wallet})
  }
  if(r.state==='checking'){
-  const paid=await svc.paidBeforeFinality()
-  if(!paid)return {state:'checking'}
+  let depositObserved=false
+  const paid=await svc.paidBeforeFinality(()=>{depositObserved=true})
+  if(!paid)return depositObserved?{state:'checking',depositObserved:true}:{state:'checking'}
   await recordGatewayBankSettlement(id,paid.detail,paid.tx)
   await paid.afterSettlement()
   return paidReceipt(id,execution,order,paid.tx)

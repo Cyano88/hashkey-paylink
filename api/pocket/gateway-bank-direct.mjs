@@ -77,7 +77,7 @@ export function directBankGateway(owner,id,domain,deps){
    check(result.state==='checking'||result.state==='funded')
    return {state:'checking'}
   },
-  async paidBeforeFinality(){
+  async paidBeforeFinality(onDeposit){
    const proof=await gateway.journal.bankProof(owner,payment)
    if(!proof)return null
    const {execution,order}=await readOwned(owner,id)
@@ -89,7 +89,14 @@ export function directBankGateway(owner,id,domain,deps){
     order.source_token==='USDC'&&proof.recipient===recipient&&proof.units===units(order.amount_usdc)&&
     proof.bankRevision===orderRevision(owner,id,execution,order,recipient,wallet(order.refund_address),proof.units,deadline))
    const detail=await readProviderDetail(order.paycrest_order_id)
-   if(detail?.id!==order.paycrest_order_id||detail.status!=='settled')return null
+   if(detail?.id!==order.paycrest_order_id)return null
+   if(detail.status!=='settled'){
+    // Scheduling hint only. No chain reads or completion based on deposit events.
+    if(Array.isArray(detail.transactionLogs)&&detail.transactionLogs.some(event=>
+     event?.status==='crypto_deposited'&&typeof event.tx_hash==='string'&&/^0x[0-9a-f]{64}$/i.test(event.tx_hash)
+    ))onDeposit?.()
+    return null
+   }
    const {tx}=await observedBankMint(proof,gateway.clients.base)
    if(!tx)return null
    check(!order.funding_tx_hash||order.funding_tx_hash===tx)

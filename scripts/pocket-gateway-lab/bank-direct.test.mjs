@@ -130,9 +130,20 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  let detail={id:'p',status:'pending'},mintLogs=[mint,log],head=120n
  const quick=directBankGateway('u','bank',domain,{journal,secret:randomBytes(32),request:async()=>{throw Error('no send')},
   readOwned:async()=>state,readProviderDetail:async()=>detail,
-  clients:{base:{...client,getBlock:async p=>({number:head,hash:blockHash}),getLogs:async p=>p.toBlock>=110n?[log]:[],
+  clients:{base:{...client,getBlock:async p=>{reads++;return {number:head,hash:blockHash}},getLogs:async p=>p.toBlock>=110n?[log]:[],
     getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:mintLogs})}}})
- assert.equal(await quick.paidBeforeFinality(),null)
+ let reads=0,hints=0
+ const hint=()=>hints++
+ assert.equal(await quick.paidBeforeFinality(hint),null)
+ for(const [id,status,tx_hash] of [['other','crypto_deposited',hash],['p','order_pending',hash],['p','crypto_deposited','invalid']]){
+  detail={id,status:'pending',transactionLogs:[{status,tx_hash}]}
+  assert.equal(await quick.paidBeforeFinality(hint),null)
+ }
+ assert.equal(hints,0)
+ detail={id:'p',status:'pending',transactionLogs:[{status:'crypto_deposited',tx_hash:hash}]}
+ assert.equal(await quick.paidBeforeFinality(hint),null)
+ assert.equal(hints,1)
+ assert.equal(reads,0)
  detail={id:'other',status:'settled'}
  assert.equal(await quick.paidBeforeFinality(),null)
  detail={id:'p',status:'settled'}
