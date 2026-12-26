@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express'
+import { PaycrestRequestError } from '../paycrest-pos.js'
 import { verifyBankUser } from './bank-auth.js'
 import { rateLimit } from '../rate-limit.js'
 import { verifyNgPosBankAccount } from '../ng-pos.js'
@@ -25,10 +26,10 @@ export function createPocketBankVerifyHandler(dependencies: PocketBankVerifyHand
   const byOwner = rateLimit({ name: 'pocket-bank-lookup-owner', windowMs: 60_000, max: 20, key: req => owners.get(req)! })
   const running = new Map<string, Promise<unknown>>()
   return async function pocketBankVerifyHandler(req: Request, res: Response) {
-    function fail(status: number, code: PocketErrorCode, message: string, retryable: boolean, field?: string) {
+    function fail(status: number, code: PocketErrorCode, message: string, retryable: boolean, field?: string, reason?: 'BANK_ACCOUNT_MISMATCH'|'BANK_ACCOUNT_INVALID') {
       return res.status(status).json({
         ok: false,
-        error: { code, message, retryable, ...(field ? { field } : {}) },
+        error: { code, message, retryable, ...(field ? { field } : {}), ...(reason ? { reason } : {}) },
       })
     }
 
@@ -61,6 +62,16 @@ export function createPocketBankVerifyHandler(dependencies: PocketBankVerifyHand
       if (dependencies.verifyUser === verifyBankUser) console.info('[bank-lookup-ms]', JSON.stringify({auth:Math.round(verified-started),provider:Math.round(performance.now()-verified)}))
       return res.json({ ok: true, ...data })
     } catch (error) {
+      if (error instanceof PaycrestRequestError) {
+        const {code,status} = error
+        const inputError = code === 'BANK_ACCOUNT_MISMATCH' || code === 'BANK_ACCOUNT_INVALID'
+        console.info('[bank-lookup-failed]', JSON.stringify({status, reason:inputError ? code : 'provider', total:Math.round(performance.now()-started)}))
+        if (inputError) return fail(400,'VALIDATION_FAILED',code === 'BANK_ACCOUNT_MISMATCH'
+          ? 'Account number does not match this bank.' : 'Check the bank and account number.',false,'bankAccount',code)
+        // Preserve retryability without forwarding provider text or blaming the recipient.
+        if ([400,404,422].includes(status)) return fail(400,'PROVIDER_UNAVAILABLE','Could not verify these details.',true,'bankAccount')
+        return fail(status === 429 ? 429 : 503,status === 429 ? 'RATE_LIMITED' : 'PROVIDER_UNAVAILABLE','Lookup temporarily unavailable.',true,'bankAccount')
+      }
       const normalized = error as Error & { status?: number }
       if (normalized.status === 400) return fail(400, 'VALIDATION_FAILED', normalized.message, false, 'bankAccount')
       if (normalized.status === 401) return fail(401, 'AUTH_REQUIRED', normalized.message, false)

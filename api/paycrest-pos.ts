@@ -186,6 +186,16 @@ async function paycrestFetch<T>(path: string, init: RequestInit = {}): Promise<T
         }).filter(Boolean).join('; ')
       : firstText((body as any).details, (body as any).detail)
     const message = firstText(validation, (body as any).error, (body as any).message, 'Paycrest request failed.')
+    // An HTTP status alone cannot distinguish a bad pairing from a provider outage.
+    if (path === '/v2/verify-account' && [400,404,422].includes(response.status)) {
+      const detail = message.trim().replace(/^account(?:Identifier|Number)\s*:\s*/i, '')
+      if (/^(?:the )?account number (?:does not|doesn't) match (?:the )?(?:selected )?(?:bank|institution)[.!]?$/i.test(detail)) {
+        throw new PaycrestRequestError(message,response.status,'BANK_ACCOUNT_MISMATCH')
+      }
+      if (/^(?:(?:bank )?account(?: number)? (?:was )?not found|invalid (?:bank )?account(?: number)?)[.!]?$/i.test(detail)) {
+        throw new PaycrestRequestError(message,response.status,'BANK_ACCOUNT_INVALID')
+      }
+    }
     throw new PaycrestRequestError(message, response.status, response.status === 404 || response.status === 503 ? 'PAYCREST_ROUTE_UNAVAILABLE' : 'PAYCREST_REQUEST_FAILED')
   }
   return unwrapData<T>(body)

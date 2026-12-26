@@ -63,3 +63,23 @@ test('IP allowance is isolated from other API requests and still enforces its ca
  assert.equal((await run(bank,'u')).statusCode,429)
  assert.equal((await run(bank,'u','another')).statusCode,200)
 })
+
+test('only explicit verify-account responses identify a mismatch, outages remain retryable',async t=>{
+ const key=process.env.PAYCREST_API_KEY
+ t.after(()=>{if(key===undefined)delete process.env.PAYCREST_API_KEY;else process.env.PAYCREST_API_KEY=key})
+ process.env.PAYCREST_API_KEY='fixture'
+ const handler=createPocketBankVerifyHandler({verifyUser,verifyAccount:verifyNgPosBankAccount})
+ let response
+ t.mock.method(globalThis,'fetch',async()=>response)
+ for(const [status,message,reason] of [
+  [400,'Account number does not match the selected bank.','BANK_ACCOUNT_MISMATCH'],
+  [422,'Account not found','BANK_ACCOUNT_INVALID'],
+  [400,'Account verification failed'],[404,'Route not found'],[503,'Invalid account'],[401,'Unauthorized']
+ ]){
+  response=Response.json({message},{status})
+  const result=await run(handler,'test-owner','fixture',{...body,bank_code:'TESTBANK'})
+  assert.equal(result.body.error.reason,reason)
+  assert.equal(result.body.error.retryable,!reason)
+  if(!reason)assert.notEqual(result.body.error.message,message)
+ }
+})
