@@ -99,10 +99,10 @@ export async function closeDeliveredBank(repository,execution,tx){
  if(e.state==='submitted'||e.state==='processing')e=await update('completed')
  check(e.state==='completed')
 }
-function paidReceipt(id,execution,order,txHash){
+async function paidReceipt(id,execution,order,txHash){
  if(execution.state!=='completed'){
   // A failed write leaves the execution in the existing retry queue. Never resend funds.
-  void closeDeliveredBank(executions,execution,txHash).catch(()=>console.warn('[gateway] bank ledger update deferred'))
+  await closeDeliveredBank(executions,execution,txHash).catch(()=>console.warn('[gateway] bank ledger update deferred'))
  }
   return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
    ...bankCashAmounts(execution,order.amount_usdc),

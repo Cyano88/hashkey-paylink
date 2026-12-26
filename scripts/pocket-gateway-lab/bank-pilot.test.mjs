@@ -25,6 +25,27 @@ test('verified delivery closes once and can resume after a partial ledger update
  await closeDeliveredBank(repo,row={...row,state:'submitted'},tx)
  assert.deepEqual(states,['submitted','completed','completed'])
 })
+test('restart after submitted write closes the same payment without another submission',async()=>{
+ const {closeDeliveredBank}=await import('../../api/pocket/gateway-bank-pilot.mjs')
+ const tx='0x'+'ce'.repeat(32)
+ let saved={kind:'bank_payout',metadata:{funding:'gateway-direct'},state:'authorized',ownerId:'owner',id:'id'}
+ const writes=[]
+ const repo={update:async input=>{
+  assert.equal(saved.state,input.expectedState)
+  assert.equal(saved.id,input.intentId)
+  assert.equal(saved.ownerId,input.ownerId)
+  if(input.state==='completed'&&writes.length===1&&first)throw Error('write interrupted')
+  writes.push(input.state)
+  return saved={...saved,state:input.state,transactionHash:input.transactionHash}
+ }}
+ let first=true
+ await assert.rejects(closeDeliveredBank(repo,saved,tx),/write interrupted/)
+ first=false
+ await closeDeliveredBank(repo,structuredClone(saved),tx)
+ await closeDeliveredBank(repo,structuredClone(saved),tx)
+ assert.deepEqual(writes,['submitted','completed'])
+ assert.equal(saved.transactionHash,tx)
+})
 test('retain exact provider terms separately from mutable provider status',()=>{
  const snap=bankSnapshot(order)
  assert.equal(snap.bankPrincipal,'500000')

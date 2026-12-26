@@ -107,7 +107,9 @@ export function directBankGateway(owner,id,domain,deps){
    check(row.revision===orderRevision(owner,id,execution,order,wallet(order.receive_address),wallet(order.refund_address),units(order.amount_usdc),deadline))
    check(row.transactions.length===1&&/^0x[0-9a-f]{64}$/.test(row.transactions[0]))
    if(order.funding_tx_hash)check(order.funding_tx_hash===row.transactions[0])
-   if(row.delivered){
+   // A restart may leave the ledger unfinished after the journal clears its finality timer.
+   // Only reuse the stored settlement when the independently verified mint matches.
+   if(row.delivered||(row.state==='funded'&&order.status==='settled'&&order.tx_hash===row.transactions[0])){
     check(order.status==='settled'&&order.tx_hash===row.transactions[0])
     return {state:'delivered',tx:row.transactions[0]}
    }

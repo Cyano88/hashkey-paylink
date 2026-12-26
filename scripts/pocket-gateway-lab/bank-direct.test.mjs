@@ -162,6 +162,8 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  assert.equal(result.funded,1)
  assert.equal(await journal.bankUsed('u'),true)
  assert.equal((await journal.lookup('u',q.payment)).state,'funded')
+ assert.deepEqual(await svc.status(),{state:'delivered',tx:hash})
+ state.order.tx_hash=''
  state.order.status='pending'
  assert.equal((await svc.status()).state,'awaiting-provider')
  state.order.status='refunded'

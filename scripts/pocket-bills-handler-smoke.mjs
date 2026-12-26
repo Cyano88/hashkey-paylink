@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createPocketBillsCatalogHandler, createPocketBillsQuoteHandler, createPocketBillsPayHandler, createPocketBillsVerifyHandler, confirmPocketBillPayment } from '../api/pocket/bills.ts'
+import { createPocketBillsCatalogHandler, createPocketBillsQuoteHandler, createPocketBillsPayHandler, createPocketBillsVerifyHandler, confirmPocketBillPayment, syncBillExecution } from '../api/pocket/bills.ts'
 import { createPocketBillsStore } from '../api/pocket/bills-store.ts'
 import { VtpassClientError } from '../api/vtpass-client.ts'
 import { readVtpassPhase0Config } from '../api/vtpass-config.ts'
@@ -471,9 +471,19 @@ assert.equal(finalizing.body.error.retryable, true)
 assert.equal((await executions.findByResource('did:privy:owner-1', unverifiedId))?.state, 'submitted')
 assert.equal(purchaseCalls, callsBeforeUnverified)
 
+const beforeReview=now
+now+=25*60*60*1000
+const missing=await request(payHandler,{action:'confirm',intent_id:unverifiedId,tx_hash:'0x'+'e'.repeat(64)})
+assert.equal(missing.body.error.retryable,true)
+assert.equal((await executions.findByResource('did:privy:owner-1',unverifiedId)).state,'needs_review')
+assert.equal(purchaseCalls,callsBeforeUnverified)
 verifyMode = 'success'
-const recovered = await confirmPocketBillPayment(dependencies, 'did:privy:owner-1', unverifiedId, `0x${'e'.repeat(64)}`)
+const lateReceipt={...dependencies,verifyTransfer:async input=>({...await dependencies.verifyTransfer(input),confirmedAt:new Date(beforeReview).toISOString()})}
+const recovered = await confirmPocketBillPayment(lateReceipt, 'did:privy:owner-1', unverifiedId, `0x${'e'.repeat(64)}`)
 assert.equal(recovered.state, 'delivered')
+await syncBillExecution(dependencies,recovered)
+assert.equal((await executions.findByResource('did:privy:owner-1',unverifiedId)).state,'completed')
+now=beforeReview
 assert.equal(purchaseCalls, callsBeforeUnverified + 1)
 await confirmPocketBillPayment(dependencies, 'did:privy:owner-1', unverifiedId, `0x${'e'.repeat(64)}`)
 assert.equal(purchaseCalls, callsBeforeUnverified + 1, 'Recovery cannot vend twice')

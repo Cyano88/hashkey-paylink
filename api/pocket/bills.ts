@@ -425,7 +425,7 @@ export function createPocketBillsQuoteHandler(dependencies: BillsDependencies) {
 
 export async function confirmPocketBillPayment(dependencies: BillsDependencies, ownerId: string, intentId: string, txHash: string) {
   const current = await dependencies.store.getOwnedIntent(ownerId, intentId)
-  if (!current.txHash) {
+  if (!current.txHash && (current.state !== 'awaiting_payment' || !current.submittedTxHash || current.submittedTxHash !== txHash)) {
     await dependencies.store.recordSubmittedPayment(ownerId, intentId, txHash)
   }
   let confirmedAt: string | undefined
@@ -447,8 +447,15 @@ export async function confirmPocketBillPayment(dependencies: BillsDependencies, 
       paymentAmountUsdc = verification.amount
     } catch (error) {
       const failure = paymentVerificationError(error)
-      if (failure.code === 'BILLS_PAYMENT_PENDING' || failure.code === 'BILLS_PAYMENT_VERIFIER_UNAVAILABLE') {
-        await syncBillExecution(dependencies, await dependencies.store.getOwnedIntent(ownerId, intentId))
+      // Never infer non-payment from a timeout. Retain the original hash for recovery.
+      const overdue = dependencies.now() - current.quoteExpiresAt >= 24 * 60 * 60_000
+      if (overdue || failure.code === 'BILLS_PAYMENT_PENDING' || failure.code === 'BILLS_PAYMENT_VERIFIER_UNAVAILABLE') {
+        const latest = await dependencies.store.getOwnedIntent(ownerId, intentId)
+        const execution = await syncBillExecution(dependencies, latest)
+        if (overdue && !latest.txHash && latest.state === 'awaiting_payment' && latest.submittedTxHash === txHash &&
+            execution.state === 'submitted' && execution.transactionHash === txHash) {
+          await dependencies.executions.update({ownerId,intentId:execution.id,expectedState:'submitted',state:'needs_review',failureCode:'BILL_RECEIPT_UNVERIFIED'})
+        }
       }
       throw failure
     }
