@@ -515,6 +515,30 @@ const ugProvider={...provider,
 let ugPurchases=0
 const ugDeps={...dependencies,provider:ugProvider,config:{...config,environment:'live'}}
 const ugQuote=createPocketBillsQuoteHandler(ugDeps),ugCatalog=createPocketBillsCatalogHandler(ugDeps)
+// Limits must use the same destination, currency and operator as the purchase.
+for(const [country,currency] of [['NG','NGN'],['UG','UGX'],['KE','KES']]){
+ for(const category of ['airtime','data']){
+  const calls=[]
+  const limitsCatalog=createPocketBillsCatalogHandler({...ugDeps,
+   store:{...ugDeps.store,consumeMutationLimit:async()=>{},readLimitUsage:async()=>({airtime:{remainingTodayUsd:1},otherBills:{remainingTodayUsd:1}})},
+   provider:{...ugProvider,listInternationalVariations:async(c,op,type)=>{
+    calls.push([c,op,type])
+    const rate=c==='KE'?10:0.4
+    return type==='1'?[{fixedPrice:false,minimum:50,maximum:500000,rate}]:
+     [100,250].map(amount=>({fixedPrice:true,minimum:50,maximum:500000,amount,chargedAmount:amount*rate}))
+   }}})
+  const reply=await request(limitsCatalog,{}, {method:'GET',query:{category,country,limits:'true'}})
+  assert.equal(reply.statusCode,200,country+' '+category)
+  const limits=reply.body.data.limits
+  assert.equal(limits.currency,currency)
+  assert.equal(limits.country,country)
+  assert.deepEqual(calls,country==='NG'?[]:[[country,'246',category==='airtime'?'1':'4']])
+  if(country!=='NG'){
+   const expected=category==='airtime'?(country==='KE'?140:3500):(country==='KE'?100:250)
+   assert.equal(limits.services[0].availableMaximum,expected)
+  }
+ }
+}
 const ugInput={country:'UG',category:'airtime',service_id:'ug-246',phone:'0700000000',amount_local:'1000',amount_ngn:'0.01',payer_wallet:'0x2222222222222222222222222222222222222222'}
 const ug=await request(ugQuote,ugInput,{idempotencyKey:'bill:uganda:quote:0001'})
 assert.equal(ug.statusCode,200,JSON.stringify(ug.body));const ugIntent=ug.body.data.intent

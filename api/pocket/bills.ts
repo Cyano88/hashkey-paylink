@@ -1,6 +1,6 @@
 import {readBillCountryLimits} from './bill-country-limits.js'
 import {billAsset, billToken, usdtBillsAllowed, usdtBillsCanaryQuoteAllowed} from './bills-asset.js'
-import {billDestination,normalizeInternationalBillPhone,billLocalCurrency,isInternationalBillCountry} from '../../src/pocket/lib/pocketBillCountry.js'
+import {billDestination,normalizeInternationalBillPhone,billLocalCurrency,isInternationalBillCountry,type PocketBillCountry} from '../../src/pocket/lib/pocketBillCountry.js'
 import {internationalOperator,priceInternationalBill,type InternationalBill} from '../vtpass-international.js'
 import { randomUUID } from 'node:crypto'
 import type { Request, Response } from 'express'
@@ -83,7 +83,7 @@ function normalizeBillerCode(value: unknown, category: 'tv' | 'electricity') {
   return /^\d{8,15}$/.test(code) ? code : ''
 }
 
-async function servicesForCategory(provider: VtpassClient, category: BillsCategory, country = 'NG') {
+async function servicesForCategory(provider: VtpassClient, category: BillsCategory, country: PocketBillCountry = 'NG') {
   if (country !== 'NG') {
     if (category !== 'airtime' && category !== 'data') throw new PocketBillsStoreError('BILLS_COUNTRY_UNAVAILABLE','Only airtime and mobile data are currently available outside Nigeria.',400)
     return provider.listInternationalOperators(country, category === 'data' ? '4' : '1')
