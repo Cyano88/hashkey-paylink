@@ -88,7 +88,22 @@ export async function directAction(owner,body){
  check(body.action==='cashConfirm'&&body.userToken&&body.approval&&body.signature&&body.token)
  return svc.confirm(body.token,body.signature)
 }
+// Called only after both the provider settlement and matching mint are durable.
+// The journal independently retains the finalized-block check.
+export async function closeDeliveredBank(repository,execution,tx){
+ check(execution.kind==='bank_payout'&&execution.metadata?.funding==='gateway-direct'&&/^0x[a-f0-9]{64}$/.test(tx))
+ let e=execution
+ const update=state=>repository.update({ownerId:e.ownerId,intentId:e.id,expectedState:e.state,state,transactionHash:tx})
+ if(e.state==='authorized'&&!e.transactionHash)e=await update('submitted')
+ check(e.transactionHash===tx)
+ if(e.state==='submitted'||e.state==='processing')e=await update('completed')
+ check(e.state==='completed')
+}
 function paidReceipt(id,execution,order,txHash){
+ if(execution.state!=='completed'){
+  // A failed write leaves the execution in the existing retry queue. Never resend funds.
+  void closeDeliveredBank(executions,execution,txHash).catch(()=>console.warn('[gateway] bank ledger update deferred'))
+ }
   return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
    ...bankCashAmounts(execution,order.amount_usdc),
    txHash,amount:order.amount_usdc,fiatCurrency:order.fiat_currency,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
@@ -145,7 +160,7 @@ async function readStatus(owner,id){
  }
  if(result.state==='refunded'&&['authorized','submitted','processing'].includes(e.state))await update('failed',{failureCode:'PROVIDER_REFUNDED',metadata:{bankReturn:result.transaction}})
  if(result.state==='settled'&&e.state==='completed'){
-  return paidReceipt(id,execution,order,e.transactionHash)
+  return paidReceipt(id,e,order,e.transactionHash)
  }
  return {state:result.state==='settled'?'checking':result.state,amountReturned:result.amountReturned}
 }

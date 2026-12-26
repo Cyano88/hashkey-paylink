@@ -6,6 +6,25 @@ import {createPocketBankWithdrawHandler} from '../../api/pocket/bank-withdraw.ts
 const receive='0x'+'a'.repeat(40),refund='0x'+'b'.repeat(40)
 const providerAccount={amountToTransfer:'0.52',network:'base',currency:'USDC',validUntil:new Date(Date.now()+300000).toISOString(),receiveAddress:receive}
 const order={source:'bank-withdraw',refund_address:refund,receive_address:receive,amount_usdc:'0.52',raw:{amount:'0.5',providerAccount}}
+test('verified delivery closes once and can resume after a partial ledger update',async()=>{
+ const {closeDeliveredBank}=await import('../../api/pocket/gateway-bank-pilot.mjs')
+ const tx='0x'+'af'.repeat(32)
+ let row={kind:'bank_payout',metadata:{funding:'gateway-direct'},state:'authorized',ownerId:'owner',id:'id'}
+ const states=[]
+ const repo={update:async input=>{
+  assert.equal(input.expectedState,row.state)
+  assert.equal(input.transactionHash,tx)
+  states.push(input.state)
+  return row={...row,state:input.state,transactionHash:tx}
+ }}
+ await closeDeliveredBank(repo,row,tx)
+ await closeDeliveredBank(repo,row,tx)
+ assert.deepEqual(states,['submitted','completed'])
+ await assert.rejects(closeDeliveredBank(repo,{...row,state:'submitted'},'0x'+'ef'.repeat(32)))
+ await assert.rejects(closeDeliveredBank(repo,{...row,state:'failed'},tx))
+ await closeDeliveredBank(repo,row={...row,state:'submitted'},tx)
+ assert.deepEqual(states,['submitted','completed','completed'])
+})
 test('retain exact provider terms separately from mutable provider status',()=>{
  const snap=bankSnapshot(order)
  assert.equal(snap.bankPrincipal,'500000')

@@ -631,6 +631,10 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
     return updateOwned(ownerId, intentId, intent => {
       if (intent.txHash) return
       assertState(intent, ['awaiting_payment'], 'Payment submission')
+      // Repeated-byte fixtures must not reserve the only submission slot in live mode.
+      if (intent.providerEnvironment === 'live' && /^0x([0-9a-f]{2})\1{31}$/.test(txHash)) {
+        throw new PocketBillsStoreError('BILLS_INVALID_TX_HASH', 'A valid Base transaction hash is required.')
+      }
       if (intent.submittedTxHash && intent.submittedTxHash !== txHash) throw new PocketBillsStoreError('BILLS_TX_HASH_MISMATCH', 'This bill already has a submitted payment.', 409)
       intent.submittedTxHash = txHash
     })
