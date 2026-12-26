@@ -38,7 +38,7 @@ async function iris(path:string,body:unknown){
  check(res.ok)
  return res.json()
 }
-export async function fastQuote(wallet:Address,arc:Address,arcId:string,amount:string,post=iris):Promise<FastPlan>{
+async function candidate(wallet:Address,arc:Address,arcId:string,amount:string,post:typeof iris){
  const hookData=fastHook(wallet,arc)
  const q=await post('burn/usdc/6/26',{amount,feeToken:token,requests:[
   {type:'FORWARD',params:{hookData,destinationCaller:executor}},{type:'PRE_FINALITY'}]})
@@ -46,10 +46,17 @@ export async function fastQuote(wallet:Address,arc:Address,arcId:string,amount:s
   /^[0-9]{1,16}$/.test(q.feeTotalAmount)&&q.expiry?.mode==='TIMESTAMP')
  const expiry=Number(q.expiry.expiresAt)*1000
  check(Number.isSafeInteger(expiry)&&expiry>Date.now()+45000&&expiry<Date.now()+180000)
- const verified=await post('validate/usdc/6',{abiSignature:burn,args:[amount,'26',padHex(executor),token,padHex(executor),hookData,[q.signedQuote,wallet]]})
- check(verified.claimable===true&&verified.feeToken?.toLowerCase()===token&&String(verified.feeTotalAmount)===String(q.feeTotalAmount)&&
-  verified.signedQuote===q.signedQuote&&Number(verified.expiry?.expiresAt)===Number(q.expiry.expiresAt))
- return {arc,arcId,providerFee:String(q.feeTotalAmount),expiry,signedQuote:q.signedQuote}
+ const validation=post('validate/usdc/6',{abiSignature:burn,args:[amount,'26',padHex(executor),token,padHex(executor),hookData,[q.signedQuote,wallet]]})
+ // Start verification immediately. A concurrent wallet failure must not leave a rejected promise.
+ const validated=validation.then(verified=>verified.claimable===true&&verified.feeToken?.toLowerCase()===token&&String(verified.feeTotalAmount)===String(q.feeTotalAmount)&&
+  verified.signedQuote===q.signedQuote&&Number(verified.expiry?.expiresAt)===Number(q.expiry.expiresAt)).catch(()=>false)
+ const plan:FastPlan={arc,arcId,providerFee:String(q.feeTotalAmount),expiry,signedQuote:q.signedQuote}
+ return {plan,validated}
+}
+export async function fastQuote(wallet:Address,arc:Address,arcId:string,amount:string,post=iris):Promise<FastPlan>{
+ const {plan,validated}=await candidate(wallet,arc,arcId,amount,post)
+ check(await validated)
+ return plan
 }
 export function fastBatch(plan:FastPlan,wallet:Address,amount:bigint,totalFee:bigint){
  const fee=BigInt(plan.providerFee),gas=totalFee-fee
@@ -64,7 +71,7 @@ export function fastBatch(plan:FastPlan,wallet:Address,amount:bigint,totalFee:bi
  ]]})
 }
 const defaults={
- quote:fastQuote,rate:readEthUsdcRate,
+ quote:candidate,post:iris,rate:readEthUsdcRate,
  balance:async(address:string)=>(await import('../circle-solana-email.js')).gatewayBaseUsdcBalance(address,'base'),
  estimator:async(p:Wallet)=>(await import('../circle-solana-email.js')).ownedBatchEstimator(p)
 }
@@ -83,8 +90,8 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
  check(input.chain==='base'&&isAddress(input.walletAddress)&&!!arcId&&/^[1-9][0-9]{0,15}$/.test(credit))
  const d={...defaults,...deps},wallet=input.walletAddress,amount=BigInt(credit)
  const started=Date.now()
- const [plan,rate,available,estimate]=await Promise.all([
-  reviewStep('quote',()=>d.quote(wallet,arc,arcId,credit)),reviewStep('rate',()=>d.rate()),
+ const [{plan,validated},rate,available,estimate]=await Promise.all([
+  reviewStep('quote',()=>d.quote(wallet,arc,arcId,credit,d.post)),reviewStep('rate',()=>d.rate()),
   reviewStep('balance',()=>d.balance(wallet)),reviewStep('wallet',()=>d.estimator(input))])
  const provider=BigInt(plan.providerFee)
  const key=input.walletId+':'+wallet.toLowerCase()
@@ -95,9 +102,17 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
   // One extra pass on the same live plan instead of replaying the entire review.
   if(i===4&&(Date.now()-started>=10000||plan.expiry<=Date.now()+45000))break
   const fee=provider+gas,debit=amount+fee
-  if(debit>BigInt(Number.MAX_SAFE_INTEGER))return {code:'cap'} as const
-  if(debit>available)return {code:'insufficient'} as const
-  const next=nativeFeeToUsdcUnits(await reviewStep('simulation',()=>estimate(fastBatch(plan,wallet,amount,fee))),rate)
+  if(debit>BigInt(Number.MAX_SAFE_INTEGER)||debit>available){
+   check(await validated)
+   return debit>BigInt(Number.MAX_SAFE_INTEGER)?{code:'cap'} as const:{code:'insufficient'} as const
+  }
+  // Only a read-only simulation can overlap validation. No second pass, cache
+  // write or review until Circle has validated this exact quote.
+  const [native]=await Promise.all([
+   reviewStep('simulation',()=>estimate(fastBatch(plan,wallet,amount,fee))),
+   reviewStep('quote',async()=>check(await validated))
+  ])
+  const next=nativeFeeToUsdcUnits(native,rate)
   // A cached starting point must match exactly. Later passes use this quote's own estimates.
   if(i===0?gas===next&&next>0n:coversDepositGas(gas,next)){
    if(!(plan.expiry>Date.now()+45000))console.warn('[gateway] base-review expiry')

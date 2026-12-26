@@ -9,7 +9,7 @@ const wallet='0x'+'11'.repeat(20),arc='0x'+'22'.repeat(20),recipient='0x'+'33'.r
 const hash='0x'+'44'.repeat(32),dest='0x'+'55'.repeat(32),blockHash='0x'+'66'.repeat(32)
 const plan={arc,arcId:'arc1',providerFee:'25000',signedQuote:'0x1234',expiry:Date.now()+120000}
 const params={chain:'base',walletAddress:wallet,walletId:'base1',userToken:'secret'}
-const mocks={quote:async()=>plan,rate:async()=>200000000000n,balance:async()=>2000000n,estimator:async()=>async()=>'0.000001'}
+const mocks={quote:async()=>({plan,validated:Promise.resolve(true)}),rate:async()=>200000000000n,balance:async()=>2000000n,estimator:async()=>async()=>'0.000001'}
 test('Base gas estimate can settle down slightly but cannot underfund or apply a large cushion',async()=>{
  const {coversDepositGas}=await import('../../api/pocket/gateway-gas-quote.ts')
  for(const [gas,current,ok] of [[2000,1995,true],[2000,2001,false],[2000,1979,false],[50000,49899,false],[1,0,false],[201,200,true]])
@@ -24,7 +24,7 @@ test('fee drift settles on one plan and persistent drift stops without a review'
  for(const settles of [true,false]){
   let quotes=0,calls=0
   const request=fastReview({...params,walletId:'drift-'+settles},arc,'arc1','1000000',{...mocks,
-   quote:async()=>{quotes++;return plan},estimator:async()=>async()=>'0.00000'+Math.min(++calls,settles?4:5)})
+   quote:async()=>{quotes++;return mocks.quote()},estimator:async()=>async()=>'0.00000'+Math.min(++calls,settles?4:5)})
   if(settles)assert.equal((await request).fee,'33000')
   else await assert.rejects(request,{code:'DEPOSIT_FEE_UNSTABLE'})
   assert.equal(quotes,1)
@@ -69,6 +69,24 @@ test('Max saves a simulation but rechecks the exact batch and accepts no stale f
  calls=0
  assert.equal((await fastReview(p,arc,'arc1','1971001',deps)).code,'insufficient')
  assert.equal(calls,1)
+})
+test('simulation overlaps validation but rejected quotes cannot produce a review', {timeout:3000},async()=>{
+ for(const valid of [false,true]){
+  let release,started,calls=0
+  const validation=new Promise(resolve=>{release=resolve})
+  const simulated=new Promise(resolve=>{started=resolve})
+  const q={feeTotalAmount:'25000',signedQuote:'0x1234',burnAmount:'1000000',feeToken:token,expiry:{mode:'TIMESTAMP',expiresAt:Math.floor(Date.now()/1000)+110}}
+  const request=fastReview({...params,walletId:'validation'},arc,'arc1','1000000',{
+   rate:mocks.rate,balance:mocks.balance,post:async path=>path.startsWith('burn')?q:validation,
+   estimator:async()=>async()=>{calls++;started();return '0.000001'}
+  })
+  await simulated
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls,1)
+  release({...q,claimable:valid})
+  if(valid){assert.equal((await request).fee,'27000');assert.equal(calls,2)}
+  else await assert.rejects(request,/Fast deposit unavailable/)
+ }
 })
 test('quote must be valid and bound to source and destination',async()=>{
  const q={...plan,feeTotalAmount:'25000',burnAmount:'1000000',feeToken:token,expiry:{mode:'TIMESTAMP',expiresAt:Math.floor(Date.now()/1000)+115}}
