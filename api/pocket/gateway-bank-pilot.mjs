@@ -173,12 +173,14 @@ async function readStatus(owner,id){
   await markPaycrestPosPayment({id,txHash:r.mintHash,payerWallet:order.payer_wallet})
  }
  if(r.state==='checking'){
+  const started=Date.now()
   let depositObserved=false
   const paid=await svc.paidBeforeFinality(()=>{depositObserved=true})
   if(!paid)return depositObserved?{state:'checking',depositObserved:true}:{state:'checking'}
   if(paid.state==='verify-refund'||paid.state==='needs-review')return {state:paid.state}
   if(paid.state==='handed-off'){
    if(!await recordGatewayBankHandoff(id,order.paycrest_order_id,paid.tx))return {state:'checking'}
+   if(!order.gateway_handoff_tx)console.info('[bank-handoff-ms]',Date.now()-started)
    return sentReceipt(id,execution,order,paid.tx)
   }
   check(paid.state==='settled')

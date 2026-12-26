@@ -338,7 +338,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) return res.status(400).json({ ok: false, error: 'Enter a valid payout amount.' })
         if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) return res.status(400).json({ ok: false, error: 'Open your Base Circle wallet before withdrawing.' })
         if (!accountNumber || !text(req.body?.account_name) || !text(req.body?.bank_code)) return res.status(400).json({ ok: false, error: 'Enter a valid destination bank account.' })
-        const review: BankReviewContext = { identity: { userId: identity.userId, email: identity.email ?? '' }, mark }
+        const review: BankReviewContext = { gatewayDirect:Boolean(pilot), identity: { userId: identity.userId, email: identity.email ?? '' }, mark }
         // Only public pricing overlaps beneficiary checks. Never prepare an order speculatively.
         if(pilot){
           review.quote=readBankQuote(currency,asset).catch(()=>null)

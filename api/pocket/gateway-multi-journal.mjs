@@ -44,8 +44,8 @@ export function multiJournal(query,notify){
  // Only expose a dispatched bank proof to the internal settlement reader.
  async function bankProof(owner,payment){
   if(!payment.startsWith('bank-direct:'))throw Error('Invalid payment')
-  const [row]=await sql("SELECT proofs FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment=$2 AND dispatched IS NOT NULL AND transactions IS NULL",[owner,payment])
-  return row?.proofs?.length===1?row.proofs[0]:null
+  const [row]=await sql("SELECT proofs, (dispatched BETWEEN now()-interval '16 seconds' AND now()-interval '4 seconds') AS recent FROM pocket_gateway_multi_v1 WHERE owner=$1 AND payment=$2 AND dispatched IS NOT NULL AND transactions IS NULL",[owner,payment])
+  return row?.proofs?.length===1?{...row.proofs[0],recent:row.recent===true}:null
  }
  // A verified payout may free the spending slot before Base finality.
  // transactions + due means observed only. lookup stays checking until drain

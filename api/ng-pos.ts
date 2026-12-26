@@ -896,6 +896,7 @@ export async function createNgPosMerchant(req: Request, body: Record<string, unk
 
 // Internal only. The HTTP handler never accepts identity from the request body or headers.
 export type BankReviewContext = {
+  gatewayDirect?: boolean
   rates?: import('./pocket/spending-limits.js').BankReviewRates
   quote?: Promise<Awaited<ReturnType<typeof readBankQuote>> | null>
   identity: { userId: string; email: string }
@@ -1500,7 +1501,9 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
         }, true, Boolean(review), capacityQuote, review?.rates)
       }
       if(order.source==='ngpos')await checkCheckoutBuyerAllowance(payerIdentity.userId,order,true)
-      schedulePaycrestOrderReconciliation(order.intent_id)
+      // Gateway deposits mint from zero. The dedicated payout worker verifies
+      // the signed mint and handles refunds, not the wallet-transfer scanner.
+      if(order.source!=='bank-withdraw'||!review?.gatewayDirect)schedulePaycrestOrderReconciliation(order.intent_id)
       const execution = await syncOwnedPosExecution(order)
       return res.json({ ok: true, order, payment_execution: execution ? { id: execution.id, state: execution.state } : undefined })
     }

@@ -9,7 +9,7 @@ const contents=`
 import {reservePocketBankAllowance} from './api/pocket/transfer-allowance'
 import {pocketFiatCurrency} from './src/pocket/lib/pocketFiatCorridors'
 export async function run(test){
- const review=test.warm!==undefined?{identity:{userId:'test'},mark:()=>{},quote:Promise.resolve(test.warm)}:undefined,action='createOfframpOrder',req={},body={intent_id:'test',refund_address:'wallet',payer_name:'Test',ensure_payable:true}
+ const review=test.warm!==undefined?{gatewayDirect:test.direct,identity:{userId:'test'},mark:()=>{},quote:Promise.resolve(test.warm)}:undefined,action='createOfframpOrder',req={},body={intent_id:'test',refund_address:'wallet',payer_name:'Test',ensure_payable:true}
  const res={json:x=>x,status:code=>({json:x=>({code,...x})})}, cleanText=(x,y)=>x||y,isAddress=()=>true
  const source='bank-withdraw',merchant={merchant_id:'m',country:test.country||'NG',encrypted_bank_details:'fixture',source}
  const intent={merchant_id:'m',source,amount_ngn:test.amount||'2000.00',estimated_amount_usdc:'',source_token:'USDC',expires_at:new Date(Date.now()+120000)}
@@ -18,7 +18,7 @@ export async function run(test){
  const readBankQuote=()=>{test.rates++;const scale=test.country==='UG'?1:100
  const band=Number(test.band??1),minimum=Math.ceil(band*test.rate*scale-1e-9)/scale
  return {bankMinimumFiat:merchant.country==='NG'?Math.max(1000,band>1?minimum:0):minimum,bankMinimum:String(band),rate:test.rate,expiresAt:Date.now()+20000,stale:test.stale}},decryptBankDetails=()=>({}),resolvePaycrestInstitutionCode=()=>'fixture'
- const syncOwnedPosExecution=()=>null,schedulePaycrestOrderReconciliation=()=>{},reconcilePaycrestOrderPayment=async()=>null
+ const syncOwnedPosExecution=()=>null,schedulePaycrestOrderReconciliation=()=>{test.scans++},reconcilePaycrestOrderPayment=async()=>null
  const createPaycrestOfframpOrder=()=>{test.orders++;return {source,amount_usdc:test.debit}}
  ${file.slice(start,end)}
 }`
@@ -35,6 +35,11 @@ const bundle=await build({stdin:{contents,resolveDir:process.cwd(),loader:'ts'},
 const {run}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 const fixture=()=>({orders:0,rates:0,rate:1470,debit:'0.695'})
 const fresh={currency:'NGN',asset:'USDC',rate:1470,bankMinimumFiat:1000,expiresAt:Date.now()+30000}
+for(const direct of [true,false]){
+ const test={...fixture(),direct,warm:fresh,scans:0}
+ assert.equal((await run(test)).ok,true)
+ assert.equal(test.scans,direct?0:1)
+}
 for(const change of [{},{currency:'KES'},{asset:'USDT'},{expiresAt:0},{stale:true}]){
  const test={...fixture(),warm:{...fresh,...change}}
  assert.equal((await run(test)).ok,true)

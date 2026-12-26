@@ -26,7 +26,17 @@ export async function scanDelivery(row,base){
   return scanAt(row,base,'finalized')
 }
 
-// For an independently settled bank payout only. Never use this to unlock Gateway funds.
+// This is evidence of a deposit, never authorization to unlock funds or mark a bank payout settled.
+export async function recentBankMint(row,base){
+  if(!row.recent||!row.bankRevision||!/^0x[a-f0-9]{64}$/.test(row.hash))return null
+  // One indexed lookup scoped to this exact server-signed transfer. No wallet history scan.
+  const logs=await base.getLogs({address:row.minter,event,args:{transferSpecHash:row.hash},fromBlock:BigInt(row.cursor),toBlock:'latest'})
+  if(logs.length!==1||!matches(logs[0],row)||!/^0x[a-f0-9]{64}$/.test(logs[0].transactionHash))return null
+  // Check canonical receipt, confirmations, exact USDC mint and attestation independently.
+  const {tx}=await observedBankMint(row,base,logs[0].transactionHash)
+  return tx??null
+}
+
 export async function observedBankMint(row,base,depositHash){
   check(row.bankRevision&&[6,26].includes(row.domain)&&row.minter==='0x2222222d7164433c4c09b0b0d809a9b52c04c205'&&
     row.token==='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'&&/^0x[a-f0-9]{64}$/.test(row.hash))
@@ -49,9 +59,16 @@ export function deliveryBatch(client){
  return (rows,total,observed,early=false)=>scanUnifiedDelivery(rows,total,base,observed,early)
 }
 async function scanAt(row,base,blockTag,knownTx){
-  check(await base.getChainId()===(row.destinationDomain===26?5042:8453))
-  const head=await base.getBlock({blockTag})
-  const number=blockTag==='latest'?head.number-2n:head.number
+  let height
+  if(blockTag==='latest'&&knownTx&&row.bankRevision&&base.getBlockNumber){
+    const [chain,latest]=await Promise.all([base.getChainId(),base.getBlockNumber({cacheTime:0})])
+    check(chain===8453&&row.destinationDomain!==26)
+    height=latest
+  }else{
+    check(await base.getChainId()===(row.destinationDomain===26?5042:8453))
+    height=(await base.getBlock({blockTag})).number
+  }
+  const number=blockTag==='latest'?height-2n:height
   const fromBlock=BigInt(row.cursor)
   if(typeof number!=='bigint'||number<fromBlock)return {}
   if(knownTx){

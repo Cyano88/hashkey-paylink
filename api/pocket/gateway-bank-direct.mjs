@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {isAddress,parseUnits,zeroAddress} from 'viem'
 import {verifyBankReturn} from './gateway-bank-refund.mjs'
-import {observedBankMint} from './gateway-delivery.mjs'
+import {observedBankMint,recentBankMint} from './gateway-delivery.mjs'
 import {multiAuthorization} from './gateway-multi.mjs'
 
 function check(value){if(!value)throw Error('Bank transfer needs a new review')}
@@ -100,8 +100,18 @@ export function directBankGateway(owner,id,domain,deps){
     if(['expired','failed','cancelled','canceled','rejected','reverted'].includes(detail.status))return {state:'needs-review'}
    }
    if(detail.status!=='settled'){
-    if(!['initiated','created','pending','processing','deposited','fulfilling','fulfilled','validated','settling'].includes(detail.status)||
-       typeof hint!=='string'||!/^0x[0-9a-f]{64}$/i.test(hint))return null
+    if(!['initiated','created','pending','processing','deposited','fulfilling','fulfilled','validated','settling'].includes(detail.status))return null
+    if(!deposits.length&&order.gateway_handoff_tx){
+     check(!order.funding_tx_hash||order.funding_tx_hash===order.gateway_handoff_tx)
+     return {state:'handed-off',tx:order.gateway_handoff_tx}
+    }
+    if(!deposits.length&&!order.funding_tx_hash&&proof.recent&&now()<deadline+120000){
+     const tx=await recentBankMint(proof,gateway.clients.base)
+     if(!tx)return null
+     onDeposit?.()
+     return {state:'handed-off',tx}
+    }
+    if(typeof hint!=='string'||!/^0x[0-9a-f]{64}$/i.test(hint))return null
     onDeposit?.()
     const hash=hint.toLowerCase()
     check(!order.funding_tx_hash||order.funding_tx_hash===hash)

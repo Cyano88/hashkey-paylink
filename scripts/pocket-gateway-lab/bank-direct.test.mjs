@@ -152,9 +152,17 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  let detail={id:'p',status:'pending'},mintLogs=[mint,log],head=120n
  const quick=directBankGateway('u','bank',domain,{journal,secret:randomBytes(32),request:async()=>{throw Error('no send')},
   readOwned:async()=>state,readProviderDetail:async()=>detail,
-  clients:{base:{...client,getBlock:async p=>{reads++;return {number:head,hash:blockHash}},getLogs:async p=>{scans++;return p.toBlock>=110n?[log]:[]},
+  clients:{base:{...client,getBlockNumber:async()=>{reads++;return head},getBlock:async p=>{reads++;return {number:head,hash:blockHash}},getLogs:async p=>{
+    if(p.toBlock==='latest'){
+     probes++
+     assert.equal(p.args.transferSpecHash,transferHash(spec))
+     assert.equal(p.fromBlock,100n)
+     return probeLogs
+    }
+    scans++;return p.toBlock>=110n?[log]:[]
+   },
     getTransactionReceipt:async()=>({status:'success',transactionHash:hash,blockNumber:110n,blockHash,logs:mintLogs})}}})
- let reads=0,hints=0,scans=0
+ let reads=0,hints=0,scans=0,probes=0,probeLogs=[]
  const hint=()=>hints++
  assert.equal(await quick.paidBeforeFinality(hint),null)
  for(const [id,status,tx_hash] of [['other','crypto_deposited',hash],['p','order_pending',hash],['p','crypto_deposited','invalid']]){
@@ -162,6 +170,36 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
   assert.equal(await quick.paidBeforeFinality(hint),null)
  }
  assert.equal(hints,0)
+ assert.equal(probes,0)
+ await db.query("UPDATE pocket_gateway_multi_v1 SET dispatched=now()-interval '6 seconds' WHERE payment=$1",[q.payment])
+ detail={id:'p',status:'pending'}
+ assert.equal(await quick.paidBeforeFinality(),null)
+ assert.equal(probes,1)
+ probeLogs=[log,log]
+ assert.equal(await quick.paidBeforeFinality(),null)
+ probeLogs=[log]
+ head=111n
+ assert.equal(await quick.paidBeforeFinality(),null)
+ head=112n
+ mintLogs=[log]
+ await assert.rejects(quick.paidBeforeFinality())
+ mintLogs=[mint,log]
+ assert.deepEqual(await quick.paidBeforeFinality(),{state:'handed-off',tx:hash})
+ assert.equal(await journal.bankUsed('u'),true)
+ assert.equal(posts,1)
+ for(const status of ['refunded','failed','expired','cancelled']){
+  detail.status=status
+  assert.equal(await quick.paidBeforeFinality(),null)
+ }
+ detail.status='pending'
+ await db.query("UPDATE pocket_gateway_multi_v1 SET dispatched=now()-interval '30 seconds' WHERE payment=$1",[q.payment])
+ assert.equal(await quick.paidBeforeFinality(),null)
+ assert.equal(probes,5)
+ state.order.gateway_handoff_tx=hash
+ assert.deepEqual(await quick.paidBeforeFinality(),{state:'handed-off',tx:hash})
+ assert.equal(probes,5)
+ delete state.order.gateway_handoff_tx
+ reads=0
  detail={id:'p',status:'pending',transactionLogs:[{status:'crypto_deposited',tx_hash:hash}]}
  assert.equal(reads,0)
  head=111n
