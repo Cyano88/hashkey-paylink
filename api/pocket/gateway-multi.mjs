@@ -83,10 +83,11 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    return {burnIntent,signature,...(domain===5?{}:{contractSigner:true})}
   })
   // Only elapsed stages, never wallet addresses, signatures or payment identifiers.
+  let timedWithdrawal=false
   let last=performance.now()
   const times={}
   function mark(label){
-   if(!bankPayment)return
+   if(!bankPayment&&!timedWithdrawal)return
    const at=performance.now()
    times[label]=Math.round(at-last)
    last=at
@@ -95,6 +96,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    let stage='quote'
    try{
    const {binding:fresh,estimate,links,ownWallet}=await context(owner,payment)
+   timedWithdrawal=sendOnly&&!bankPayment&&ownWallet&&batch.length===1
    mark('quote')
    stage='recipient-binding'
    if(bankPayment)check(validBankQuote(estimate))
@@ -103,7 +105,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    check((to===6||(to===26||to===5)&&!bankPayment)&&intents.every(i=>i.spec.destinationDomain===to))
    stage='network'
    const destinationClient=clients[chains[to]]
-   const withdrawal=sendOnly&&!bankPayment&&ownWallet&&batch.length===1
+   const withdrawal=timedWithdrawal
    const parallelDestination=bankPayment||(withdrawal&&to!==5)
    let cursor=null
    if(bankPayment){
@@ -179,6 +181,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    const response=await request('https://gateway-api.circle.com/v1/transfer?enableForwarder=true',{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/json'},body:JSON.stringify(batch)})
+   if(timedWithdrawal){mark('gateway');console.info('[withdraw-dispatch-ms]',JSON.stringify(times))}
    if(bankPayment){mark('gateway');console.info('[bank-dispatch-ms]',JSON.stringify(times))}
    if(!bankPayment&&!response.ok)console.warn('[gateway] cash send provider status',response.status)
    if(response.ok&&sendOnly&&!bankPayment){

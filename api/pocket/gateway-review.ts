@@ -157,6 +157,9 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
      followupMs=Date.now()-followupStart
     }
    }
+   if(action==='send-confirm'||action==='send-status'){
+    console.info('[gateway] send timing',action,result.state,'authMs',authenticatedAt-requestStart,'operationMs',Date.now()-checkedAt)
+   }
    if(deposit&&Date.now()-requestStart>=1000){
     const cpu=process.cpuUsage(cpuStart)
     console.info('[gateway] slow deposit',action,arc?'arc':'base','authMs',authenticatedAt-requestStart,'routeMs',checkedAt-authenticatedAt,'operationMs',Date.now()-checkedAt,'followupMs',followupMs,'processCpuMs',Math.round((cpu.user+cpu.system)/1000))

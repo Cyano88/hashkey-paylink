@@ -32,10 +32,31 @@ for(const network of ['base','arc'])test(network+' verified wallet credit before
  assert.equal((await history()).cashDebited,undefined)
  const due=()=>db.query('UPDATE pocket_gateway_multi_v1 SET due=now()')
  const drain=()=>journal.drain(client,client)
- await drain()
+ const nextDue=async()=>(await db.query("SELECT due < now()+interval '8 seconds' AS soon FROM pocket_gateway_multi_v1")).rows[0].soon
+ const unavailable={...client,getBlockNumber:async()=>{throw Error('RPC unavailable')}}
+ await journal.drain(unavailable,unavailable)
+ assert.equal(await nextDue(),true,'read errors must not leave the 90s scan lease')
  assert.equal((await journal.lookup(owner,payment)).state,'checking')
  assert.equal(notices.length,0)
- valid=true;await due()
+ let height=111n
+ client.getBlockNumber=async()=>height
+ const logs=client.getLogs
+ client.getLogs=async q=>q.toBlock>=log.blockNumber?logs():[]
+ await due();await drain()
+ assert.equal((await journal.lookup(owner,payment)).state,'checking','must keep two blocks of depth')
+ height=112n
+ await due();await drain()
+ assert.equal(await nextDue(),true,'missing mint still must not count as credit')
+ assert.equal((await journal.lookup(owner,payment)).state,'checking')
+ assert.equal(notices.length,0)
+ valid=true
+ const original=client.getBlock
+ client.getBlock=async q=>q.blockNumber===110n?{hash:hash(6)}:original(q)
+ await due();await drain()
+ assert.equal((await journal.lookup(owner,payment)).state,'checking','noncanonical mint must not count')
+ assert.equal(notices.length,0)
+ client.getBlock=original
+ await due()
  await Promise.all([drain(),drain()])
  assert.equal((await journal.lookup(owner,payment)).state,'funded')
  assert.equal((await history()).cashDebited,'2.810413')

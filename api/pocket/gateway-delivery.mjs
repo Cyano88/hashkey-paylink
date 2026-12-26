@@ -51,6 +51,7 @@ export function deliveryBatch(client){
   return reads.get(key)
  }
  const base={
+  getBlockNumber:client.getBlockNumber?()=>once('head',()=>client.getBlockNumber({cacheTime:0})):undefined,
   getChainId:()=>once('chain',()=>client.getChainId()),
   getBlock:q=>once('block:'+(q.blockTag??q.blockNumber),()=>client.getBlock(q)),
   getTransactionReceipt:q=>once('receipt:'+q.hash,()=>client.getTransactionReceipt(q)),
@@ -67,6 +68,11 @@ async function scanAt(row,base,blockTag,knownTx){
     earlyReceipt={receipt}
     check(chain===8453&&row.destinationDomain!==26)
     height=latest
+  }else if(blockTag==='latest'&&row.sendReceipt?.ownWallet){
+    const [chain,head]=await Promise.all([base.getChainId(),base.getBlockNumber
+      ?base.getBlockNumber({cacheTime:0}):base.getBlock({blockTag}).then(block=>block.number)])
+    check(chain===(row.destinationDomain===26?5042:8453)&&typeof head==='bigint')
+    height=head
   }else{
     check(await base.getChainId()===(row.destinationDomain===26?5042:8453))
     height=(await base.getBlock({blockTag})).number
@@ -94,20 +100,22 @@ async function scanAt(row,base,blockTag,knownTx){
     const [log]=logs
     check(logs.length===1&&matches(log,row)&&log.blockNumber>=fromBlock&&log.blockNumber<=toBlock&&
       /^0x[0-9a-f]{64}$/.test(log.transactionHash)&&/^0x[0-9a-f]{64}$/.test(log.blockHash))
-    const r=await base.getTransactionReceipt({hash:log.transactionHash})
+    // Read the canonical block alongside the receipt only for verified self withdrawals.
+    const [r,block]=await Promise.all([base.getTransactionReceipt({hash:log.transactionHash}),
+      blockTag==='latest'&&row.sendReceipt?.ownWallet?base.getBlock({blockNumber:log.blockNumber}):undefined])
     check(r.status==='success'&&r.transactionHash===log.transactionHash&&r.blockNumber===log.blockNumber&&
       r.blockHash===log.blockHash&&r.logs.some(l=>matches(l,row)&&l.logIndex===log.logIndex))
-    return verifyReceipt(row,base,r)
+    return verifyReceipt(row,base,r,block)
   }
 }
-async function verifyReceipt(row,base,r){
+async function verifyReceipt(row,base,r,block){
     if(row.bankRevision||row.sendReceipt?.ownWallet){
       const transfer=keccak256(toHex('Transfer(address,address,uint256)'))
       check(r.logs.filter(l=>!l.removed&&same(l.address,row.token)&&l.topics.length===3&&
         l.topics[0]===transfer&&l.topics[1]===padHex('0x00')&&l.topics[2]===padHex(row.recipient)&&
         l.blockNumber===r.blockNumber&&l.blockHash===r.blockHash&&l.transactionHash===r.transactionHash&&l.data===toHex(BigInt(row.units),{size:32})).length===1)
     }
-    check((await base.getBlock({blockNumber:r.blockNumber})).hash===r.blockHash)
+    check((block??await base.getBlock({blockNumber:r.blockNumber})).hash===r.blockHash)
     return {tx:r.transactionHash}
 }
 

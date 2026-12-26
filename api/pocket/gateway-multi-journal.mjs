@@ -118,7 +118,14 @@ export function multiJournal(query,notify){
     const early=own&&!job.transactions&&!job.overdue
     const scan=network===5?(rows,total)=>scanSolana(rows,total,solana,early):network===26?scanArc:scanBase
     if(!scan)throw Error('Missing destination client')
-    const result=await scan(job.proofs,String(job.total),job.transactions,early)
+    let result
+    try{result=await scan(job.proofs,String(job.total),job.transactions,early)}
+    catch(error){
+     if(!early)throw error
+     // A failed read is inconclusive. Release the scan lease on the normal
+     // bounded schedule without moving the cursor or replaying the payment.
+     result={state:'checking',cursors:{}}
+    }
     if(job.transactions){
      if(result.state==='funded'&&result.transactions.length===1&&result.transactions[0]===job.transactions[0]){
       const changed=await sql(`UPDATE pocket_gateway_multi_v1 SET due=NULL
