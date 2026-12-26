@@ -56,8 +56,11 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   const [row]=await sql('SELECT id,state,source_chain FROM pocket_gateway_deposit_v1 WHERE active_owner=$1',[owner])
   return row?{id:row.id,state:row.state,...(row.source_chain==='arc'?{chain:'arc'}:{})}:null
  }
- async function settle(id:string){
-  const [row]=await sql(`UPDATE pocket_gateway_deposit_v1 SET due=now()+interval '45 seconds',settlement_checks=settlement_checks+1
+ async function settle(id:string,observedHash?:string){
+  // Claim the first check atomically with recording Circle's hash. A racing
+  // status request or worker must not acquire the same verification lease.
+  const [row]=observedHash?await sql(`UPDATE pocket_gateway_deposit_v1 SET state='settling',hash=$2,
+   due=now()+interval '45 seconds',settlement_checks=1 WHERE id=$1 AND state='approval' RETURNING *`,[id,observedHash]):await sql(`UPDATE pocket_gateway_deposit_v1 SET due=now()+interval '45 seconds',settlement_checks=settlement_checks+1
    WHERE id=$1 AND state='settling' AND due<=now() RETURNING *`,[id])
   if(!row)return
   check(row.source_chain==='arc'||row.source_chain==='base')
@@ -82,8 +85,9 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   }
   if(verified){
    const [credited]=await sql(`UPDATE pocket_gateway_deposit_v1 SET state='completed',active_owner=NULL,active_wallet=NULL,due=NULL,credited_at=now(),arc_hash=$3
-    WHERE id=$1 AND state='settling' AND hash=$2 RETURNING owner`,[id,row.hash,arcHash])
+    WHERE id=$1 AND state='settling' AND hash=$2 RETURNING owner,state,credit,fee,hash,source_chain,(fast_plan IS NOT NULL) AS fast_plan`,[id,row.hash,arcHash])
    if(credited&&d.query===defaults.query)d.notify(credited.owner,id)
+   return credited
   }
  }
  async function recoverDeposit(row:{id:string;wallet_id:string;wallet:string;source_chain:'base'|'arc'}){
@@ -221,6 +225,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    await sql("UPDATE pocket_gateway_deposit_v1 SET state='approval',challenge=$2 WHERE id=$1 AND state='creating'",[id,challenge.challengeId])
    return {id,state:'approval',challengeId:challenge.challengeId}
   }
+  let observedHash:string|undefined
   const resume=action==='deposit-confirm'&&b.resume===true
   if((action==='deposit-status'||resume)&&row.state==='approval'){
    const observed=await d.inspect({...input,challengeId:row.challenge})
@@ -240,11 +245,12 @@ export function depositService(overrides:Partial<typeof defaults>={}){
     const outcome=observed.approvalOutcome==='cancelled'?'cancelled':observed.approvalOutcome==='expired'?'expired':'failed'
     await sql("UPDATE pocket_gateway_deposit_v1 SET state=$2,active_owner=NULL,active_wallet=NULL WHERE id=$1 AND state='approval'",[id,outcome])
    }else if('txHash' in observed&&typeof observed.txHash==='string'&&/^0x[a-f0-9]{64}$/i.test(observed.txHash)){
-    await sql("UPDATE pocket_gateway_deposit_v1 SET state='settling',hash=$2,due=now(),settlement_checks=0 WHERE id=$1 AND state='approval'",[id,observed.txHash.toLowerCase()])
+    observedHash=observed.txHash.toLowerCase()
+    if(resume)await sql("UPDATE pocket_gateway_deposit_v1 SET state='settling',hash=$2,due=now(),settlement_checks=0 WHERE id=$1 AND state='approval'",[id,observedHash])
    }
   }
-  if(action==='deposit-status'&&(row.state==='approval'||row.state==='settling'||row.state==='creating'))await settle(id)
-  const final=await get()
+  const credited=action==='deposit-status'&&(observedHash||row.state==='settling')?await settle(id,observedHash):undefined
+  const final=credited??(row.state==='completed'?row:await get())
   if(final.state==='completed')return {id,state:'completed',receipt:{
    credit:final.credit,fee:final.fee,txHash:final.hash,chain:final.source_chain,...(final.fast_plan?{fast:true}:{})
   }}

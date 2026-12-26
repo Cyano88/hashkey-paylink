@@ -92,11 +92,12 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  const {PGlite}=await import(process.env.POCKET_PGLITE)
  const db=new PGlite()
  t.after(()=>db.close())
+ let proofs=0
  let enabled=false,arcId='arc1',calls=0,observed={status:'awaiting_approval'},landed=false
  const deps={query:(s,a)=>db.query(s,a),fastEnabled:()=>enabled,fastReview:(...a)=>fastReview(...a,mocks),
  read:async key=>{const chain=key.endsWith(':arc-mainnet')?'arc':'base';return {privyUserId:'me',chain,purpose:'payment',circleBlockchain:chain.toUpperCase(),circleWalletId:chain==='arc'?arcId:'base1',circleWalletAddress:chain==='arc'?arc:wallet}},
  authorize:async a=>a==='valid',baseBalance:mocks.balance,create:async()=>({challengeId:'challenge-'+(++calls)}),
- inspect:async()=>observed,fastProof:async()=>landed?dest:null}
+ inspect:async()=>observed,fastProof:async()=>{proofs++;return landed?dest:null}}
  deps.verifiedCashSource=async(owner,w,c,ref,units)=>owner==='me'&&w===wallet&&c==='base'&&ref==='swap:real'&&units==='980000'
  let service=depositService(deps)
  const go=(action,body)=>service.handle('me',{action:'deposit-'+action,userToken:'secret',...body})
@@ -143,13 +144,20 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  id=(await review()).id
  await confirm()
  observed={txHash:hash,status:'pending'}
- assert.equal((await status()).state,'settling')
+ const racing=await Promise.all([status(),status()])
+ assert.ok(racing.every(r=>r.state==='settling'))
+ assert.equal(proofs,1)
  assert.equal((await review()).id,id)
  enabled=false
  service=depositService(deps)
  landed=true
  await db.query("UPDATE pocket_gateway_deposit_v1 SET due=now() WHERE state='settling'")
- assert.equal((await status()).state,'completed')
+ const paid=await status()
+ assert.equal(paid.state,'completed')
+ assert.equal(paid.receipt.txHash,hash)
+ assert.equal(paid.receipt.fast,true)
+ assert.deepEqual(await status(),paid)
+ assert.equal(proofs,2)
  assert.equal((await service.cashHistory('me')).length,1)
  assert.equal((await service.cashHistory('other')).length,0)
  assert.equal(calls,2)

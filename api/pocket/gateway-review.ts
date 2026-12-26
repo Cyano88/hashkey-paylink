@@ -92,7 +92,11 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
     }else if(deposit&&((!arc&&action==='deposit-review'&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')||!await d.canDeposit(owner,arc?'arc':'base')))return reject(409,'wallet')
    }
    if(!deposit&&b.destinationChain==='arc'&&!arcEnabled())return reject(503,'unavailable')
+   const checkedAt=Date.now()
    const result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
+   if(deposit&&Date.now()-requestStart>=1000){
+    console.info('[gateway] slow deposit',action,arc?'arc':'base','precheckMs',checkedAt-requestStart,'operationMs',Date.now()-checkedAt)
+   }
    if(action==='send-balance')return res.json({ok:true,route:'cash-send',...result,...(!arcEnabled()?{arcAvailable:false}:{}),
     destinations:['base',...(arcEnabled()&&d.ready()?['arc']:[]),...(solanaDelivery&&d.ready()?['solana']:[])]})
    if(deposit&&action==='deposit-review'&&b.fast===true&&result.state==='review'){
