@@ -2,6 +2,7 @@ import { isDatabaseDisconnect } from '../postgres-connection.js'
 import {baseStablecoin} from '../../src/lib/baseStablecoins.js'
 import {usdtPayoutAllowed} from './usdt-payout-gate.js'
 import { forwardPocketRequest } from './forward-request.js'
+import {readBankQuote} from './fx-quote.js'
 import {reservePocketBankAllowance} from './transfer-allowance.js'
 import { normalizePayoutAccount, pocketFiatCurrency, validPayoutCountry } from '../../src/pocket/lib/pocketFiatCorridors.js'
 import type { Request, Response } from 'express'
@@ -337,6 +338,8 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) return res.status(400).json({ ok: false, error: 'Open your Base Circle wallet before withdrawing.' })
         if (!accountNumber || !text(req.body?.account_name) || !text(req.body?.bank_code)) return res.status(400).json({ ok: false, error: 'Enter a valid destination bank account.' })
         const review: BankReviewContext = { identity: { userId: identity.userId, email: identity.email ?? '' }, mark }
+        // Only public pricing overlaps beneficiary checks. Never prepare an order speculatively.
+        if(pilot)review.quote=readBankQuote(currency,asset).catch(()=>null)
         const [beneficiary, replay] = await Promise.all([
           dependencies.authorizeBankAccount(req, {...req.body, currency, account_number: accountNumber}, undefined, review.identity),
           dependencies.executions.findByIdempotency(identity.userId, 'bank_payout', idempotencyKey)

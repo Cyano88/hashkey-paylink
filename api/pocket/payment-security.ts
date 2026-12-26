@@ -166,7 +166,11 @@ export function createPocketPaymentSecurityHandler(overrides: Partial<Dependenci
         await writeStore(key, { ...current, failedAttempts, lockedUntil, updatedAt: now })
         return res.status(401).json({ ok: false, error: failedAttempts >= 5 ? 'Too many incorrect attempts. Try again shortly.' : 'That Pocket PIN is incorrect.', lockedUntil })
       }
-      await writeStore(key, { ...current, failedAttempts: 0, lockedUntil: 0, updatedAt: now })
+      // A first-try verification has no failure state to clear. Avoid rewriting
+      // the same PIN record and overwriting a concurrent attempt with stale data.
+      if (action !== 'verify' || current.failedAttempts !== 0 || current.lockedUntil !== 0) {
+        await writeStore(key, { ...current, failedAttempts: 0, lockedUntil: 0, updatedAt: now })
+      }
       if (action === 'change') {
         const record = await newPinRecord(cleanPin(req.body?.newPin), now, dependencies.random)
         await writeStore(key, { ...record, createdAt: current.createdAt })

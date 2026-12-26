@@ -93,8 +93,15 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    check((to===6||(to===26||to===5)&&!bankPayment)&&intents.every(i=>i.spec.destinationDomain===to))
    stage='network'
    const destinationClient=clients[chains[to]]
-   if(to!==5)check(await destinationClient.getChainId()===(to===26?5042:8453))
-   const cursor=to===5?null:await destinationClient.getBlockNumber({cacheTime:0})
+   let cursor=null
+   if(bankPayment){
+    const [network,height]=await Promise.all([destinationClient.getChainId(),destinationClient.getBlockNumber({cacheTime:0})])
+    check(to===6&&network===8453)
+    cursor=height
+   }else if(to!==5){
+    check(await destinationClient.getChainId()===(to===26?5042:8453))
+    cursor=await destinationClient.getBlockNumber({cacheTime:0})
+   }
    if(to!==5)check(typeof cursor==='bigint'&&cursor>0n)
    const proofs=await Promise.all(batch.map(async({burnIntent:intent,signature},i)=>{
     const {spec:s}=intent,domain=s.sourceDomain,chain=chains[domain],link=links[chain]

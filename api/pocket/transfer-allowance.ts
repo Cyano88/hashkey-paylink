@@ -33,10 +33,11 @@ export function reserveAllowance(ledger:Ledger|undefined,input:{id:string;amount
  const charge:Charge={id:input.id,day,dayPolicy:ALLOWANCE_DAY_POLICY,amount:input.amount,usdUnits:input.usdUnits,state:'reserved',createdAt:input.now,binding:input.binding,providerOrderId:input.providerOrderId}
  return {charges:[...current.charges.filter(c=>c.id!==input.id),charge]}
 }
-async function refreshReleases(owner:string) {
- const ledger=await readDurableJson<Ledger>(key(owner));if(!ledger)return
+async function refreshReleases(owner:string,known?:{ledger:Ledger|undefined}) {
+ const ledger=known?known.ledger:await readDurableJson<Ledger>(key(owner));if(!ledger)return
  const {getDurablePaycrestPosOrders}=await import('../paycrest-pos.js')
  const candidates=ledger.charges.filter(c=>c.state==='reserved'&&currentAllowanceCharge(c,Date.now()))
+ if(!candidates.length)return
  const orders=new Map((await getDurablePaycrestPosOrders(candidates.map(c=>c.id))).map(o=>[o.intent_id,o]))
  const release:Charge[]=[],valuations=new Map<string,number>()
  for(const charge of candidates){const order=orders.get(charge.id);if(!order)continue
@@ -55,14 +56,30 @@ export async function pocketTransferAllowance(owner:string) {
  return {level:verification.level,country:verification.country,paymentLevel:level,limitCurrency:'USD' as const,dailyLimitUsd,usedUsd,remainingUsd:Math.max(0,dailyLimitUsd-usedUsd),basicDailyLimitUsd:BASIC_BANK_DAILY_USD,advancedDailyLimitUsd:ADVANCED_BANK_DAILY_USD,resetsAt:new Date(nextAllowanceReset(now)).toISOString()}
 }
 export async function reservePocketBankAllowance(owner:string,input:{id:string;amount:string;currency:string;usdc?:string;token?:'USDC'|'USDT';providerOrderId?:string},checkOnly=false,review=false) {
- const verification=await readPocketKycLevel(owner),level=verification.paymentLevel||verification.level
+ const [verification,ledger]=await Promise.all([readPocketKycLevel(owner),readDurableJson<Ledger>(key(owner))])
+ const level=verification.paymentLevel||verification.level
  if(level==='none')throw failure('KYC_BASIC_REQUIRED','Complete Basic verification to use bank transfers.')
- await refreshReleases(owner)
- const existing=(await readDurableJson<Ledger>(key(owner)))?.charges.find(c=>c.id===input.id&&c.state==='reserved'),binding=JSON.stringify([input.currency,input.amount])
+ // Load capacity alongside release reconciliation for a validated bank review.
+ // Always re-read the limit ledger after both, and still reserve atomically at dispatch.
+ const probe=async()=>{
+  const {readPocketBankPayoutLimit}=await import('./spending-limits.js')
+  const fiat=input.currency==='TZS'?'TZS':input.currency==='KES'?'KES':input.currency==='UGX'?'UGX':'NGN'
+  return readPocketBankPayoutLimit(fiat,review?usdUnits(input.usdc):undefined)
+ }
+ const early=checkOnly&&review&&['NGN','UGX','KES','TZS'].includes(input.currency)&&!ledger?.charges.some(c=>c.id===input.id)
+  ?probe().then(value=>({value}),error=>({error})):null
+ await refreshReleases(owner,{ledger})
+ const current=early?ledger:await readDurableJson<Ledger>(key(owner))
+ const existing=current?.charges.find(c=>c.id===input.id&&c.state==='reserved'),binding=JSON.stringify([input.currency,input.amount])
  if(existing){if(existing.binding!==binding)throw failure('KYC_LIMIT_BINDING','This transfer amount changed. Start a new payment.');if(!currentAllowanceCharge(existing,Date.now())){const {getPaycrestPosOrder}=await import('../paycrest-pos.js');const order=await getPaycrestPosOrder(input.id);if(order?.tx_hash)return}}
  if(!['NGN','UGX','KES','TZS'].includes(input.currency)||!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(input.amount))throw failure('KYC_LIMIT_UNAVAILABLE','Enter a valid payout amount.')
  const parts=input.amount.split('.'),amount=existing?.amount??Number(BigInt(parts[0])*100n+BigInt((parts[1]||'').padEnd(2,'0'))),dollarUnits=usdUnits(input.usdc)
- if(checkOnly){const {readPocketBankPayoutLimit}=await import('./spending-limits.js');const capacity=await readPocketBankPayoutLimit(input.currency==='TZS'?'TZS':input.currency==='KES'?'KES':input.currency==='UGX'?'UGX':'NGN',review?dollarUnits:undefined);if(dollarUnits>Math.floor(capacity.maxUsdc*1000000))throw failure('KYC_TRANSFER_CAPACITY','This transfer exceeds current bank payout capacity. Choose a lower amount.')}
+ if(checkOnly){
+  const result=await early
+  if(result&&'error' in result)throw result.error
+  const capacity=result?result.value:await probe()
+  if(dollarUnits>Math.floor(capacity.maxUsdc*1000000))throw failure('KYC_TRANSFER_CAPACITY','This transfer exceeds current bank payout capacity. Choose a lower amount.')
+ }
  const next=(r:Ledger|undefined)=>reserveAllowance(r,{id:input.id,amount,usdUnits:dollarUnits,level,now:Date.now(),binding,providerOrderId:input.providerOrderId})
  if(checkOnly){next(await readDurableJson<Ledger>(key(owner)));return}
  await mutateDurableJson<Ledger>(key(owner),next)

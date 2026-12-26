@@ -896,6 +896,7 @@ export async function createNgPosMerchant(req: Request, body: Record<string, unk
 
 // Internal only. The HTTP handler never accepts identity from the request body or headers.
 export type BankReviewContext = {
+  quote?: Promise<Awaited<ReturnType<typeof readBankQuote>> | null>
   identity: { userId: string; email: string }
   mark: (stage: string) => void
 }
@@ -910,7 +911,7 @@ export async function createNgPosBankReceive(req: Request, body: Record<string, 
   if (review && body.direct_payout === true) {
     // Start the existing single-flight capacity read early. The mandatory
     // allowance check still waits for a valid value before creating an order.
-    void readBankQuote(currency, baseStablecoin(body.source_asset)).catch(() => undefined)
+    review.quote ??= readBankQuote(currency, baseStablecoin(body.source_asset)).catch(() => null)
     void import('./pocket/spending-limits.js').then(m => m.readPocketBankPayoutLimit(currency)).catch(() => undefined)
   }
   const idempotencyKey = creationIdempotencyKey(req, body)
@@ -1421,7 +1422,10 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
           if (existing) usdc = existing.amount_usdc
           else {
             review?.mark('eligibility')
-            const quote = await readBankQuote(currency, baseStablecoin(intent.source_token))
+            const asset=baseStablecoin(intent.source_token)
+            const warm=await review?.quote
+            const quote=warm && warm.currency===currency && (warm.asset??'USDC')===asset &&
+              !warm.stale && warm.expiresAt>Date.now() ? warm : await readBankQuote(currency,asset)
             review?.mark('rate')
             if (quote.stale || quote.expiresAt <= Date.now() || !Number.isFinite(quote.rate) || quote.rate <= 0) {
               return res.status(503).json({ ok: false, error: 'Bank rates are unavailable. Try again shortly.' })
