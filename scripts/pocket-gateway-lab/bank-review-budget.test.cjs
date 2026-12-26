@@ -30,8 +30,20 @@ function fixture(){
  const mod={exports:{}}
  const {code}=transformSync(readFileSync('api/pocket/gateway-bank-pilot.mjs','utf8'),{format:'cjs'})
  new Function('require','module','exports',code)(id=>mocks[id]||{},mod,mod.exports)
- return {calls,action:mod.exports.directAction}
+ return {calls,action:mod.exports.directAction,include:mod.exports.includeBankReview}
 }
+test('inline review is opt-in, owner bound and cannot dispatch',async()=>{
+ const {include,calls}=fixture()
+ const order={intentId:'id'}
+ for(const source of [undefined,'cashConfirm',{action:'cashConfirm'}])assert.equal(await include('owner',order,source),order)
+ assert.deepEqual(calls,{orders:0,executions:0})
+ for(const source of ['base','arc']){
+  const result=await include('owner',order,source)
+  assert.equal(result.cashReview.sourceChain,source)
+  assert.equal(result.intentId,'id')
+ }
+ assert.deepEqual(await include('other',order,'base'),{...order,cashReviewError:'review'})
+})
 const body={action:'cashReview',intent_id:'id',sourceChain:'base'}
 test('one owner-bound snapshot per bank review, never cached between requests',async()=>{
  const {action,calls}=fixture()

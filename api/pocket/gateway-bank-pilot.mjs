@@ -79,12 +79,23 @@ export function bankReviewResponse(order,execution,chain,q){
   return {payment:q.payment,recipient,credit:q.credit,principal:execution.metadata.bankPrincipal,
    sourceChain:chain,maxDebit:q.maxDebit,estimatedFee:q.estimatedFee,expiresAt:q.expiresAt,token:q.token,data,digest}
 }
+// Opt-in only. Never forward client actions, tokens or signatures into this path.
+export async function includeBankReview(owner,order,source){
+ if(source!=='arc'&&source!=='base')return order
+ try{
+  const cashReview=await directAction(owner,{action:'cashReview',intent_id:order.intentId,sourceChain:source})
+  return {...order,cashReview}
+ }catch(error){
+  return {...order,cashReviewError:error instanceof Error&&error.message==='cash-insufficient'?'low':'review'}
+ }
+}
 export async function directAction(owner,body){
  const id=body.intent_id,chain=body.sourceChain
  check(typeof id==='string'&&id.length>0&&id.length<160)
  if(body.action==='cashStatus')return reconcileDirect(owner,id)
- check(await bankCashAvailable(owner)&&['base','arc'].includes(chain))
- const [snapshot,secret]=await Promise.all([owned(owner,id),cashReviewKey()])
+ check(['base','arc'].includes(chain))
+ const [snapshot,secret,available]=await Promise.all([owned(owner,id),cashReviewKey(),bankCashAvailable(owner)])
+ check(available)
  const svc=service(owner,id,chain,body,snapshot,secret)
  if(body.action==='cashReview'){
   const {order,execution}=snapshot
