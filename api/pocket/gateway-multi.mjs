@@ -1,4 +1,5 @@
 // Bind each Base cash authorization to the authenticated sender and the reviewed transfer.
+import {expiredBeforeDispatch} from './gateway-dispatch.mjs'
 import {createHmac,createPublicKey,verify,timingSafeEqual} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {encodePacked} from 'viem'
@@ -198,7 +199,9 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     throw error
    }
   },submit:async()=>{
-   check(now()<expiresAt)
+   const beforeDeadline=now()<expiresAt
+   if(!beforeDeadline&&payment.startsWith('cash-send:'))return expiredBeforeDispatch
+   check(beforeDeadline)
    mark('journal')
    const response=await request('https://gateway-api.circle.com/v1/transfer?enableForwarder=true',{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),

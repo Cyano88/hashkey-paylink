@@ -1,3 +1,4 @@
+import {expiredBeforeDispatch} from './gateway-dispatch.mjs'
 import {randomUUID} from 'node:crypto'
 import {scanSolana,solanaDelivery} from './gateway-solana-delivery.mjs'
 import {deliveryBatch} from './gateway-delivery.mjs'
@@ -96,6 +97,12 @@ export function multiJournal(query,notify){
   // Even an interrupted or ambiguous dispatch must never be automatically replayed.
   let fees
   try{fees=await submit()}catch{return {state:'checking',needsReview:true}}
+  if(fees===expiredBeforeDispatch&&payment.startsWith('cash-send:')){
+   // Only this claim's submitter knows the HTTP call was never made.
+   const removed=await sql('DELETE FROM pocket_gateway_multi_v1 WHERE claim=$1 AND active_owner=$2 AND payment=$3 AND transactions IS NULL RETURNING claim',[claim,owner,payment])
+   if(removed.length===1)throw Object.assign(new Error('Cash send not submitted'),{unsubmittedPayment:payment,reason:'review'})
+   return {state:'checking',needsReview:true}
+  }
   if(ownProof)try{
    const fee=withdrawalFee(ownProof,fees)
    if(fee!==undefined)await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=jsonb_set(proofs,'{0,sendReceipt,actualFee}',to_jsonb($2::text))
