@@ -146,6 +146,10 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  await db.query("UPDATE pocket_gateway_deposit_v1 SET state='completed',active_owner=null,active_wallet=null WHERE id=$1",[converted.id])
  assert.equal((await small('953000',{maxBudget:'980000',conversionRef:'swap:real'})).state,'minimum')
  await db.query("DELETE FROM pocket_gateway_deposit_v1 WHERE id=$1",[converted.id])
+ const existing=await review()
+ await db.query("UPDATE pocket_gateway_deposit_v1 SET source_chain='arc',state='settling',active_owner='me',active_wallet=wallet,fast_plan=null WHERE id=$1",[existing.id])
+ await assert.rejects(review(),{code:'ARC_DEPOSIT_PENDING'})
+ await db.query("DELETE FROM pocket_gateway_deposit_v1 WHERE id=$1",[existing.id])
  calls=0
  let {id}=await review()
  // Both reads start together. Neither one can issue a challenge on its own.
@@ -192,6 +196,18 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  assert.equal(calls,2)
 })
 
+test('cash review only defers optional paused network history for a bounded window',async()=>{
+ const {cashReviewPriority}=await import('../../api/pocket/cash-review-priority.ts')
+ let now=0
+ const priority=cashReviewPriority(()=>now)
+ assert.equal(priority.deferHistory('ethereum'),false)
+ priority.begin()
+ for(const net of ['base','arc','solana'])assert.equal(priority.deferHistory(net),false)
+ for(const net of ['ethereum','arbitrum','polygon'])assert.equal(priority.deferHistory(net),true)
+ now=19000;priority.begin()
+ now=20000;assert.equal(priority.deferHistory('ethereum'),false)
+ now=30000;priority.begin();assert.equal(priority.deferHistory('ethereum'),true)
+})
 test('first post-approval poll reuses authentication only for a bounded status read',async()=>{
  for(const state of ['approval','settling','completed','cancelled','unsigned','normal']){
   const calls=[]

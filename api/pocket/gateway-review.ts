@@ -1,3 +1,4 @@
+import {cashPriority} from './cash-review-priority.js'
 import {createBankVerifier} from './bank-auth.js'
 import {fastEnabled} from './gateway-fast-base.js'
 import type {Request,Response} from 'express'
@@ -87,6 +88,7 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
     const {sources}=await linkedSources(owner)
     return res.json({ok:true,reviewOnly:true,owner,sources,account:await unifiedAccount(sources)})
    }
+   if(action==='deposit-active'||action==='deposit-review')cashPriority.begin()
    const deposit=['deposit-active','deposit-status','deposit-review','deposit-confirm'].includes(action)
    if(!deposit&&!['send-status','send-balance','send-review','send-max','send-confirm'].includes(action))return reject(400,'unsupported')
    if(!deposit&&b.sourceChain==='arc'&&action!=='send-status'&&!arcEnabled())return reject(503,'unavailable')
@@ -123,6 +125,7 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
    }
    return res.json({ok:true,route:deposit?(arc?'arc-deposit':'base-deposit'):'cash-send',...result})
   }catch(error){
+   if(action==='deposit-review'&&b.fast===true&&error instanceof Error&&'code' in error&&error.code==='ARC_DEPOSIT_PENDING')return reject(409,'arc-pending')
    if(action==='deposit-review'&&b.fast===true&&error instanceof Error&&'code' in error&&error.code==='DEPOSIT_FEE_UNSTABLE')return reject(503,'fee-unstable')
    if(action==='send-confirm'&&typeof b.payment==='string'&&error instanceof Error&&
       'unsubmittedPayment' in error&&error.unsubmittedPayment===b.payment){

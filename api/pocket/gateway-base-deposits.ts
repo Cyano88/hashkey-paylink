@@ -148,7 +148,11 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    const budget=typeof max==='string'?max:units
    const source=fast?conversion:ref
    const pending=await current(owner)
-   if(pending){check((pending.chain??'base')===chain);return pending}
+   if(pending){
+    if(fast&&pending.chain==='arc')throw Object.assign(Error('Arc deposit in progress'),{code:'ARC_DEPOSIT_PENDING'})
+    check((pending.chain??'base')===chain)
+    return pending
+   }
    let minimumSource:string|null=null
    if(BigInt(budget)<1000000n){
     if(typeof source!=='string'||!await d.verifiedCashSource(owner,wallet,chain,source,budget))return {state:'minimum'}
