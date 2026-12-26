@@ -8,7 +8,7 @@ const mocks={
  'paycrest-pos':`export const getDurablePaycrestPosOrders=async ids=>ids.flatMap(id=>globalThis.__allowanceFixture.orders.has(id)?[{...globalThis.__allowanceFixture.orders.get(id),intent_id:id}]:[]);export const getPaycrestPosOrder=async id=>globalThis.__allowanceFixture.orders.get(id);export const getPaycrestOfframpRate=async()=>1500`,
 }
 await build({stdin:{contents:"export * from './api/pocket/transfer-allowance';export * from './api/pocket/kyc-level'",loader:'ts',resolveDir:process.cwd()},outfile:'.codex-temp/kyc-allowance-fixture.cjs',bundle:true,platform:'node',format:'cjs',plugins:[{name:'fixture',setup(b){b.onResolve({filter:/.*/},a=>{const k=Object.keys(mocks).find(k=>a.path.endsWith('/'+k+'.js'));return k?{path:k,namespace:'fixture'}:undefined});b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:mocks[a.path]}))}}]})
-const m=await import('../.codex-temp/kyc-allowance-fixture.cjs'),api=m.default
+const m=await import('../.codex-temp/kyc-allowance-fixture.cjs'),api=m.default??m
 const basic={id:'b',method:'bvn',environment:'production',status:'passed',identityMatch:'match',legalName:'Fixture User'}
 const ninBasic={...basic,id:'nin-basic',method:'nin',tierPolicy:'ng-nin-first-v1',tier:'basic'}
 const bvnAdvanced={...basic,id:'bvn-advanced',tierPolicy:'ng-nin-first-v1',tier:'advanced',basicJobId:ninBasic.id}

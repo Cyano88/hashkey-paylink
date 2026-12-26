@@ -1,3 +1,24 @@
+// Extract the order map once, then read just the keys on this owner's ledger.
+// Preserve input order and skip missing keys, as in the single-order reader.
+export const bankAllowanceOrders = `
+  WITH journal AS MATERIALIZED (
+    SELECT value->'orders' AS orders FROM render_durable_kv WHERE store_key=$1
+  )
+  SELECT orders->requested.id AS item FROM journal
+  CROSS JOIN unnest($2::text[]) WITH ORDINALITY AS requested(id,n)
+  WHERE orders ? requested.id ORDER BY requested.n`
+
+// One database snapshot for the specific direct payout and its destination.
+export const bankDraftByIntent = `
+  WITH draft AS MATERIALIZED (
+    SELECT value->'intents'->($2::text) AS intent, value->'merchants' AS merchants
+    FROM render_durable_kv WHERE store_key=$1
+  )
+  SELECT intent, merchants->(intent->>'merchant_id') AS merchant FROM draft
+  WHERE intent->>'intent_id'=$2 AND intent->>'source'='bank-withdraw'
+    AND merchants->(intent->>'merchant_id')->>'owner_id'=$3
+    AND merchants->(intent->>'merchant_id')->>'source'='bank-withdraw'`
+
 // Bank draft and handoff fast paths. PostgreSQL rechecks the predicate
 // after a concurrent writer commits. A miss leaves the existing merge rules in charge.
 export const appendAudit = `

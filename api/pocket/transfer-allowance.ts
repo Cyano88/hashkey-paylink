@@ -38,7 +38,7 @@ async function refreshReleases(owner:string,known?:{ledger:Ledger|undefined}) {
  const {getDurablePaycrestPosOrders}=await import('../paycrest-pos.js')
  const candidates=ledger.charges.filter(c=>c.state==='reserved'&&currentAllowanceCharge(c,Date.now()))
  if(!candidates.length)return
- const orders=new Map((await getDurablePaycrestPosOrders(candidates.map(c=>c.id))).map(o=>[o.intent_id,o]))
+ const orders=new Map((await getDurablePaycrestPosOrders(candidates.map(c=>c.id),'bank')).map(o=>[o.intent_id,o]))
  const release:Charge[]=[],valuations=new Map<string,number>()
  for(const charge of candidates){const order=orders.get(charge.id);if(!order)continue
   const status=order.status.toLowerCase()

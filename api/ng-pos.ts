@@ -275,7 +275,17 @@ function originFromRequest(req: Request, explicitOrigin?: unknown) {
   return paymentSurfaceOrigin(`${proto}://${host}`)
 }
 
-async function readStore(): Promise<Store> {
+async function readStore(direct?: {intentId:string; ownerId:string}): Promise<Store> {
+  if (direct && HAS_DURABLE_STORE) {
+    const {bankDraftByIntent} = await import('./pocket/bank-review-storage.js')
+    const {rows} = await queryDurablePostgres<{intent:OfframpIntent;merchant:MerchantProfile}>(
+      bankDraftByIntent, [NG_POS_STORE_KEY,direct.intentId,direct.ownerId])
+    const draft = rows[0]
+    if (!draft || draft.intent.merchant_id !== draft.merchant.merchant_id) {
+      throw ngPosRequestError(409,'Could not verify this transfer. Try again.')
+    }
+    return {intents:{[direct.intentId]:draft.intent},merchants:{[draft.merchant.merchant_id]:draft.merchant}}
+  }
   try {
     const remote = await readDurableJson<Partial<Store>>(NG_POS_STORE_KEY)
     if (remote) {
@@ -1403,7 +1413,10 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
       const payerWallet = cleanText(body.payer_wallet, '') as `0x${string}`
       let payerName = cleanText(body.payer_name, '')
       if (!intentId || !isAddress(refundAddress)) return res.status(400).json({ ok: false, error: 'Circle wallet is required before creating naira settlement.' })
-      const [currentOrder, currentStore] = await Promise.all([getPaycrestPosOrder(intentId), readStore()])
+      const [currentOrder, currentStore] = await Promise.all([
+        getPaycrestPosOrder(intentId),
+        readStore(review?.gatewayDirect ? {intentId,ownerId:review.identity.userId} : undefined),
+      ])
       let existing = currentOrder
       review?.mark('orderLookup')
       // Hosted checkout already created this payout server-side. Restoring it does

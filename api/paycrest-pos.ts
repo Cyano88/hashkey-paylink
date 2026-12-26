@@ -621,11 +621,16 @@ export async function getPaycrestPosOrder(id: string) {
 
 // Allowance release requires durable provider state; a stale file fallback must
 // never restore spending capacity. Read the store once for all current charges.
-export async function getDurablePaycrestPosOrders(ids: string[]) {
+export async function getDurablePaycrestPosOrders(ids: string[], scope?: 'bank') {
   if (!ids.length) return []
   if (ids.length === 1) {
     const order = await readDurableJson<PaycrestOrderRecord>(STORE_KEY, ['orders', ids[0]])
     return order ? [order] : []
+  }
+  if (scope === 'bank' && HAS_DURABLE_STORE) {
+    const {bankAllowanceOrders} = await import('./pocket/bank-review-storage.js')
+    const {rows} = await queryDurablePostgres<{item:PaycrestOrderRecord}>(bankAllowanceOrders,[STORE_KEY,ids])
+    return rows.flatMap(row => row.item ? [row.item] : [])
   }
   const store = await readDurableJson<Partial<PaycrestStore>>(STORE_KEY)
   return ids.flatMap(id => store?.orders?.[id] ? [store.orders[id]] : [])
