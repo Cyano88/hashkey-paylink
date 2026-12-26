@@ -76,6 +76,9 @@ async function reviewStep<T>(stage:'quote'|'rate'|'balance'|'wallet'|'simulation
   throw error
  }
 }
+// Max requests a second quote for the net amount. Seed its first simulation
+// with the previous gas estimate only. Never reuse a quote or an approval.
+const gasSeeds=new Map<string,{gas:bigint;until:number}>()
 export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:string,deps:Partial<typeof defaults>={}){
  check(input.chain==='base'&&isAddress(input.walletAddress)&&!!arcId&&/^[1-9][0-9]{0,15}$/.test(credit))
  const d={...defaults,...deps},wallet=input.walletAddress,amount=BigInt(credit)
@@ -83,15 +86,20 @@ export async function fastReview(input:Wallet,arc:Address,arcId:string,credit:st
   reviewStep('quote',()=>d.quote(wallet,arc,arcId,credit)),reviewStep('rate',()=>d.rate()),
   reviewStep('balance',()=>d.balance(wallet)),reviewStep('wallet',()=>d.estimator(input))])
  const provider=BigInt(plan.providerFee)
- let gas=1n
+ const key=input.walletId+':'+wallet.toLowerCase()
+ const seed=gasSeeds.get(key)
+ let gas=seed&&seed.until>Date.now()&&amount+provider+seed.gas<=available?seed.gas:1n
  for(let i=0;i<4;i++){
   const fee=provider+gas,debit=amount+fee
   if(debit>BigInt(Number.MAX_SAFE_INTEGER))return {code:'cap'} as const
   if(debit>available)return {code:'insufficient'} as const
   const next=nativeFeeToUsdcUnits(await reviewStep('simulation',()=>estimate(fastBatch(plan,wallet,amount,fee))),rate)
-  if(coversDepositGas(gas,next)){
+  // A cached starting point must match exactly. Later passes use this quote's own estimates.
+  if(i===0?gas===next&&next>0n:coversDepositGas(gas,next)){
    if(!(plan.expiry>Date.now()+45000))console.warn('[gateway] base-review expiry')
    check(plan.expiry>Date.now()+45000)
+   if(gasSeeds.size>=128)gasSeeds.clear()
+   gasSeeds.set(key,{gas:next,until:Date.now()+20000})
    return {plan,credit,fee:String(fee),debit:String(debit),validMs:30000} as const
   }
   gas=next

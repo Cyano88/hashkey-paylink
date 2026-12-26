@@ -1467,10 +1467,17 @@ export async function findGatewayDepositTransactions(chain:'base'|'arc',walletId
  return result.transactions
 }
 
-export async function readCircleEvmChallenge(input: { stockCheck?: boolean; chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
-  const owned = await readCircleUserWallet(input.userToken, input.chain, input.walletId)
-  requireCircleGasStationEvmWallet({ chain: input.chain, walletId: input.walletId, walletAddress: input.walletAddress, wallets: owned ? [owned] : [] })
-  const response = await circleJson<{ challenge?: Record<string, unknown> }>('/v1/w3s/user/challenges/' + encodeURIComponent(input.challengeId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
+export async function readCircleEvmChallenge(input: { stockCheck?: boolean; depositCheck?: boolean; chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
+  // For an existing deposit the challenge ID came from the owner's stored row.
+  // Both reads use the user's Circle token. Check ownership before using the result.
+  const readWallet = async () => {
+    const owned = await readCircleUserWallet(input.userToken, input.chain, input.walletId)
+    requireCircleGasStationEvmWallet({ chain: input.chain, walletId: input.walletId, walletAddress: input.walletAddress, wallets: owned ? [owned] : [] })
+  }
+  const readChallenge = () => circleJson<{ challenge?: Record<string, unknown> }>('/v1/w3s/user/challenges/' + encodeURIComponent(input.challengeId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
+  const response = input.depositCheck
+    ? (await Promise.all([readWallet(), readChallenge()]))[1]
+    : await readWallet().then(readChallenge)
   const challenge = response.challenge
   if (!challenge) return { status: 'pending' as const }
   const ids = challenge.correlationIds

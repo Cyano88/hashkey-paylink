@@ -23,7 +23,7 @@ const defaults={
  query:queryDurablePostgres,read:readCircleLink,quote:directDepositReview,authorize:consumePocketPaymentApproval,
  create:async(p:Wallet&{idempotencyKey:string;refId:string;callData:string})=>
   (await import('../circle-solana-email.js')).createCircleGasStationEvmChallenge(p),
- inspect:async(p:Wallet&{challengeId:string})=>(await import('../circle-solana-email.js')).readCircleEvmChallenge(p),
+ inspect:async(p:Wallet&{challengeId:string})=>(await import('../circle-solana-email.js')).readCircleEvmChallenge({...p,depositCheck:true}),
  verify:async(p:Parameters<typeof verifyBaseDeposit>[0])=>{
   const url=p.chain==='arc'?process.env.PRIVATE_RPC_URL_ARC_MAINNET?.trim()||'https://rpc.mainnet.arc.io':process.env.PRIVATE_RPC_URL?.trim()
   if(!url?.startsWith('https://'))throw Error('Base RPC unavailable')
@@ -243,7 +243,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
     await sql("UPDATE pocket_gateway_deposit_v1 SET state='settling',hash=$2,due=now(),settlement_checks=0 WHERE id=$1 AND state='approval'",[id,observed.txHash.toLowerCase()])
    }
   }
-  if(action==='deposit-status')await settle(id)
+  if(action==='deposit-status'&&(row.state==='approval'||row.state==='settling'||row.state==='creating'))await settle(id)
   const final=await get()
   if(final.state==='completed')return {id,state:'completed',receipt:{
    credit:final.credit,fee:final.fee,txHash:final.hash,chain:final.source_chain,...(final.fast_plan?{fast:true}:{})

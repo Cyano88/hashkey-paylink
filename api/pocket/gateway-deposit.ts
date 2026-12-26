@@ -29,6 +29,8 @@ export function depositBatch(amount:bigint,fee:bigint,chain:'base'|'arc'='base')
 const defaults={
  read:readCircleLink,rate:()=>readEthUsdcRate(),now:Date.now,
  available:async(wallet:string,chain:'base'|'arc')=>(await import('../circle-solana-email.js')).gatewayBaseUsdcBalance(wallet,chain),
+ estimator:async(input:{chain:'base'|'arc';userToken:string;walletId:string;walletAddress:string})=>
+  (await import('../circle-solana-email.js')).ownedBatchEstimator(input),
  simulate:async(params:{chain:'base'|'arc';userToken:string;walletId:string;walletAddress:string;callData:Hex})=>
   (await import('../circle-solana-email.js')).estimateCircleOwnedEvmBatch(params)
 }
@@ -46,7 +48,7 @@ export async function directDepositReview(owner:string,credit:string,userToken:s
  const budget=BigInt(credit),expires=d.now()+30000
  const [available,rate,estimate]=await Promise.all([
   d.available(walletAddress,chain),chain==='arc'?100_000_000n:d.rate(),
-  fixedDebit&&!deps.simulate?import('../circle-solana-email.js').then(api=>api.ownedBatchEstimator({chain,userToken,walletId,walletAddress})):undefined
+  deps.simulate?undefined:d.estimator({chain,userToken,walletId,walletAddress})
  ])
  check(typeof available==='bigint'&&available>=0n&&typeof rate==='bigint'&&rate>0n)
  let fee=1n

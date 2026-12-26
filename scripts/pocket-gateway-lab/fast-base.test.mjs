@@ -41,6 +41,24 @@ test('exact debit, allowance reset, no client-supplied calls or extra transfer',
  assert.deepEqual([0,1,3,4].map(i=>decodeFunctionData({abi,data:calls[i].data}).args[1]),[0n,1025000n,0n,2000n])
  assert.equal((await fastReview(params,arc,'arc1','1000000',{...mocks,balance:async()=>1026999n})).code,'insufficient')
 })
+test('Max saves a simulation but rechecks the exact batch and accepts no stale fee',async()=>{
+ const p={...params,walletId:'max-only'}
+ let calls=0,gas='0.000001'
+ const deps={...mocks,estimator:async()=>async()=>{calls++;return gas}}
+ const first=await fastReview(p,arc,'arc1','1000000',deps)
+ assert.equal(calls,2)
+ calls=0
+ const next=await fastReview(p,arc,'arc1',String(2000000n-BigInt(first.fee)),deps)
+ assert.equal(calls,1)
+ assert.equal(next.debit,'2000000')
+ calls=0
+ gas='0.000002'
+ assert.equal((await fastReview(p,arc,'arc1','1000000',deps)).fee,'29000')
+ assert.equal(calls,2)
+ calls=0
+ assert.equal((await fastReview(p,arc,'arc1','1971001',deps)).code,'insufficient')
+ assert.equal(calls,1)
+})
 test('quote must be valid and bound to source and destination',async()=>{
  const q={...plan,feeTotalAmount:'25000',burnAmount:'1000000',feeToken:token,expiry:{mode:'TIMESTAMP',expiresAt:Math.floor(Date.now()/1000)+115}}
  const quote=extra=>fastQuote(wallet,arc,'arc1','1000000',async(path,body)=>{

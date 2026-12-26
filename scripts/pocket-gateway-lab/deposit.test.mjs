@@ -9,6 +9,21 @@ const link={privyUserId:'me',chain:'base',purpose:'payment',circleBlockchain:'BA
 const read=async key=>{assert.equal(key,'me:base');return link}
 const deps={read,available:async()=>1000000n,rate:async()=>200000000000n,now:()=>10,simulate:async()=>'0.000001'}
 const review=(over={},amount='500000')=>directDepositReview('me',amount,'test-token',{...deps,...over})
+test('Arc verifies the wallet once per review and simulates each distinct batch',async()=>{
+ let checks=0
+ const calls=[]
+ const arc={...deps,simulate:undefined,read:async()=>({...link,chain:'arc',circleBlockchain:'ARC'}),
+  estimator:async p=>{assert.equal(p.walletId,'id');assert.equal(p.chain,'arc');checks++
+   return async data=>{calls.push(data);return '0.000123'}}}
+ for(const fixed of [false,true]){
+  const result=await directDepositReview('me','500000','test-token',arc,'arc',fixed)
+  assert.equal(result.fee,'123')
+  assert.equal(result.debit,fixed?'500000':'500123')
+ }
+ assert.equal(checks,2)
+ assert.equal(calls.length,4)
+ assert.notEqual(calls[0],calls[1])
+})
 test('exact Base deposit amount, allowance reset and gas-only recovery',async()=>{
  const calls=[]
  const result=await review({simulate:async input=>{calls.push(input);return '0.000001'}})
