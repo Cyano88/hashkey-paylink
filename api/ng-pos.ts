@@ -896,6 +896,7 @@ export async function createNgPosMerchant(req: Request, body: Record<string, unk
 
 // Internal only. The HTTP handler never accepts identity from the request body or headers.
 export type BankReviewContext = {
+  rates?: import('./pocket/spending-limits.js').BankReviewRates
   quote?: Promise<Awaited<ReturnType<typeof readBankQuote>> | null>
   identity: { userId: string; email: string }
   mark: (stage: string) => void
@@ -1439,7 +1440,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
             if(review && asset==='USDC')capacityQuote=quote
           }
         }
-        await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true, Boolean(review), capacityQuote)
+        await reservePocketBankAllowance(payerIdentity.userId, { id: intentId, amount: intent.amount_ngn, currency, usdc, token: baseStablecoin(intent.source_token) }, true, Boolean(review), capacityQuote, review?.rates)
       }
       review?.mark('allowanceCheck')
       if (existing && !ensurePayable) {
@@ -1496,7 +1497,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
         await reservePocketBankAllowance(payerIdentity.userId, {
           id: intentId, amount: intent.amount_ngn, currency: pocketFiatCurrency(merchant.country),
           usdc: order.amount_usdc, token: baseStablecoin(intent.source_token),
-        }, true, Boolean(review), capacityQuote)
+        }, true, Boolean(review), capacityQuote, review?.rates)
       }
       if(order.source==='ngpos')await checkCheckoutBuyerAllowance(payerIdentity.userId,order,true)
       schedulePaycrestOrderReconciliation(order.intent_id)

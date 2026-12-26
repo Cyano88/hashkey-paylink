@@ -55,7 +55,19 @@ async function readBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN') 
   return work;
 }
 
-export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN', reviewUnits?:number, quote?:import('./fx-quote.js').PocketFxQuote) {
+// This map belongs to one HTTP review only. It contains public rates, never
+// an allowance decision. The fee-inclusive debit is checked independently.
+export type BankReviewRates = Map<string,{until:number;rate:Promise<number>}>
+function sizeRate(fiat:string,size:number,rates?:BankReviewRates){
+  const key=fiat+':'+size
+  const pending=rates?.get(key)
+  if(pending && pending.until>Date.now())return pending.rate
+  const rate=getPaycrestOfframpRate({network:'base',token:'USDC',fiat,amount:String(size)})
+  rates?.set(key,{until:Date.now()+5000,rate})
+  return rate
+}
+
+export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'TZS' = 'NGN', reviewUnits?:number, quote?:import('./fx-quote.js').PocketFxQuote, rates?:BankReviewRates, warmOnly=false) {
   const known = cache.get(fiat)
   if (known && known.expiresAt > Date.now()) return known.value
   // A quote review only needs proof of capacity for this debit. Never
@@ -72,13 +84,14 @@ export async function readPocketBankPayoutLimit(fiat: 'NGN' | 'UGX' | 'KES' | 'T
           (quote.asset??'USDC')==='USDC' && quote.currency===fiat && quote.amount===String(size) &&
           quote.stale===false && quote.expiresAt>now && quote.quotedAt<=now && now-quote.quotedAt<5000 &&
           Number.isFinite(quote.rate) && quote.rate>0
-        const rate = exact ? quote.rate : await getPaycrestOfframpRate({network:'base',token:'USDC',fiat,amount:String(size)})
+        const rate = exact ? quote.rate : await sizeRate(fiat,size,rates)
         const updated = cache.get(fiat)
         if (updated && updated.expiresAt > Date.now()) return updated.value
         if (Number.isFinite(rate) && rate > 0) return {maxUsdc:size, ngnEquivalent:size*rate, asOf:Date.now()}
       } catch { /* Use the full availability search when this size is unavailable. */ }
     }
   }
+  if(warmOnly)throw Error('No exact rate available')
   return readBankPayoutLimit(fiat);
 }
 

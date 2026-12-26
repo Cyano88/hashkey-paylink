@@ -340,7 +340,18 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (!accountNumber || !text(req.body?.account_name) || !text(req.body?.bank_code)) return res.status(400).json({ ok: false, error: 'Enter a valid destination bank account.' })
         const review: BankReviewContext = { identity: { userId: identity.userId, email: identity.email ?? '' }, mark }
         // Only public pricing overlaps beneficiary checks. Never prepare an order speculatively.
-        if(pilot)review.quote=readBankQuote(currency,asset).catch(()=>null)
+        if(pilot){
+          review.quote=readBankQuote(currency,asset).catch(()=>null)
+          const rates:import('./spending-limits.js').BankReviewRates=new Map()
+          review.rates=rates
+          void review.quote.then(async quote=>{
+            if(!quote || asset!=='USDC' || Number(amount)<quote.bankMinimumFiat)return
+            const units=Math.round(Number((Number(amount)/quote.rate).toFixed(6))*1e6)
+            if(!Number.isSafeInteger(units)||units<=0)return
+            const {readPocketBankPayoutLimit}=await import('./spending-limits.js')
+            await readPocketBankPayoutLimit(currency,units,quote,rates,true)
+          }).catch(()=>undefined)
+        }
         const [beneficiary, replay] = await Promise.all([
           dependencies.authorizeBankAccount(req, {...req.body, currency, account_number: accountNumber}, undefined, review.identity),
           dependencies.executions.findByIdempotency(identity.userId, 'bank_payout', idempotencyKey)

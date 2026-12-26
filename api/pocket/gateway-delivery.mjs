@@ -27,10 +27,11 @@ export async function scanDelivery(row,base){
 }
 
 // For an independently settled bank payout only. Never use this to unlock Gateway funds.
-export async function observedBankMint(row,base){
+export async function observedBankMint(row,base,depositHash){
   check(row.bankRevision&&[6,26].includes(row.domain)&&row.minter==='0x2222222d7164433c4c09b0b0d809a9b52c04c205'&&
     row.token==='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'&&/^0x[a-f0-9]{64}$/.test(row.hash))
-  return scanAt(row,base,'latest')
+  const hint=typeof depositHash==='string'&&/^0x[0-9a-f]{64}$/i.test(depositHash)?depositHash.toLowerCase():undefined
+  return scanAt(row,base,'latest',hint)
 }
 // A single recovery pass shares a consistent finality snapshot. Never cache across passes.
 export function deliveryBatch(client){

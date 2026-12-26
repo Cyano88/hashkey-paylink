@@ -97,7 +97,11 @@ export function directBankGateway(owner,id,domain,deps){
     ))onDeposit?.()
     return null
    }
-   const {tx}=await observedBankMint(proof,gateway.clients.base)
+   // Use only a unique deposit from this settled provider order as a lookup hint.
+   const deposits=Array.isArray(detail.transactionLogs)
+    ?detail.transactionLogs.filter(event=>event?.status==='crypto_deposited'):[]
+   const hint=deposits.length===1?deposits[0].tx_hash:undefined
+   const {tx}=await observedBankMint(proof,gateway.clients.base,hint)
    if(!tx)return null
    check(!order.funding_tx_hash||order.funding_tx_hash===tx)
    return {tx,detail,afterSettlement:()=>gateway.journal.bankDelivered(owner,payment,proof.hash,proof.bankRevision,tx)}
