@@ -108,7 +108,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
   const owners = await dependencies.selectOwners(await dependencies.listOwners(), ownerLimit)
   let notifications = 0
   let errors = 0
-  for (const ownerId of owners) {
+  const scanOwner = async (ownerId:string) => {
     try {
       let preference:ReturnType<Dependencies['readDisplayCurrency']>|undefined
       const sendNotice=async(notice:NonNullable<ReturnType<typeof pocketMoneyNotification>>)=>{
@@ -326,6 +326,12 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       console.error('[pocket-money-push] owner scan failed:', error instanceof Error ? error.message : String(error))
     }
   }
+  // Bound peak load. A slow chain read should not stall every other owner.
+  const queue = new Set(owners).values()
+  const drain = async () => {
+    for(let item=queue.next();!item.done;item=queue.next())await scanOwner(item.value)
+  }
+  await Promise.all([drain(),drain()])
   return { ok: errors === 0, owners: owners.length, notifications, errors }
 }
 

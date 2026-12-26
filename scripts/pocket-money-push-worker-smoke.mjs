@@ -187,3 +187,16 @@ for(const state of ['settling','completed']){
  if(notices.length)assert.equal(notices[0].eventId,'pocket-payment:gateway:fixture:completed')
 }
 console.log('PASS Arc top-up: bridge and deposit debits silent, notification only after verified credit')
+
+let running=0,peak=0
+const seen=[]
+const batch=await runPocketMoneyPushWorker({...giftDeps,listOwners:async()=>['a','b','c','d'],selectOwners:async ids=>ids,
+ listActions:async()=>[],readContext:async()=>[],readActivity:async id=>{
+   running++;peak=Math.max(peak,running);seen.push(id)
+   await new Promise(resolve=>setTimeout(resolve,10))
+   running--;return []
+ }})
+assert.equal(batch.errors,0)
+assert.equal(peak,2)
+assert.deepEqual(seen.sort(),['a','b','c','d'])
+console.log('PASS two concurrent owner scans')
