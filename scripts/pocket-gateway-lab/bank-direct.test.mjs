@@ -37,7 +37,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  const {PGlite}=await import(process.env.POCKET_PGLITE)
  const db=new PGlite()
  try{
- let fee=70576,signedFee
+ let fee=70576,signedFee,recordedFee
  let permit=false,pin=false,posts=0,digest,spec
  const journal=multiJournal((q,a)=>db.query(q,a))
  await journal.lookup('u','bank-direct:old')
@@ -45,7 +45,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  const state=structuredClone({execution,order})
  const client={getChainId:async()=>8453,getCode:async()=>'0x1234',getBlockNumber:async()=>100n,
   readContract:async({args})=>args[0]===digest?'0x1626ba7e':'0xffffffff'}
- const svc=directBankGateway('u','bank',domain,{journal,secret:randomBytes(32),authorize:async()=>pin,
+ const svc=directBankGateway('u','bank',domain,{journal,recordBankFee:async units=>{recordedFee=units},secret:randomBytes(32),authorize:async()=>pin,
   clients:{base:client,arc:{...client,getChainId:async()=>5042}},
   canAcceptMint:async()=>permit,readOwned:async()=>state,
   readLink:async key=>{const chain=key==='u:base'?'base':key==='u:arc-mainnet'?'arc':''
@@ -56,7 +56,9 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
     if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'11'}))})
     if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:(fee/1e6).toFixed(6),perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
       body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:String(fee)}}))})
-    posts++;signedFee=b[0].burnIntent.maxFee;spec=b[0].burnIntent.spec;throw Error('lost reply')
+    posts++;signedFee=b[0].burnIntent.maxFee;spec=b[0].burnIntent.spec
+    if(domain===6)throw Error('lost reply')
+    return Response.json({fees:{total:'0.070578',token:'USDC',perIntent:[{domain,transferSpecHash:transferHash(spec)}]}})
   }})
  await assert.rejects(svc.review())
  permit=true
@@ -91,6 +93,7 @@ for(const domain of [6,26])test('direct delivery, domain '+domain,async()=>{
  state.execution.metadata.beneficiaryFingerprint='f'
  assert.equal(posts,0)
  await Promise.all([submit(),submit()])
+ assert.equal(recordedFee,domain===6?undefined:'70578')
  await submit()
  assert.equal(posts,1)
  assert.equal(signedFee,'71000')

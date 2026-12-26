@@ -1,17 +1,32 @@
 import type {PaymentExecutionIntent} from './payment-execution-intents.js'
 
+import {formatUnits,parseUnits} from 'viem'
+
+// Paycrest's deposit includes provider fees. Gateway charges its own fee on top.
+export function bankCashAmounts(intent:PaymentExecutionIntent,amount:unknown){
+  const {bankPrincipal,bankGatewayFee}=intent.metadata??{}
+  if(typeof amount!=='string'||!/^\d{1,15}(?:\.\d{1,6})?$/.test(amount)||
+     ![bankPrincipal,bankGatewayFee].every(x=>typeof x==='string'&&/^\d{1,18}$/.test(x)))return {}
+  const deposit=parseUnits(amount,6),principal=BigInt(bankPrincipal)
+  if(principal<=0n||principal>deposit)return {}
+  const debit=deposit+BigInt(bankGatewayFee)
+  return {bankCashDebit:formatUnits(debit,6),bankCashFee:formatUnits(debit-principal,6)}
+}
+
 export function withBankFundingSource<T extends object>(owner:string, rows:T[], intents:PaymentExecutionIntent[]):T[]{
-  const direct=new Map<string,string>()
+  const direct=new Map<string,PaymentExecutionIntent>()
   for(const intent of intents){
     if(intent.ownerId===owner && intent.kind==='bank_payout' && intent.metadata?.funding==='gateway-direct' &&
-       intent.resourceId && intent.providerReference)direct.set(intent.resourceId,intent.providerReference)
+       intent.resourceId && intent.providerReference)direct.set(intent.resourceId,intent)
   }
   if(!direct.size)return rows
   return rows.map(row=>{
     if(!('source' in row) || row.source!=='bank-withdraw' ||
        !('providerReference' in row) || typeof row.providerReference!=='string' ||
        !('bankOrderId' in row) || typeof row.bankOrderId!=='string' ||
-       direct.get(row.providerReference)!==row.bankOrderId)return row
-    return {...row,payer:'Pocket Cash'}
+       direct.get(row.providerReference)?.providerReference!==row.bankOrderId)return row
+    const paid='bankSettlementStatus' in row&&row.bankSettlementStatus==='settled'
+    const amounts=paid&&'amount' in row?bankCashAmounts(direct.get(row.providerReference)!,row.amount):{}
+    return {...row,payer:'Pocket Cash',...amounts}
   })
 }

@@ -1,5 +1,6 @@
 
 import {parseUnits,isAddress,padHex} from 'viem'
+import {bankCashAmounts} from './gateway-bank-history.js'
 import {directBankGateway} from './gateway-bank-direct.mjs'
 import {validBankQuote} from './gateway-multi.mjs'
 import {cashReviewKey} from './gateway-send.js'
@@ -56,6 +57,7 @@ async function service(owner,id,chain,body){
   readProviderDetail:readPaycrestOrderSnapshot,
   canAcceptMint:()=>rt.ready&&bankTransfersEnabled(owner)&&(domain===6||rt.arcEnabled)&&parseUnits(execution.amount,6)>0n,
   readWallet:(_,walletId)=>readCircleUserWallet(body.userToken,chain,walletId),
+  recordBankFee:async bankGatewayFee=>{await executions.update({ownerId:owner,intentId:execution.id,metadata:{bankGatewayFee}})},
   authorize:async()=>{
    check(await consumePocketPaymentApproval(body.approval,owner))
    await reservePocketBankAllowance(owner,{id,amount:order.amount_ngn,currency:order.fiat_currency,usdc:order.amount_usdc,token:'USDC',providerOrderId:order.paycrest_order_id})
@@ -88,6 +90,7 @@ export async function directAction(owner,body){
 }
 function paidReceipt(id,execution,order,txHash){
   return {state:'settled',receipt:{eventId:'ngpos-'+order.merchant_id,merchantId:order.merchant_id,bankOrderId:order.paycrest_order_id,
+   ...bankCashAmounts(execution,order.amount_usdc),
    txHash,amount:order.amount_usdc,fiatCurrency:order.fiat_currency,amountNgn:order.amount_ngn,bankName:order.bank_name,bankLast4:order.bank_last4,
    accountName:order.bank_account_name,providerReference:id,ts:execution.createdAt}}
 }
@@ -97,7 +100,9 @@ const checks=new Map()
 export function reconcileDirect(owner,id){
  const key=JSON.stringify([owner,id])
  if(checks.has(key))return checks.get(key)
- const pending=readStatus(owner,id).finally(()=>setTimeout(()=>checks.delete(key),2000).unref())
+ // Coalesce in-flight reads. Count the status request itself toward the cache interval.
+ const started=Date.now()
+ const pending=readStatus(owner,id).finally(()=>setTimeout(()=>checks.delete(key),Math.max(0,2000-(Date.now()-started))).unref())
  checks.set(key,pending)
  return pending
 }

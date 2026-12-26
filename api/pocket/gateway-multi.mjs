@@ -31,7 +31,7 @@ function verifySol(intent,signature){
 }
 
 export function multiAuthorization({pilotOwner,secret,readPayment,
- bankPayment=false,sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
+ recordBankFee,bankPayment=false,sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
  check((sourceDomain===6||sourceDomain===26)&&sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
  const mac=body=>createHmac('sha256',secret).update((bankPayment?'pocket-bank-direct-v1.':sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
  async function context(owner,payment,review=false){
@@ -152,7 +152,20 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
     // Keep only the fee summary. Never persist the attestation or signature.
     try{return (await response.json()).fees}catch{return}
    }
-   await response.body?.cancel()
+   if(bankPayment&&response.ok&&recordBankFee&&batch.length===1){
+    // Receipt enrichment only. A missing response must never cause a second submission.
+    try{
+     const {fees}=await response.json()
+     const intent=batch[0].burnIntent
+     const part=fees?.perIntent?.[0]
+     if(fees?.token==='USDC'&&Array.isArray(fees.perIntent)&&fees.perIntent.length===1&&part?.domain===intent.spec.sourceDomain&&
+        part.transferSpecHash?.toLowerCase()===transferHash(intent.spec)&&typeof fees.total==='string'&&/^\d{1,15}(?:\.\d{1,6})?$/.test(fees.total)){
+      const [whole,fraction='']=fees.total.split('.')
+      const units=BigInt(whole+fraction.padEnd(6,'0'))
+      if(units<=BigInt(intent.maxFee))await recordBankFee(String(units))
+     }
+    }catch{console.warn('[gateway] bank fee evidence unavailable')}
+   }else await response.body?.cancel()
    check(response.ok)
   }})
  }

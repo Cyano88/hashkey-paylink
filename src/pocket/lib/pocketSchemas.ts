@@ -223,6 +223,8 @@ export type PocketActivityRow = {
   amountNgn?: string
   bridgeSettlementPending?: boolean
   handoffVerified?: boolean
+  bankCashDebit?: string
+  bankCashFee?: string
   bankSettlementStatus?: string
   paycrestStatus?: string
   activityLabel?: string
@@ -677,6 +679,7 @@ export function isPocketActivityRow(value: unknown): value is PocketActivityRow 
     && (value.requestedAmount === undefined || typeof value.requestedAmount === 'string' && /^\d{1,78}(?:\.\d{1,18})?$/.test(value.requestedAmount))
     && (value.bridgeSettlementPending === undefined || typeof value.bridgeSettlementPending === 'boolean')
     && (value.handoffVerified === undefined || typeof value.handoffVerified === 'boolean')
+    && isOptionalBoundedString(value.bankCashDebit, 32) && isOptionalBoundedString(value.bankCashFee, 32)
     && isOptionalBoundedString(value.bankSettlementStatus, 80)
     && isOptionalBoundedString(value.xpayCheckoutId, 40)
     && isOptionalBoundedString(value.feeAsset, 40)
