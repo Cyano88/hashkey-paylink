@@ -78,9 +78,13 @@ const defaults={
 type Wallet={walletAddress:string;walletId:string;userToken:string;chain:'base'|'arc'}
 // Never log provider errors, wallet identifiers, amounts or credentials.
 async function reviewStep<T>(stage:'quote'|'rate'|'balance'|'wallet'|'simulation',read:()=>Promise<T>):Promise<T>{
+ const start=Date.now()
  try{return await read()}catch(error){
   console.warn('[gateway] base-review '+stage)
   throw error
+ }finally{
+  const elapsed=Date.now()-start
+  if(elapsed>=1000)console.info('[gateway] slow review step',stage,elapsed)
  }
 }
 // Max requests a second quote for the net amount. Seed its first simulation

@@ -25,7 +25,7 @@ export function createBankVerifier(
   now = Date.now,
 ) {
   let current: { appId: string; until: number; key: Promise<string> } | undefined
-  return async (req: Request) => {
+  return async (req: Request, onVerifiedToken?: (owner:string) => void) => {
     const token = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]
     if (!token) throw Object.assign(Error('Sign in again.'), { status: 401 })
     const appId = process.env.PRIVY_APP_ID ?? process.env.VITE_PRIVY_APP_ID
@@ -42,7 +42,14 @@ export function createBankVerifier(
     const keyed = performance.now()
     const claims = await client.verifyAuthToken(token, key)
     const checked = performance.now()
+    // Only start owner-scoped reads after signature verification. The live
+    // profile remains mandatory before the handler may act or return data.
+    if (claims.userId) onVerifiedToken?.(claims.userId)
     const user = await client.getUserById(claims.userId)
+    if (onVerifiedToken && performance.now()-start >= 500) {
+      console.info('[gateway] auth ms', 'key', Math.round(keyed-start), 'token', Math.round(checked-keyed),
+        'profile', Math.round(performance.now()-checked))
+    }
     if (req.body?.action === 'recipients' || req.body?.account_number) {
       console.info('[bank-auth-ms]', JSON.stringify({
         stage:req.body?.action === 'recipients' ? 'recipients' : 'lookup',

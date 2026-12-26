@@ -35,6 +35,14 @@ function fixture(t) {
   }),()=>state.now)
   return state
 }
+test('deposit reads begin only after a valid token and never bypass profile matching',async t=>{
+ const s=fixture(t),owners=[]
+ await assert.rejects(s.verify(req('invalid'),id=>owners.push(id)))
+ assert.deepEqual(owners,[])
+ s.mismatch=true
+ await assert.rejects(s.verify(req('alice'),id=>{assert.equal(s.users,0);owners.push(id)}),{status:401})
+ assert.deepEqual(owners,['alice'])
+})
 test('concurrent bank requests share app key only, check tokens and users every time',async t=>{
   const s=fixture(t)
   const result=await Promise.all(['alice','bob','alice'].map(id=>s.verify(req(id))))

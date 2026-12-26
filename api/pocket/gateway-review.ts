@@ -41,8 +41,8 @@ export function gatewayReady(_req:Request,res:Response){
  return res.json({ready:ready(),network:'base',asset:'USDC',arcDeposit:ready()&&arcEnabled(),fastBase:ready()&&fastEnabled()})
 }
 const verifyDepositUser=createBankVerifier()
-const defaults={identity:(req:Request)=>typeof req.body?.action==='string'&&/^(arc-)?deposit-(active|review|confirm|status)$/.test(req.body.action)
- ? verifyDepositUser(req):verifiedPrivyUser(req),deposit:baseDeposits.handle,send:cashSend,ready,
+const defaults={identity:(req:Request,onVerifiedToken?:(owner:string)=>void)=>typeof req.body?.action==='string'&&/^(arc-)?deposit-(active|review|confirm|status)$/.test(req.body.action)
+ ? verifyDepositUser(req,onVerifiedToken):verifiedPrivyUser(req),deposit:baseDeposits.handle,send:cashSend,ready,
  async canDeposit(owner:string,chain:'base'|'arc'='base'){
   const link=await readCircleLink(circleLinkKey(owner,chain,'payment'))
   if(!client||!link||link.privyUserId!==owner||link.chain!==chain||link.purpose!=='payment'||link.circleBlockchain!==chain.toUpperCase())return false
@@ -70,17 +70,36 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
   res.setHeader('Cache-Control','private, no-store')
   const reject=(n:number,code:string)=>res.status(n).json({ok:false,code})
   if(req.method!=='POST')return reject(405,'unsupported')
-  const requestStart=Date.now()
+  const requestStart=Date.now(),cpuStart=process.cpuUsage()
   let owner:string
-  try{owner=(await d.identity(req)).userId;if(!owner)return reject(401,'auth')}catch(error){
+  const arc=typeof req.body?.action==='string'&&req.body.action.startsWith('arc-deposit-')
+  const b=arc?{...req.body,action:req.body.action.slice(4)}:req.body,action=b?.action
+  // No sessions, profile data or route results are shared across requests.
+  let route:{owner:string;result:Promise<boolean|null>}|undefined
+  const routeCheck=async(id:string)=>{
+   if(b.fast===true){
+    const [baseReady,arcReady]=await Promise.all([d.canDeposit(id,'base'),d.canDeposit(id,'arc')])
+    return baseReady&&arcReady
+   }
+   return d.canDeposit(id,arc?'arc':'base')
+  }
+  const routeAllowed=()=>b.fast!==undefined
+   ? b.fast===true&&fastEnabled()&&!arc&&action==='deposit-review'
+   : arc||action!=='deposit-review'||process.env.POCKET_GATEWAY_BASE_DEPOSIT!=='false'
+  const startReads=(id:string)=>{
+   if(!['deposit-active','deposit-review','deposit-confirm'].includes(action)||Array.isArray(b))return
+   cashPriority.begin()
+   if(action==='deposit-active'||!d.ready()||arc&&!arcEnabled())return
+   if(!routeAllowed())return
+   route={owner:id,result:routeCheck(id).catch(()=>null)}
+  }
+  try{owner=(await d.identity(req,startReads)).userId;if(!owner)return reject(401,'auth')}catch(error){
    const e=error as {status?:number;statusCode?:number;code?:string;name?:string;response?:{status?:number}}
    const status=e?.status??e?.statusCode??e?.response?.status
    if(status===429||Number(status)>=500||e?.name==='TimeoutError'||['ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(e?.code??''))return reject(503,'unavailable')
    return reject(401,'auth')
   }
   const authenticatedAt=Date.now()
-  const arc=typeof req.body?.action==='string'&&req.body.action.startsWith('arc-deposit-')
-  const b=arc?{...req.body,action:req.body.action.slice(4)}:req.body,action=b?.action
   if(arc&&!arcEnabled()&&!['deposit-status','deposit-active'].includes(action))return reject(503,'unavailable')
   if(typeof action!=='string'||Array.isArray(b))return reject(400,'invalid')
   try{
@@ -88,34 +107,39 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
     const {sources}=await linkedSources(owner)
     return res.json({ok:true,reviewOnly:true,owner,sources,account:await unifiedAccount(sources)})
    }
-   if(action==='deposit-active'||action==='deposit-review')cashPriority.begin()
    const deposit=['deposit-active','deposit-status','deposit-review','deposit-confirm'].includes(action)
    if(!deposit&&!['send-status','send-balance','send-review','send-max','send-confirm'].includes(action))return reject(400,'unsupported')
    if(!deposit&&b.sourceChain==='arc'&&action!=='send-status'&&!arcEnabled())return reject(503,'unavailable')
    if(!['deposit-active','deposit-status','send-status','send-balance'].includes(action)){
     if(!d.ready())return reject(503,'unavailable')
-    if(b.fast!==undefined){
-     if(b.fast!==true||!fastEnabled()||arc||action!=='deposit-review')return reject(409,'wallet')
-     const [baseReady,arcReady]=await Promise.all([d.canDeposit(owner,'base'),d.canDeposit(owner,'arc')])
-     if(!baseReady||!arcReady)return reject(409,'wallet')
-    }else if(deposit&&((!arc&&action==='deposit-review'&&process.env.POCKET_GATEWAY_BASE_DEPOSIT==='false')||!await d.canDeposit(owner,arc?'arc':'base')))return reject(409,'wallet')
+    if(!routeAllowed())return reject(409,'wallet')
+    if(deposit){
+     if(route&&route.owner!==owner)return reject(401,'auth')
+     const allowed=await (route?.result??routeCheck(owner))
+     if(allowed===null)return reject(503,'unavailable')
+     if(!allowed)return reject(409,'wallet')
+    }
    }
    if(!deposit&&b.destinationChain==='arc'&&!arcEnabled())return reject(503,'unavailable')
    const checkedAt=Date.now()
+   let followupMs=0
    let result=deposit?await d.deposit(owner,b,arc?'arc':'base'):await d.send(owner,b)
    // The first post-approval check can race Circle indexing. Fold one normal
    // status poll into this authenticated request. Never retry a confirmation.
    if(action==='deposit-status'&&b.afterApproval===true&&'id' in result&&result.id===b.id&&
       (result.state==='approval'||result.state==='settling')&&!('unsigned' in result)&&
       Date.now()-requestStart<5000&&!req.aborted&&!res.destroyed){
+    const followupStart=Date.now()
     await new Promise(resolve=>setTimeout(resolve,result.state==='settling'?2100:1000))
     if(!req.aborted&&!res.destroyed){
      const status={action:'deposit-status',id:b.id,userToken:b.userToken}
      result=await d.deposit(owner,status,arc?'arc':'base')
+     followupMs=Date.now()-followupStart
     }
    }
    if(deposit&&Date.now()-requestStart>=1000){
-    console.info('[gateway] slow deposit',action,arc?'arc':'base','authMs',authenticatedAt-requestStart,'routeMs',checkedAt-authenticatedAt,'operationMs',Date.now()-checkedAt)
+    const cpu=process.cpuUsage(cpuStart)
+    console.info('[gateway] slow deposit',action,arc?'arc':'base','authMs',authenticatedAt-requestStart,'routeMs',checkedAt-authenticatedAt,'operationMs',Date.now()-checkedAt,'followupMs',followupMs,'processCpuMs',Math.round((cpu.user+cpu.system)/1000))
    }
    if(action==='send-balance')return res.json({ok:true,route:'cash-send',...result,...(!arcEnabled()?{arcAvailable:false}:{}),
     destinations:['base',...(arcEnabled()&&d.ready()?['arc']:[]),...(solanaDelivery&&d.ready()?['solana']:[])]})

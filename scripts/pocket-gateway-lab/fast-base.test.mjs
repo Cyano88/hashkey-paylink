@@ -116,6 +116,22 @@ test('require source logs, matching Arc deposit, finalized block and Gateway ind
  assert.equal(await verify([credit],source.slice(1)),null)
  assert.equal(await verify([credit,credit]),null)
  assert.equal(await verify([credit]),dest)
+ const row={wallet,hash,credit:'1000000',fee:'27000',recipient,fast_plan:plan}
+ for(const bad of ['unfinalized','reorg','chain']){
+  const client=rpc(bad==='chain'?1:5042,[credit])
+  client.getBlock=async()=>({number:bad==='unfinalized'?99n:101n,hash:bad==='reorg'?dest:blockHash})
+  assert.equal(await fastProof(row,read,rpc(8453,source),client),null)
+ }
+ let unblock
+ const held=new Promise(resolve=>{unblock=resolve})
+ let blocks=0
+ const client=rpc(5042,[credit])
+ client.getBlock=async()=>{blocks++;return {number:101n,hash:blockHash}}
+ const pending=fastProof(row,async url=>{if(url.endsWith('/info'))await held;return read(url)},rpc(8453,source),client)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(blocks,2)
+ unblock()
+ assert.equal(await pending,dest)
 })
 test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery after restart',async t=>{
  const {PGlite}=await import(process.env.POCKET_PGLITE)
@@ -196,6 +212,30 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  assert.equal(calls,2)
 })
 
+test('route reads overlap profile but never issue a deposit before both gates pass',async()=>{
+ for(const mode of ['ok','invalid','mismatch','route-error','wrong-wallet']){
+  let release,checks=0,issued=0,out
+  const profile=new Promise(resolve=>{release=resolve})
+  const handler=gatewayReviewHandler({
+   identity:async(req,verified)=>{
+    verified('alice')
+    await profile
+    if(mode==='invalid')throw Error('invalid')
+    return {userId:mode==='mismatch'?'other':'alice'}
+   },ready:()=>true,
+   canDeposit:async owner=>{checks++;assert.equal(owner,'alice');if(mode==='route-error')throw Error();return mode!=='wrong-wallet'},
+   deposit:async()=>{issued++;return {state:'approval'}}
+  })
+  const result=handler({method:'POST',body:{action:'deposit-confirm'}},{status(n){out=n;return this},setHeader(){},json(){}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(checks,1)
+  assert.equal(issued,0)
+  release();await result
+  assert.equal(checks,1)
+  assert.equal(issued,mode==='ok'?1:0)
+  assert.equal(out,({invalid:401,mismatch:401,'route-error':503,'wrong-wallet':409})[mode])
+ }
+})
 test('cash review only defers optional paused network history for a bounded window',async()=>{
  const {cashReviewPriority}=await import('../../api/pocket/cash-review-priority.ts')
  let now=0
