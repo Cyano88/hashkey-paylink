@@ -9,7 +9,7 @@ const contents=`
 import {reservePocketBankAllowance} from './api/pocket/transfer-allowance'
 import {pocketFiatCurrency} from './src/pocket/lib/pocketFiatCorridors'
 export async function run(test){
- const review=test.warm?{identity:{userId:'test'},mark:()=>{},quote:Promise.resolve(test.warm)}:undefined,action='createOfframpOrder',req={},body={intent_id:'test',refund_address:'wallet',payer_name:'Test',ensure_payable:true}
+ const review=test.warm!==undefined?{identity:{userId:'test'},mark:()=>{},quote:Promise.resolve(test.warm)}:undefined,action='createOfframpOrder',req={},body={intent_id:'test',refund_address:'wallet',payer_name:'Test',ensure_payable:true}
  const res={json:x=>x,status:code=>({json:x=>({code,...x})})}, cleanText=(x,y)=>x||y,isAddress=()=>true
  const source='bank-withdraw',merchant={merchant_id:'m',country:test.country||'NG',encrypted_bank_details:'fixture',source}
  const intent={merchant_id:'m',source,amount_ngn:test.amount||'2000.00',estimated_amount_usdc:'',source_token:'USDC',expires_at:new Date(Date.now()+120000)}
@@ -65,5 +65,9 @@ assert.equal((await run({...fixture(),amount:'146.99',band:'0.1'})).code,'BANK_A
 assert.equal((await run({...fixture(),amount:'1000',band:'1'})).ok,true)
 assert.equal((await run({...fixture(),amount:'147',band:null})).code,'BANK_AMOUNT_BELOW_MINIMUM')
 assert.equal((await run({...fixture(),amount:'2000',band:'2'})).code,'BANK_AMOUNT_BELOW_MINIMUM')
-console.log('PASS four local minimum boundaries, stale quotes')
+const unavailable={...fixture(),warm:null}
+assert.equal((await run(unavailable)).code,503)
+assert.equal(unavailable.rates,0)
+assert.equal(unavailable.orders,0)
+console.log('PASS four local minimum boundaries, stale quotes and no retry after failed parallel FX')
 console.log('PASS direct empty estimate, saved quote reuse, preflight limit, final debit limit, missing debit and unavailable rate. No reservations or network calls.')

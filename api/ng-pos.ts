@@ -1424,6 +1424,7 @@ export async function handleNgPos(req: Request, res: Response, review?: BankRevi
             review?.mark('eligibility')
             const asset=baseStablecoin(intent.source_token)
             const warm=await review?.quote
+            if(review?.quote && !warm)return res.status(503).json({ok:false,error:'Bank rates are unavailable. Try again shortly.'})
             const quote=warm && warm.currency===currency && (warm.asset??'USDC')===asset &&
               !warm.stale && warm.expiresAt>Date.now() ? warm : await readBankQuote(currency,asset)
             review?.mark('rate')

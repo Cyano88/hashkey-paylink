@@ -1,3 +1,4 @@
+import {bankRateDeadline} from './bank-rate-deadline.js'
 import {readBankBand} from './bank-market.js'
 import type { Request, Response } from 'express'
 import { readDurableJson, writeDurableJson } from '../render-durable-store.js'
@@ -58,15 +59,18 @@ export function createPocketFxQuoteReader({
     if (inFlight?.amount === amount) return inFlight.promise
 
     const promise = (async () => {
-      const response = await fetcher(
-        `${baseUrl.replace(/\/+$/, '')}/v2/rates/base/${asset}/${encodeURIComponent(amount)}/${currency}?side=sell`,
-        { method: 'GET', signal: AbortSignal.timeout(PAYCREST_QUOTE_TIMEOUT_MS) },
-      )
-      const body = await response.json().catch(() => undefined) as {
-        status?: unknown
-        message?: unknown
-        data?: { sell?: { rate?: unknown } }
-      } | undefined
+      const {response,body} = await bankRateDeadline(PAYCREST_QUOTE_TIMEOUT_MS,async signal=>{
+        const response = await fetcher(
+          `${baseUrl.replace(/\/+$/, '')}/v2/rates/base/${asset}/${encodeURIComponent(amount)}/${currency}?side=sell`,
+          { method: 'GET', signal },
+        )
+        const body=await response.json().catch(() => undefined) as {
+          status?: unknown
+          message?: unknown
+          data?: { sell?: { rate?: unknown } }
+        } | undefined
+        return {response,body}
+      })
       const rate = Number(body?.data?.sell?.rate)
       if (!response.ok || body?.status !== 'success' || !Number.isFinite(rate) || rate <= 0) {
         if (cached?.amount === amount && currentTime - cached.quotedAt <= PAYCREST_LAST_KNOWN_MAX_AGE_MS) {
@@ -110,6 +114,7 @@ export async function readBankQuote(currency:PocketFxQuote['currency'],asset:Non
   // One dollar is the FX reference. Nigeria has a separate local payout floor.
   let minimum='1'
   const quote=await readQuote(minimum,currency,asset).catch(async error=>{
+    if(error?.code==='BANK_RATE_TIMEOUT')throw error
     const band=await readBand(currency,asset)
     if(!band || !(Number(band)>1)) throw error
     minimum=band

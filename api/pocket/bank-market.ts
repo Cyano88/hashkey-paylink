@@ -1,3 +1,4 @@
+import {bankRateDeadline} from './bank-rate-deadline.js'
 type Row = Record<string, unknown>
 const ttl = 30_000
 const decimal = (x:unknown) => typeof x==='string' && /^\d+(?:\.\d+)?$/.test(x) && Number.isFinite(Number(x)) ? Number(x) : 0
@@ -24,9 +25,11 @@ export function createBankMarketReader(fetcher:typeof fetch=fetch, now=Date.now)
     if(now()>=expires) {
       pending ??= (async()=>{
         const base=(process.env.PAYCREST_API_BASE??'https://api.paycrest.io').replace(/\/+$/,'')
-        const response=await fetcher(base+'/v2/markets',{signal:AbortSignal.timeout(2200)})
-        if(!response.ok) throw Error('Market unavailable')
-        const body=await response.json()
+        const body=await bankRateDeadline(2200,async signal=>{
+          const response=await fetcher(base+'/v2/markets',{signal})
+          if(!response.ok) throw Error('Market unavailable')
+          return response.json()
+        })
         const at=Date.parse(body?.data?.asOf)
         if(body?.status!=='success'||!Array.isArray(body.data?.book)||!Number.isFinite(at)||Math.abs(now()-at)>60_000) throw Error('Market unavailable')
         expires=Math.min(now()+ttl,at+60_000)
