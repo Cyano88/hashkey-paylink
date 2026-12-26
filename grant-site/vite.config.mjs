@@ -9,6 +9,7 @@ export default defineConfig({
   base: '/pitch/',
   plugins: [react()],
   build: {
+    reportCompressedSize: process.env.REPORT_COMPRESSED_SIZE === '1',
     outDir: '../dist/pitch',
     emptyOutDir: true,
   },

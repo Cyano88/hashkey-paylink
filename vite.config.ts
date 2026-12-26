@@ -10,6 +10,10 @@ export default defineConfig(({ mode }) => {
     }
   }
   return {
+  build: {
+    // Gzip estimates are diagnostics only. Keep them available for bundle audits.
+    reportCompressedSize: process.env.REPORT_COMPRESSED_SIZE === '1',
+  },
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:3000',
