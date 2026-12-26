@@ -127,3 +127,24 @@ await new Promise(r => setImmediate(r))
 assert.deepEqual(await bounded('overflow', 'base', wallet), []); assert.equal(activeScans, 16)
 releases.forEach(r => r()); await Promise.all(busy)
 console.log('Pocket activity RPC budget: wallet filters, dedupe, cache isolation, failure backoff, quota cooldown, deadlines and checkout cancellation isolation passed')
+
+import { activityTransaction, solanaActivityRows } from '../api/pocket/wallet-chain-activity.ts'
+import { PublicKey } from '@solana/web3.js'
+import { POCKET_USDT_ASSETS } from '../src/pocket/lib/pocketUsdtAssets.ts'
+const ownerKey = new PublicKey('11111111111111111111111111111111')
+const token = mint => ({ mint, owner: ownerKey.toBase58(), uiTokenAmount: { uiAmountString: '9.5' } })
+const fullTransaction = {
+  transaction: { signatures: ['sig'], message: { instructions: ['x'.repeat(10000)] } },
+  blockTime: 123,
+  meta: { err: null, logMessages: ['y'.repeat(10000)], preTokenBalances: [],
+    postTokenBalances: [token('unrelated'), token('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'), token(POCKET_USDT_ASSETS.solana.address)] },
+}
+const compact = activityTransaction(fullTransaction)
+const rowsFor = tx => solanaActivityRows(ownerKey, [{ signature: 'sig' }], [tx])
+assert.deepEqual(rowsFor(compact), rowsFor(fullTransaction))
+assert.deepEqual(rowsFor(compact).map(row => row.assetSymbol), ['USDC', 'USDT'])
+assert.equal(compact.meta.postTokenBalances.length, 2)
+assert(JSON.stringify(compact).length < JSON.stringify(fullTransaction).length / 10)
+fullTransaction.meta.err = { InstructionError: [1, 'failure'] }
+assert.deepEqual(rowsFor(activityTransaction(fullTransaction)), [])
+console.log('PASS compact Solana cache preserves both stablecoin rows and ignores failed transfers')

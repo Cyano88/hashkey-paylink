@@ -16,7 +16,23 @@ import type { PocketActivityRow } from '../../src/pocket/lib/pocketSchemas.js'
 
 const readActivityLogs = createActivityLogReader()
 const pacePublicArcLogs = createActivityReadPacer()
-const readFinalizedTransactions = createFinalizedActivityReader<ParsedTransactionWithMeta>()
+// Keep only the activity projection for the hour-long finalized cache. Parsed
+// instructions, logs and unrelated balances can dwarf the transfer itself.
+export function activityTransaction(tx: ParsedTransactionWithMeta) {
+  const stablecoin = (row: SolanaTokenBalance) =>
+    row.mint === SOLANA_USDC_MINT.toBase58() || row.mint === POCKET_USDT_ASSETS.solana.address
+  return {
+    blockTime: tx.blockTime,
+    transaction: { signatures: [tx.transaction.signatures[0]] },
+    meta: tx.meta && {
+      err: !!tx.meta.err,
+      preTokenBalances: tx.meta.preTokenBalances?.filter(stablecoin),
+      postTokenBalances: tx.meta.postTokenBalances?.filter(stablecoin),
+    },
+  }
+}
+type ActivityTransaction = ReturnType<typeof activityTransaction>
+const readFinalizedTransactions = createFinalizedActivityReader<ActivityTransaction>()
 
 const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
 const SOLANA_USDC_MINT = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
@@ -235,11 +251,14 @@ export async function solanaActivity(wallet: string, signal: AbortSignal, fetche
   const signatures = [...new Map(signaturesByMint.flat().map(row => [row.signature, row])).values()].sort((a,b) => (b.blockTime ?? 0) - (a.blockTime ?? 0)).slice(0,20)
   if (!signatures.length) return []
   signal.throwIfAborted()
-  const transactions = await readFinalizedTransactions(rpcUrl, signatures, missing => connection.getParsedTransactions(missing, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' }))
+  const transactions = await readFinalizedTransactions(rpcUrl, signatures, async missing => {
+    const parsed = await connection.getParsedTransactions(missing, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' })
+    return parsed.map(tx => tx && activityTransaction(tx))
+  })
   signal.throwIfAborted()
   return solanaActivityRows(owner,signatures,transactions)
 }
-export function solanaActivityRows(owner:PublicKey,signatures:Array<{signature:string;blockTime?:number|null}>,transactions:Array<ParsedTransactionWithMeta|null>):PocketActivityRow[]{
+export function solanaActivityRows(owner:PublicKey,signatures:Array<{signature:string;blockTime?:number|null}>,transactions:Array<ParsedTransactionWithMeta|ActivityTransaction|null>):PocketActivityRow[]{
   return transactions.flatMap((transaction, index) => {
     if (!transaction || transaction.meta?.err) return []
     return (['USDC','USDT'] as const).flatMap(asset => {
@@ -288,7 +307,9 @@ const readWalletActivity = createWalletActivityReader(async(network, wallet, sig
     console.warn('[pocket-activity] recovery pending',{network})
   }
   return rows
-}, Date.now, 10_000, persistObservedWalletActivity)
+// Recent rows are already durable above, and recovery saves each page before
+// advancing its cursor. Re-saving the combined result repeats both mutations.
+})
 
 export async function readPocketWalletChainActivity(
   ownerId: string,
@@ -303,12 +324,24 @@ export async function readPocketWalletChainActivity(
   return results.flat().sort((a, b) => b.ts - a.ts).slice(0, limit)
 }
 
-export async function readPocketLinkedWalletAddresses(ownerId: string) {
+async function loadLinkedWalletAddresses(ownerId: string) {
   const links = await Promise.all(['base', 'arbitrum', 'arc', 'solana', 'ethereum', 'polygon'].map(async network => ({
     network,
     link: await readCircleLink(circleLinkKey(ownerId, network, 'payment')),
   })))
   return links.flatMap(({ network, link }) => link ? [{ network, walletAddress: link.circleWalletAddress }] : [])
+}
+
+// The push worker reads activity and the owner's own-address set concurrently.
+// Share only the outstanding link lookup, never a completed wallet snapshot.
+const loadingLinks = new Map<string, ReturnType<typeof loadLinkedWalletAddresses>>()
+export async function readPocketLinkedWalletAddresses(ownerId: string) {
+  let loading = loadingLinks.get(ownerId)
+  if (!loading) {
+    loading = loadLinkedWalletAddresses(ownerId).finally(() => loadingLinks.delete(ownerId))
+    loadingLinks.set(ownerId, loading)
+  }
+  return (await loading).map(link => ({ ...link }))
 }
 
 // Durable purchase lookup only. Do not add legacy wallets to automatic RPC scans.
