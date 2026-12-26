@@ -6,6 +6,27 @@ import {multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
 import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
 import {keccak256,toHex,padHex,encodeAbiParameters} from 'viem'
 const payer='0x'+'1'.repeat(40),recipient='0x'+'2'.repeat(40),arc='0x'+'4'.repeat(40)
+import {prepareBaseSend} from '../../api/pocket/gateway-unified.ts'
+for(const domain of [6,26])test('bank estimate overlaps holdings without authorizing a short balance '+domain,async()=>{
+ const source={domain,depositor:payer}
+ const calls=[]
+ let release
+ const gate=new Promise(resolve=>{release=resolve})
+ const request=async url=>{
+  calls.push(url.split('/').pop().split('?')[0])
+  if(url.endsWith('/balances')){
+   await gate
+   return Response.json({token:'USDC',balances:[{...source,balance:'0'}]})
+  }
+  throw Error('estimate offline')
+ }
+ const review=prepareBaseSend(source,recipient,'1000000',request,true,6,true)
+ try{assert.deepEqual(calls.slice().sort(),['balances','estimate'])}finally{release()}
+ assert.equal((await review).state,'insufficient')
+ calls.length=0
+ assert.equal((await prepareBaseSend(source,recipient,'1000000',request,true,6)).state,'insufficient')
+ assert.deepEqual(calls,['balances'])
+})
 const expiry=new Date(Date.now()+300000).toISOString()
 const execution={id:'e',ownerId:'u',kind:'bank_payout',resourceId:'bank',providerReference:'p',state:'authorized',amount:'10.4',
  metadata:{funding:'gateway-direct',asset:'USDC',bankCode:'b',beneficiaryFingerprint:'f',bankLast4:'1234',accountName:'Test',amountNgn:'600',fiatCurrency:'NGN'}}
