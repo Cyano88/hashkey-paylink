@@ -6,7 +6,6 @@ import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
 
 type Domain=26|6|5
 type Source={domain:Domain;depositor:string}
-type Holding=Source & {cash:bigint}
 type Funding='gateway-bank'|'gateway-bill'|'gateway-checkout'|'gateway-esim'
 const tokens={26:'0x3600000000000000000000000000000000000000',6:'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',5:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'}
 const limit=BigInt(Number.MAX_SAFE_INTEGER)
@@ -67,7 +66,7 @@ export async function unifiedAccount(sources:Source[],request:typeof fetch=fetch
  return pending?{state:'pending'}:{state:'ready',units:String(total)}
 }
 
-function spec(row:Holding,base:string,value:bigint,to:Domain){
+function spec(row:Source,base:string,value:bigint,to:Domain){
  return {version:1,sourceDomain:row.domain,destinationDomain:to,
   sourceContract:word(row.domain===5?'GATEwy4YxeiEbRJLwB6dXgg7q61e6zBPrMzYj5h1pRXQ':'0x77777777dcc4d5a8b6e418fd04d8997ef11000ee'),
   destinationContract:word(to===5?'GATEm5SoBJiSw1v2Pz1iPBgUYkXzCUJ27XSXhDfSyzVZ':'0x2222222d7164433c4c09b0b0d809a9b52c04c205'),
@@ -75,7 +74,7 @@ function spec(row:Holding,base:string,value:bigint,to:Domain){
   sourceSigner:word(row.depositor),destinationRecipient:word(base),destinationCaller:word(zeroAddress),
   value:String(value),salt:'0x'+randomBytes(32).toString('hex'),hookData:'0x'}
 }
-async function price(group:Holding[],values:bigint[],base:string,request:typeof fetch,signal:AbortSignal,to:Domain){
+async function price(group:Source[],values:bigint[],base:string,request:typeof fetch,signal:AbortSignal,to:Domain){
  const intents=group.map((r,i)=>({spec:spec(r,base,values[i],to),maxFee:'0',maxBlockHeight:'0'}))
  const data=await post(request,'estimate?enableForwarder=true',intents,signal)
  check(data.fees?.token==='USDC'&&Array.isArray(data.body)&&Array.isArray(data.fees.perIntent)&&
@@ -127,17 +126,22 @@ export async function baseSendMax(source:Source,recipient:string,request:typeof 
  }
  return {state:'unavailable'} as const
 }
-export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview:boolean|'withdrawMax'=false,to:Domain=6){
+export function prepareBaseSend(source:Source,recipient:string,total:string,request:typeof fetch,bankReview:boolean|'withdrawMax'=false,to:Domain=6,bankPayment=false){
  check((source.domain===6||source.domain===26)&&(to===5?/^0x[0-9a-f]{64}$/.test(recipient):isAddress(recipient)&&recipient!==zeroAddress))
- return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview,to)
+ return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview,to,bankPayment)
 }
-async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview:boolean|'withdrawMax'=false,to:Domain=6){
+async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview:boolean|'withdrawMax'=false,to:Domain=6,bankPayment=false){
  const {sources,total,funding}=input,request=deps.request??fetch
  const base=sources.find(s=>s.domain===6)?.depositor
  check(((funding==='gateway-send'&&recipient&&sources.length===1&&isAddress(sources[0].depositor)&&sources[0].depositor!==zeroAddress)||(base&&isAddress(base)&&base!==zeroAddress))&&/^[1-9]\d{0,17}$/.test(total))
  const target=BigInt(total)
  if(target>limit)return {state:'cap'} as const
  const signal=AbortSignal.timeout(6500)
+ // Bank orders are exact, single-source payments. Price does not depend on
+ // holdings. Keep balance errors authoritative even if estimation also fails.
+ const exact=bankPayment&&recipient&&to===6&&sources.length===1
+  ?price(sources,[target],recipient,request,signal,to).then(value=>({value}),error=>({error}))
+  :null
  const snapshot=await holdings(sources,request,signal)
  if(snapshot.pending)return {state:'pending'} as const
  if(snapshot.total<target)return {state:'insufficient'} as const
@@ -161,7 +165,9 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
    for(let i=0;i<values.length&&left;i++)if(values[i]<capacities[i]){values[i]++;left--}
    check(left===0n)
    if(++calls>6)return {state:'unavailable'} as const
-   const {fees,cost,maximum,intents}=await price(group,values,recipient??base!,request,signal,to)
+   const estimate=exact?await exact:null
+   if(estimate&&'error' in estimate)throw estimate.error
+   const {fees,cost,maximum,intents}=estimate?estimate.value:await price(group,values,recipient??base!,request,signal,to)
    if(target+maximum>limit){overCap=true;break}
    if(values.every((v,i)=>v+fees[i]<=group[i].cash)){
     let reviewed=maximum
@@ -197,5 +203,5 @@ export function solanaEarnSpec(depositor:string,wallet:string,gross:string,salt:
  check(isAddress(wallet)&&wallet!==zeroAddress&&/^[1-9]\d{0,14}$/.test(gross)&&/^0x[a-f0-9]{64}$/.test(salt))
  const key=new PublicKey(depositor)
  check(key.toBase58()===depositor&&PublicKey.isOnCurve(key.toBytes())&&!key.equals(PublicKey.default))
- return {...spec({domain:5,depositor,cash:0n},wallet,BigInt(gross),6),salt}
+ return {...spec({domain:5,depositor},wallet,BigInt(gross),6),salt}
 }

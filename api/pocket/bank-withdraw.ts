@@ -316,6 +316,12 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
         if (!isPocketIdempotencyKey(idempotencyKey)) return res.status(400).json({ ok: false, error: 'A valid idempotency key is required.' })
         const pilot=req.body?.funding==='gateway-direct'?await import('./gateway-bank-pilot.mjs'):null
         if(pilot&&(!(await pilot.bankCashAvailable(identity.userId))||req.body?.source_asset!=='USDC'||!validPayoutCountry(req.body?.country)))return res.status(403).json({ok:false,error:'Pocket Cash is unavailable for this transfer.'})
+        const withReview=async(order:ReturnType<typeof publicOrder>)=>{
+          if(!pilot||!req.body?.review_source)return order
+          const result=await pilot.includeBankReview(identity.userId,order,req.body.review_source)
+          mark('cashReview')
+          return result
+        }
         const asset = baseStablecoin(req.body?.source_asset)
         if (asset === 'USDT' && !usdtPayoutAllowed({wallet:req.body?.wallet_address,account:req.body?.account_number,bankCode:req.body?.bank_code,amount:req.body?.amount_ngn})) return res.status(503).json({ok:false,error:'USDT bank payouts are not available yet.'})
         const amount = text(req.body?.amount_ngn, 30)
@@ -352,7 +358,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
             return res.status(409).json({ ok: false, error: 'The earlier payout preparation is still being reconciled. Try again shortly.' })
           }
           const order = await assertOwnedOrder(req, identity, replay.resourceId, dependencies)
-          if(pilot)return res.json({ok:true,data:publicOrder(order,replay)})
+          if(pilot)return res.json({ok:true,data:await withReview(publicOrder(order,replay))})
           const execution = await syncExecution(identity.userId, order, dependencies)
           const route = routeRecord(await syncOwnedRoute(identity, replay.resourceId, dependencies))
           return res.json({ ok: true, data: publicOrder(order, execution, route) })
@@ -416,7 +422,7 @@ export function createPocketBankWithdrawHandler(overrides: Partial<BankWithdrawD
           ? await dependencies.executions.update({ ownerId: identity.userId, intentId: execution.intent.id, state: 'authorized', resourceId: text(prepared.body.order.intent_id), providerReference: text(prepared.body.order.paycrest_order_id) })
           : execution.intent
         mark('executionAuthorize')
-        return res.json({ ok: true, data: publicOrder(prepared.body.order, authorized) })
+        return res.json({ ok: true, data: await withReview(publicOrder(prepared.body.order, authorized)) })
       }
 
       const id = text(req.body?.intent_id || req.body?.order_id)

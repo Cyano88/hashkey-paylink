@@ -51,7 +51,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
   const ids=sources.map(s=>links[chains[s.domain]].circleWalletId)
   const to=bankPayment?6:quote.destinationDomain??6
   check(to===6||to===26||to===5)
-  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,review&&quote.withdrawMax===true&&!bankPayment?'withdrawMax':review,to):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
+  const estimate=sendOnly?await prepareBaseSend(selected,quote.recipient,quote.total,request,review&&quote.withdrawMax===true&&!bankPayment?'withdrawMax':review,to,bankPayment):await prepareUnified({sources,total:quote.total,funding:'gateway-'+quote.kind},{request})
   if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
   check(estimate.state==='estimate')
   return {links,estimate,binding:{...(sendOnly?{recipient:quote.recipient,payer:quote.payer}:{}),owner,payment,ids,sources,total:quote.total,kind:quote.kind,revision:quote.revision,expires:quote.expiresAt}}

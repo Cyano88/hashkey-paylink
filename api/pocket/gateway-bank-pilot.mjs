@@ -51,11 +51,14 @@ async function owned(owner,id){
  const order={...stored,raw:{providerAccount:{network:'base',currency:'USDC',receiveAddress:m.bankReceive,amountToTransfer:execution.amount,validUntil:m.bankExpiry}}}
  return {execution,order}
 }
-async function service(owner,id,chain,body){
+function service(owner,id,chain,body,snapshot,secret){
  const rt=bankGatewayRuntime(),domain=chain==='arc'?26:6
- const {execution,order}=await owned(owner,id)
+ const {execution,order}=snapshot
+ // Only the read-only review shares its verified snapshot. Confirmation re-reads
+ // the order at authorization and again immediately before dispatch.
+ const readOwned=body.action==='cashReview'?async(o,i)=>{check(o===owner&&i===id);return snapshot}:owned
  return directBankGateway(owner,id,domain,{
-  ...rt,secret:await cashReviewKey(),request:fetch,readOwned:owned,readLink:readCircleLink,
+  ...rt,secret,request:fetch,readOwned,readLink:readCircleLink,
   readProviderDetail:readPaycrestOrderSnapshot,
   canAcceptMint:()=>rt.ready&&bankTransfersEnabled(owner)&&(domain===6||rt.arcEnabled)&&parseUnits(execution.amount,6)>0n,
   readWallet:(_,walletId)=>readCircleUserWallet(body.userToken,chain,walletId),
@@ -76,14 +79,26 @@ export function bankReviewResponse(order,execution,chain,q){
   return {payment:q.payment,recipient,credit:q.credit,principal:execution.metadata.bankPrincipal,
    sourceChain:chain,maxDebit:q.maxDebit,estimatedFee:q.estimatedFee,expiresAt:q.expiresAt,token:q.token,data,digest}
 }
+// Opt-in only. Never forward client actions, tokens or signatures into this path.
+export async function includeBankReview(owner,order,source){
+ if(source!=='arc'&&source!=='base')return order
+ try{
+  const cashReview=await directAction(owner,{action:'cashReview',intent_id:order.intentId,sourceChain:source})
+  return {...order,cashReview}
+ }catch(error){
+  return {...order,cashReviewError:error instanceof Error&&error.message==='cash-insufficient'?'low':'review'}
+ }
+}
 export async function directAction(owner,body){
  const id=body.intent_id,chain=body.sourceChain
  check(typeof id==='string'&&id.length>0&&id.length<160)
  if(body.action==='cashStatus')return reconcileDirect(owner,id)
- check(await bankCashAvailable(owner)&&['base','arc'].includes(chain))
- const svc=await service(owner,id,chain,body)
+ check(['base','arc'].includes(chain))
+ const [snapshot,secret,available]=await Promise.all([owned(owner,id),cashReviewKey(),bankCashAvailable(owner)])
+ check(available)
+ const svc=service(owner,id,chain,body,snapshot,secret)
  if(body.action==='cashReview'){
-  const {order,execution}=await owned(owner,id)
+  const {order,execution}=snapshot
   const q=await svc.review()
   return bankReviewResponse(order,execution,chain,q)
  }
