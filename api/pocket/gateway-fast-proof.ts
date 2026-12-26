@@ -1,4 +1,4 @@
-import {createPublicClient,http,parseEventLogs,parseAbi,type Hex,type PublicClient,type Address} from 'viem'
+import {TransactionReceiptNotFoundError,createPublicClient,http,parseEventLogs,parseAbi,type Hex,type PublicClient,type Address} from 'viem'
 import {gateway,arcToken,token,fastHook,type FastPlan} from './gateway-fast-base.js'
 
 const events=parseAbi([
@@ -15,6 +15,14 @@ async function read(path:string){
  if(!res.ok)throw Error('Deposit verification delayed')
  return res.json()
 }
+async function indexedReceipt(rpc:PublicClient,hash:Hex){
+ try{return await rpc.getTransactionReceipt({hash})}
+ catch(error){
+  // A forwarded hash may be visible before the destination RPC indexes it.
+  if(error instanceof TransactionReceiptNotFoundError)return null
+  throw error
+ }
+}
 export async function fastProof(row:Row,request=read,base:PublicClient=client(process.env.PRIVATE_RPC_URL?.trim()||'https://mainnet.base.org'),
  arc:PublicClient=client(process.env.PRIVATE_RPC_URL_ARC_MAINNET?.trim()||'https://rpc.mainnet.arc.io')){
  if(!validHash(row.hash))return null
@@ -29,17 +37,17 @@ export async function fastProof(row:Row,request=read,base:PublicClient=client(pr
  // Once the Arc receipt is available, its finality and canonical block
  // reads need not wait for Base or Gateway. Never poll for an absent receipt.
  const arcProof=async()=>{
-  const receipt=await arc.getTransactionReceipt({hash:dest})
-  if(receipt.status!=='success'||receipt.transactionHash!==dest||!receipt.blockHash||receipt.blockNumber==null)return null
+  const receipt=await indexedReceipt(arc,dest)
+  if(!receipt||receipt.status!=='success'||receipt.transactionHash!==dest||!receipt.blockHash||receipt.blockNumber==null)return null
   const [final,canonical]=await Promise.all([arc.getBlock({blockTag:'finalized'}),arc.getBlock({blockNumber:receipt.blockNumber})])
   if(final.number==null||final.number<receipt.blockNumber||canonical.hash!==receipt.blockHash)return null
   return receipt
  }
  const [source,receipt,baseId,arcId,info]=await Promise.all([
-  base.getTransactionReceipt({hash:row.hash}),arcProof(),base.getChainId(),arc.getChainId(),
+  indexedReceipt(base,row.hash),arcProof(),base.getChainId(),arc.getChainId(),
   request('https://gateway-api.circle.com/v1/info')])
  if(Date.now()-forwarded>=1000)console.info('[gateway] receipt proof reads ms',Date.now()-forwarded)
- if(baseId!==8453||arcId!==5042||!receipt||source.status!=='success'||
+ if(baseId!==8453||arcId!==5042||!receipt||!source||source.status!=='success'||
   source.transactionHash!==row.hash||!source.blockHash)return null
  const domain=info.domains?.find((d:{domain:number})=>d.domain===26)
  if(domain?.chain!=='Arc'||domain.network!=='Mainnet'||domain.walletContract?.address?.toLowerCase()!==gateway||

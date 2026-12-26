@@ -1,7 +1,7 @@
 import {gatewayReviewHandler} from '../../api/pocket/gateway-review.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {encodeAbiParameters,padHex,keccak256,toHex,decodeFunctionData,parseAbi} from 'viem'
+import {TransactionReceiptNotFoundError,encodeAbiParameters,padHex,keccak256,toHex,decodeFunctionData,parseAbi} from 'viem'
 import {depositService} from '../../api/pocket/gateway-base-deposits.ts'
 import {fastBatch,fastHook,fastQuote,fastReview,token,arcToken,gateway,messenger} from '../../api/pocket/gateway-fast-base.ts'
 import {fastProof} from '../../api/pocket/gateway-fast-proof.ts'
@@ -117,6 +117,14 @@ test('require source logs, matching Arc deposit, finalized block and Gateway ind
  assert.equal(await verify([credit,credit]),null)
  assert.equal(await verify([credit]),dest)
  const row={wallet,hash,credit:'1000000',fee:'27000',recipient,fast_plan:plan}
+ for(const chain of ['base','arc']){
+  const baseClient=rpc(8453,source),arcClient=rpc(5042,[credit])
+  const delayed=chain==='arc'?arcClient:baseClient
+  delayed.getTransactionReceipt=async({hash})=>{throw new TransactionReceiptNotFoundError({hash})}
+  assert.equal(await fastProof(row,read,baseClient,arcClient),null)
+  delayed.getTransactionReceipt=async()=>{throw Error('provider outage')}
+  await assert.rejects(fastProof(row,read,baseClient,arcClient),/provider outage/)
+ }
  for(const bad of ['unfinalized','reorg','chain']){
   const client=rpc(bad==='chain'?1:5042,[credit])
   client.getBlock=async()=>({number:bad==='unfinalized'?99n:101n,hash:bad==='reorg'?dest:blockHash})
@@ -164,8 +172,12 @@ test('fast top-up expiry, changed wallet, duplicate confirm, cancel and recovery
  await db.query("DELETE FROM pocket_gateway_deposit_v1 WHERE id=$1",[converted.id])
  const existing=await review()
  await db.query("UPDATE pocket_gateway_deposit_v1 SET source_chain='arc',state='settling',active_owner='me',active_wallet=wallet,fast_plan=null WHERE id=$1",[existing.id])
+ const missingArc=depositService({...deps,read:async key=>key.endsWith(':arc-mainnet')?null:deps.read(key)})
+ const requestMissing=()=>missingArc.handle('me',{action:'deposit-review',userToken:'test',credit:'1000000',fast:true})
+ await assert.rejects(requestMissing(),{code:'ARC_DEPOSIT_PENDING'})
  await assert.rejects(review(),{code:'ARC_DEPOSIT_PENDING'})
  await db.query("DELETE FROM pocket_gateway_deposit_v1 WHERE id=$1",[existing.id])
+ await assert.rejects(requestMissing(),/Recheck deposit/)
  calls=0
  let {id}=await review()
  // Both reads start together. Neither one can issue a challenge on its own.

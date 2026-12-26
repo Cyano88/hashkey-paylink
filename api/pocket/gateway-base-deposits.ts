@@ -147,7 +147,11 @@ export function depositService(overrides:Partial<typeof defaults>={}){
    if(conversion!==undefined)check(fast&&max!==undefined&&typeof conversion==='string'&&/^(swap|stable):[a-zA-Z0-9_-]{1,128}$/.test(conversion))
    const budget=typeof max==='string'?max:units
    const source=fast?conversion:ref
-   const pending=await current(owner)
+   // Independent reads. A pending deposit always takes precedence, even
+   // if its current Arc link is temporarily unavailable.
+   const [pending,destination]=await Promise.all([
+    current(owner),fast?arcLink().catch(()=>null):null
+   ])
    if(pending){
     if(fast&&pending.chain==='arc')throw Object.assign(Error('Arc deposit in progress'),{code:'ARC_DEPOSIT_PENDING'})
     check((pending.chain??'base')===chain)
@@ -161,7 +165,7 @@ export function depositService(overrides:Partial<typeof defaults>={}){
     if(used)return {state:'minimum'}
    }
    const start=Date.now()
-   const destination=fast?await arcLink():null
+   if(fast)check(destination)
    const q=destination?await d.fastReview(input,destination.arc,destination.arcId,units):await d.quote(owner,units,userToken,{read},chain,fixed)
    if(q.code)return {state:q.code}
    if(fixed)check(q.debit===units&&BigInt(q.credit)>0n&&BigInt(q.fee)>0n&&BigInt(q.credit)+BigInt(q.fee)===BigInt(units))
