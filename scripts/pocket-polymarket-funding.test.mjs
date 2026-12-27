@@ -159,7 +159,7 @@ test('actual viem request limits by USDC token, recipient and block, fails close
  const saved=process.env.PRIVATE_RPC_URL
  t.after(()=>{if(saved===undefined)delete process.env.PRIVATE_RPC_URL;else process.env.PRIVATE_RPC_URL=saved})
  process.env.PRIVATE_RPC_URL='https://only.test.invalid'
- let calls=0,fail=false
+ let calls=0,fail=false,behind=false
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   assert.ok(String(url).startsWith('https://only.test.invalid'))
   const body=JSON.parse(opts.body)
@@ -167,8 +167,8 @@ test('actual viem request limits by USDC token, recipient and block, fails close
    let result
    if(req.method==='eth_chainId')result='0x2105'
    else if(req.method==='eth_getBlockByNumber'){
-    assert.equal(req.params[0],'safe')
-    result={number:'0x410',timestamp:'0x90'}
+    assert.ok(req.params[0]==='safe'||(behind&&req.params[0]==='latest'))
+    result=behind&&req.params[0]==='safe'?{number:'0x300',timestamp:'0x50'}:{number:'0x410',timestamp:'0x90'}
    }else{
     assert.equal(req.method,'eth_getLogs')
     const q=req.params[0]
@@ -190,8 +190,37 @@ test('actual viem request limits by USDC token, recipient and block, fails close
  fail=true
  assert.equal(await reconcileSource(route,evidence,[]),false)
  assert.equal(calls,2)
+ const {fundingMatch}=await import('../api/pocket/polymarket-funding-match.ts')
+ behind=true;fail=false
+ assert.equal(await reconcileSource(route,evidence,[]),false)
+ assert.equal(await fundingMatch(route,evidence,[]),'received')
+ fail=true
+ assert.equal(await fundingMatch(route,evidence,[]),false)
 })
 
+test('finalized pUSD is shown before Base settlement, without releasing the journal lock',async()=>{
+ let safe=false
+ const a=setup({linked:async()=>safe?true:'received'})
+ await a.confirm((await a.prepare()).id)
+ const first=await a.status()
+ assert.equal(first.state,'sent')
+ assert.deepEqual(first.delivery,{creditedUnits:'1997555',at:120000,sourceHash:source,txHash:destination})
+ assert.equal(a.ctx.store.current.credited,undefined)
+ assert.equal(a.ctx.store.current.state,'sent')
+ assert.equal((await a.prepare()).id,first.id)
+ safe=true;a.ctx.now+=16000
+ assert.equal((await a.status()).state,'credited')
+ assert.equal(a.ctx.issues.length,1)
+})
+test('missing destination proof or ambiguous history never shows delivery',async()=>{
+ for(const invalid of [{receipt:async leg=>leg==='source'?receipt(leg):undefined},{page:async()=>({transactions:[row,row]})}]){
+  const a=setup({...invalid,linked:async()=>'received'})
+  await a.confirm((await a.prepare()).id)
+  const result=await a.status()
+  assert.equal(result.state,'sent')
+  assert.equal(result.delivery,undefined)
+ }
+})
 test('observed credit retries matching after 15 seconds without creating a second debit',async()=>{
  let checks=0
  const a=setup({linked:async()=>++checks===2})

@@ -59,15 +59,25 @@ export function uniqueSource(route:FundingRoute,e:Evidence,history:Prior[],event
 // One bounded source log query, only after the two receipts and provider history agree.
 // A unique match is for display reconciliation only. Never mint or release funds from it.
 export async function reconcileSource(route:FundingRoute,e:Evidence,history:Prior[]){
-  try{return await readSource(route,e,history)}catch{return false}
+  try{return (await readSource(route,e,history))===true}catch{return false}
 }
 
-async function readSource(route:FundingRoute,e:Evidence,history:Prior[]){
+// A finalized Polygon delivery can be displayed before Base posts its batch.
+// Never interpret this result as permission to settle the journal.
+export async function fundingMatch(route:FundingRoute,e:Evidence,history:Prior[]){
+  try{return await readSource(route,e,history,true)}catch{return false}
+}
+
+async function readSource(route:FundingRoute,e:Evidence,history:Prior[],allowDelivery=false){
   const url=route.reverse?(process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL):process.env.PRIVATE_RPC_URL
   if(!url?.startsWith('https://')||e.block<300n||!validHash(e.source)||e.destinationTime<e.time)return false
   const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:5500})})
-  const [chain,tip]=await Promise.all([rpc.getChainId(),rpc.getBlock({blockTag:marketBlockTag(route.reverse?137:8453)})])
-  if(chain!==(route.reverse?137:8453)||tip.number===null||tip.number<e.block||Number(tip.timestamp)*1000<e.destinationTime+10000)return false
+  const [chain,safe]=await Promise.all([rpc.getChainId(),rpc.getBlock({blockTag:marketBlockTag(route.reverse?137:8453)})])
+  if(chain!==(route.reverse?137:8453)||safe.number===null||typeof safe.timestamp!=='bigint')return false
+  const behind=safe.number<e.block||Number(safe.timestamp)*1000<e.destinationTime+10000
+  if(behind&&(!allowDelivery||route.reverse))return false
+  const tip=behind?await rpc.getBlock({blockTag:'latest'}):safe
+  if(tip.number===null||tip.number<e.block||typeof tip.timestamp!=='bigint'||Number(tip.timestamp)*1000<e.destinationTime)return false
   const end=tip.number>e.block+1200n?e.block+1200n:tip.number
   if(end!==tip.number){
     const boundary=await rpc.getBlock({blockNumber:end})
@@ -83,5 +93,10 @@ async function readSource(route:FundingRoute,e:Evidence,history:Prior[]){
       typeof value!=='bigint'||!equal(log.address,token))return false
     events.push({hash:log.transactionHash,from,amount:value,block:log.blockNumber})
   }
-  return uniqueSource(route,e,history,events)
+  if(!uniqueSource(route,e,history,events)){
+    // A sequencer reorg can re-include the signed transfer at another height.
+    if(allowDelivery&&events.some(log=>equal(log.hash,e.source)&&log.block!==e.block))return 'moved' as const
+    return false
+  }
+  return behind?'received' as const:true
 }

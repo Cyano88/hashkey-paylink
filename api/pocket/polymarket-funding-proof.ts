@@ -20,17 +20,17 @@ export function verifyMovement(receipt:TransactionReceipt,tx:Hex,route:FundingRo
   return String(value)
 }
 
-export async function confirmedReceipt(leg:'source'|'credit',tx:Hex){
+export async function confirmedReceipt(leg:'source'|'credit',tx:Hex,inclusionOnly=false){
   const source=leg==='source'
   const url=source?process.env.PRIVATE_RPC_URL:process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL
   if(!url?.startsWith('https://')||!hash(tx))throw Error('Funding verification unavailable')
   const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:4500})})
   const expected=source?8453:137
   const [chain,receipt,head]=await Promise.all([
-    rpc.getChainId(),rpc.getTransactionReceipt({hash:tx}),rpc.getBlock({blockTag:marketBlockTag(expected)})
+    rpc.getChainId(),rpc.getTransactionReceipt({hash:tx}),rpc.getBlock({blockTag:source&&inclusionOnly?'latest':marketBlockTag(expected)})
   ])
   if(chain!==expected)throw Error('Unexpected network')
-  if(head.number===null||head.number<receipt.blockNumber)return
+  if(head.number===null||typeof receipt.blockNumber!=='bigint'||head.number<receipt.blockNumber||!hash(receipt.blockHash))return
   const block=await rpc.getBlock({blockNumber:receipt.blockNumber})
   if(!same(block.hash,receipt.blockHash))return
   return {receipt,time:Number(block.timestamp)*1000}

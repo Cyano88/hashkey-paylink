@@ -1,5 +1,5 @@
 import {wrapCandidate,wrapTransaction,verifiedWrap} from './polymarket-funding-wrap.js'
-import {matchedHistory,reconcileSource} from './polymarket-funding-match.js'
+import {matchedHistory,fundingMatch} from './polymarket-funding-match.js'
 import {randomUUID} from 'node:crypto'
 import {encodeFunctionData,parseAbi,erc20Abi,getAddress,type Address,type Hex} from 'viem'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
@@ -12,6 +12,7 @@ type State='review'|'issuing'|'approval'|'sent'|'cancelled'|'failed'|'credited'
 type Intent=FundingRoute & {id:string;state:State;walletId:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;bridgeId?:Hex;observedCredit?:Hex;destination?:Hex;creditedAt?:number;credited?:string;checkAfter?:number}
 type Store={current?:Intent;history:Intent[]}
 type Session={chain:'base';walletId:string;walletAddress:Address;userToken:string}
+const following=new Set<string>()
 const key=(id:string)=>'pocket:polymarket:funding:'+id
 const validAmount=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,17}$/.test(v)
 const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)'])
@@ -31,8 +32,9 @@ const defaults={
     (await circle()).createCircleGasStationEvmChallenge(input),
   inspect:async(input:Session&{challengeId:string;depositRef:string})=>(await circle()).readCircleEvmChallenge({...input,depositCheck:true}),
   recover:async(input:Session&{refId:string})=>(await circle()).recoverCircleNativeSendChallenge(input),
-  receipt:confirmedReceipt,page:bridgePage,
-  wrapTransaction,linked:reconcileSource,
+  // Inclusion is sufficient to begin looking for delivery, never for final credit.
+  receipt:(leg:'source'|'credit',tx:Hex)=>confirmedReceipt(leg,tx,true),page:bridgePage,
+  wrapTransaction,linked:fundingMatch,
 }
 function check(v:unknown):asserts v{if(!v)throw Error('Recheck funding')}
 function presentFunding(r:Intent,now:number){
@@ -164,7 +166,7 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
       const source=result.txHash as Hex
       const proof=await d.receipt('source',source)
       if(!proof||typeof proof.receipt.blockNumber!=='bigint'||!verifyMovement(proof.receipt,source,r,'source'))return view(r)
-      r=await change(user,r,{state:'sent',source,sourceTime:proof.time,sourceBlock:String(proof.receipt.blockNumber),checkAfter:d.now()+15000})
+      r=await change(user,r,{state:'sent',source,sourceTime:proof.time,sourceBlock:String(proof.receipt.blockNumber),checkAfter:d.now()+4500})
     }
     const page=await d.page(r.target)
     const direct=creditCandidate(page,r,r.sourceTime!)
@@ -181,9 +183,41 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     const evidence={source:r.source,block:BigInt(r.sourceBlock),time:r.sourceTime,destinationTime:proof.time}
     if(!r.observedCredit)r=await change(user,r,{observedCredit:destination,checkAfter:d.now()+15000})
     onCredit?.()
-    if(r.observedCredit!==destination||!matchedHistory(page,r,s.history,wrap?.bridgeId??destination,!!wrap)||
-       !await d.linked(r,evidence,s.history))return view(r)
+    if(r.observedCredit!==destination||!matchedHistory(page,r,s.history,wrap?.bridgeId??destination,!!wrap))return view(r)
+    const match=await d.linked(r,evidence,s.history)
+    if(match==='moved'){
+      const moved=await d.receipt('source',evidence.source)
+      if(moved&&verifyMovement(moved.receipt,evidence.source,r,'source')&&moved.receipt.blockNumber!==evidence.block){
+        r=await change(user,r,{sourceBlock:String(moved.receipt.blockNumber),sourceTime:moved.time,observedCredit:undefined})
+      }
+      return view(r)
+    }
+    if(match==='received'){
+      // Response-only evidence. Leave the durable state sent until the safe head catches up.
+      if(!onlySentId&&d.update===defaults.update)followDelivery(user,r.id)
+      return {...view(r),delivery:{at:proof.time,creditedUnits:credited,txHash:destination,sourceHash:r.source}}
+    }
+    if(match!==true)return view(r)
     return view(await change(user,r,{state:'credited',creditedAt:proof.time,destination,credited,...(wrap&&{bridgeId:wrap.bridgeId})}))
+  }
+  // Bounded, read-only follow-up. No wallet token, challenge or signature is retained.
+  // The durable sent record remains recoverable after a process restart.
+  function followDelivery(user:string,id:string){
+    if(following.has(id)||following.size>=512)return
+    following.add(id)
+    const delays=[16000,20000,30000,45000,60000,90000]
+    function schedule(){
+      const delay=delays.shift()
+      if(!delay){following.delete(id);return}
+      setTimeout(async()=>{
+        try{
+          const result=await status(user,'',id)
+          if(!result||result.state!=='sent'){following.delete(id);return}
+        }catch{}
+        schedule()
+      },delay).unref()
+    }
+    schedule()
   }
   // Read-only from the wallet's perspective. Never recover, create or reopen a Circle approval here.
   async function progress(user:string,market:Address){
