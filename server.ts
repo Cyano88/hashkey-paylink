@@ -30,6 +30,8 @@ import sendDisplayPrice from './api/pocket/send-display-price.js'
 import pocketBscAccountHandler from './api/pocket/bsc-account.js'
 import pocketBscSwapHandler from './api/pocket/bsc-service.js'
 import {createExchangeRateLimit} from './api/pocket/exchange-rate-limit.js'
+import polymarketPositions from './api/pocket/polymarket-positions.js'
+import polymarketMarkets from './api/pocket/polymarket-markets.js'
 import worldPreviewHandler from './api/pocket/world-preview.js'
 import worldOrderHandler from './api/pocket/world-prediction-order.js'
 import worldCashWithdrawalHandler from './api/pocket/world-cash-withdrawal.js'
@@ -421,6 +423,8 @@ app.all('/api/pocket/native-evm-swap', exchangeLimiter, pocketNativeEvmSwapHandl
 app.all('/api/pocket/cash-conversion', exchangeLimiter, pocketCashConversionHandler)
 app.all('/api/pocket/bridge-sandbox', strictLimiter, bridgeSandboxHandler)
 app.all('/api/pocket/usd-account', strictLimiter, usdAccountHandler)
+app.get('/api/pocket/polymarket/positions', exchangeLimiter, polymarketPositions)
+app.get('/api/pocket/polymarket/markets', exchangeLimiter, polymarketMarkets)
 app.get('/api/pocket/world/preview', exchangeLimiter, worldPreviewHandler)
 app.all('/api/pocket/world/order', exchangeLimiter, worldOrderHandler)
 app.all('/api/pocket/world/cash-withdrawal', exchangeLimiter, worldCashWithdrawalHandler)
