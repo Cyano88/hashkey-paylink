@@ -1,0 +1,122 @@
+import {createHash,randomUUID} from 'node:crypto'
+import {getAddress,type Address,type Hex} from 'viem'
+import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
+import {validCheck,type CheckOrder} from './polymarket-order-check.js'
+import {orderEnvelope,signedOrder} from './polymarket-order-signature.js'
+import {reconcileOrder,type Result} from './polymarket-order-reconciliation.js'
+
+type Envelope=ReturnType<typeof orderEnvelope>
+type Review=Parameters<typeof orderEnvelope>[0]
+type Account={id:string;walletId:string;address:Address;deposit:Address}
+type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired'}
+type Row={attempt?:string;input:CheckOrder;packed:string;status:Status}
+type Journal={read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
+const durable:Journal={read:key=>readDurableJson<Row>(key),update:(key,f)=>mutateDurableJson<Row>(key,f)}
+type Services={
+ eligible:(side:CheckOrder['side'])=>Promise<boolean>
+ approve:(token:string,owner:string)=>Promise<boolean>
+ review:(input:CheckOrder)=>Promise<Review>
+ post:(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number)=>Promise<'rejected'|'expired'|void>
+ order:(hash:Hex)=>Promise<unknown>
+ trades:(market:string,asset:string,cursor:string)=>Promise<unknown>
+}
+function requireOrder(ok:unknown):asserts ok{if(!ok)throw Error('Review this order again.')}
+function unpack(row:Row):Envelope{
+ return JSON.parse(row.packed,(_,v)=>v&&typeof v==='object'&&Object.hasOwn(v,'$units')?BigInt(v.$units):v)
+}
+
+// Construct per authenticated request from verified wallet links. Never take services or identity from a request body.
+export function marketOrders(w:Account,s:Services,db=durable,clock=Date.now){
+ requireOrder(w.id&&w.walletId)
+ const scope=createHash('sha256').update(JSON.stringify([w.id,w.walletId,getAddress(w.address),getAddress(w.deposit)])).digest('hex')
+ function key(id:string){
+  requireOrder(typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))
+  return 'pocket:pm-order:1:'+scope+':'+id
+ }
+ async function load(id:string){
+  const row=await db.read(key(id))
+  requireOrder(row)
+  return row
+ }
+ async function advance(id:string,from:Status['state'][],status:Status){
+  return (await db.update(key(id),row=>{
+   requireOrder(row)
+   return from.includes(row.status.state)?{...row,status}:row
+  })).status
+ }
+ async function review(input:CheckOrder){
+  requireOrder(validCheck(input)&&(input.side==='SELL'||!!input.spend))
+  requireOrder(await s.eligible(input.side)===true)
+  const checked=await s.review(input)
+  const env=orderEnvelope(checked,w.address,w.deposit,clock())
+  const c=env.typed.message.contents
+  requireOrder(checked.depth.side===input.side&&String(c.makerAmount)===(input.spend??input.shares))
+  const packed=JSON.stringify(env,(_,v)=>typeof v==='bigint'?{$units:String(v)}:v)
+  const id=randomUUID()
+  await db.update(key(id),old=>{requireOrder(!old);return {input,packed,status:{state:'review'}}})
+  return {id,depth:checked.depth,expires:env.expires}
+ }
+ async function authorize(id:string,token:string){
+  const row=await load(id),env=unpack(row)
+  requireOrder(row.status.state==='review'&&clock()<env.expires&&await s.eligible(row.input.side)===true)
+  requireOrder(await s.approve(token,w.id)===true)
+  await db.update(key(id),current=>{
+   requireOrder(current?.status.state==='review'&&clock()<env.expires)
+   return {...current,status:{state:'signing'}}
+  })
+  return env.circleData
+ }
+ async function submit(id:string,signature:Hex):Promise<Status>{
+  const row=await load(id)
+  if(row.status.state!=='signing')return row.status
+  const env=unpack(row)
+  if(clock()>=env.expires)return advance(id,['signing'],{state:'expired'})
+  requireOrder(await s.eligible(row.input.side)===true)
+  const fresh=await s.review(row.input)
+  const body=await signedOrder(env,signature,fresh,w.address,w.deposit,clock())
+  const deadline=Math.min(env.expires,fresh.depth.expires)
+  // Exactly one transaction can consume the signing state. Never retry a POST after this point.
+  const attempt=randomUUID()
+  const claimed=await db.update(key(id),current=>{
+   requireOrder(current)
+   if(current.status.state!=='signing')return current
+   if(clock()>=deadline)return {...current,status:{state:'expired'}}
+   return {...current,attempt,status:{state:'checking'}}
+  })
+  if(claimed.attempt!==attempt)return claimed.status
+  try{
+   const outcome=await s.post(body,deadline)
+   if(outcome)return advance(id,['checking'],{state:outcome})
+  }catch{/* Lost acknowledgment. Only reconcile by hash. */}
+  return claimed.status
+ }
+ async function status(id:string):Promise<Status>{
+  const row=await load(id),env=unpack(row)
+  if(row.status.state!=='checking'){
+   if(clock()>=env.expires&&['signing','review'].includes(row.status.state))return advance(id,['review','signing'],{state:'expired'})
+   return row.status
+  }
+  let result:Result
+  try{
+   result=await reconcileOrder(env,await s.order(env.orderHash),cursor=>s.trades(env.condition,String(env.typed.message.contents.tokenId),cursor))
+  }catch{return row.status}
+  if(result.state==='checking')return row.status
+  return advance(id,['checking'],result)
+ }
+ return {review,authorize,submit,status,cancel:(id:string)=>advance(id,['review','signing'],{state:'cancelled'})}
+}
+
+// Build only after the setup handler re-verifies the linked Circle signer and deployed deposit wallet.
+// No default eligibility decision. The caller must implement the venue's end-user policy.
+export async function verifiedMarketOrders(w:Account,eligible:Services['eligible'],approve:Services['approve']){
+ const {orderTransport,tradingSnapshot}=await import('./polymarket-credentials.js')
+ const transport=await orderTransport(w)
+ return marketOrders(w,{
+  ...transport,eligible,approve,
+  async review(input){
+   const result=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input})
+   requireOrder(result.state==='review'&&result.reason==='checked')
+   return result
+  }
+ })
+}

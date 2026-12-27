@@ -1,0 +1,103 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {Wallet} from 'ethers'
+import {checkDepth} from '../api/pocket/polymarket-order-check.ts'
+
+
+const wallet=Wallet.createRandom(),deposit=Wallet.createRandom().address
+const now=1798366200000
+const ticker='PMBTC5M-1798366200'
+const token='564415250427739871976042934844437190177183087045301963373962590526336139264'
+const condition='0x'+'3'.repeat(64)
+const meta={v:'v2',c:condition,ao:true,mos:5,mts:0.01,t:[{o:'Down',t:'12'},{o:'Up',t:token}],fd:{e:1,to:true,r:0.05}}
+const book={version:'v2',timestamp:String(now),min_order_size:'5',tick_size:'0.01',asset_id:token,market:condition,neg_risk:false,
+ asks:[{price:'0.52',size:'50'}],bids:[{price:'0.51',size:'50'}]}
+async function review(side,changes={},at=now,levels={}){
+ const input={ticker,side,outcome:'Up',...(side==='BUY'?{spend:'10000000'}:{shares:'10000000'}),...changes}
+ const depth=await checkDepth(input,async u=>Response.json(u.includes('/book?')?{...book,...levels,timestamp:String(at)}:meta),async()=>({asset:token,other:'12',condition,minimum:5,closesAt:now/1000+300}),()=>at)
+ return {state:'review',reason:'checked',depth}
+}
+import {marketOrders} from '../api/pocket/polymarket-order-flow.ts'
+const account={id:'alice',walletId:'abc',address:wallet.address,deposit}
+async function fixture(side='BUY'){
+ const rows=new Map(),posts=[]
+ const input={ticker,side,outcome:'Up',...(side==='BUY'?{spend:'10000000'}:{shares:'10000000'})}
+ const db={read:async k=>structuredClone(rows.get(k)),update:async(k,f)=>{
+  const value=JSON.parse(JSON.stringify(f(rows.get(k))))
+  rows.set(k,value)
+  return value
+ }}
+ const state={time:now}
+ const services={eligible:async()=>true,approve:async(t,id)=>t==='valid'&&id==='alice',review:()=>review(side),
+  post:async body=>{posts.push(body);throw Error('response lost')},
+  order:async()=>null,trades:async()=>null}
+ const open=(w=account)=>marketOrders(w,services,db,()=>state.time)
+ const api=open(),{id}=await api.review(input)
+ async function sign(){
+  const {domain,types:{Order,TypedDataSign},message}=await api.authorize(id,'valid')
+  return wallet.signTypedData(domain,{Order,TypedDataSign},message)
+ }
+ const env=JSON.parse([...rows.values()][0].packed)
+ const common={side,asset_id:token,market:condition,maker_address:deposit}
+ const order={...common,id:env.orderHash,order_type:'FOK',status:'MATCHED',size_matched:side==='BUY'?'19.2307':'10'}
+ const fill={...common,taker_order_id:order.id,id:'first',price:side==='BUY'?'0.52':'0.51',size:order.size_matched,
+  trader_side:'TAKER',status:'CONFIRMED',transaction_hash:'0x'+'a'.repeat(64)}
+ return {api,id,open,state,services,sign,posts,rows,order,fill}
+}
+for(const side of ['BUY','SELL']){
+ test(side+' double submission, lost response, restart, matching confirmed fill',async()=>{
+  const {api,id,open,sign,posts,services,order,fill,rows}=await fixture(side)
+  const signature=await sign()
+  await Promise.all(Array.from({length:6},()=>open().submit(id,signature)))
+  assert.equal(posts.length,1)
+  assert.equal(posts[0].order.side,side)
+  assert.ok(!JSON.stringify([...rows.values()]).includes(signature))
+  assert.equal((await api.cancel(id)).state,'checking')
+  assert.equal((await open().status(id)).state,'checking')
+  services.order=async hash=>hash===order.id?order:null
+  for(const change of [{asset_id:'12'},{side:'other'},{market:'wrong'},{transaction_hash:''},{status:'MINED'},{size:'1'},{maker_address:wallet.address},{taker_order_id:'other'}]){
+   services.trades=async()=>({data:[{...fill,...change}],next_cursor:'LTE='})
+   assert.equal((await open().status(id)).state,'checking')
+  }
+  services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+  assert.equal((await open().status(id)).state,'confirmed')
+  assert.equal((await api.submit(id,signature)).state,'confirmed')
+  assert.equal(posts.length,1)
+ })
+ test(side+' cancellation and wrong identity cannot post',async()=>{
+  const {api,id,open,sign,posts}=await fixture(side)
+  await assert.rejects(api.authorize(id,'invalid'))
+  await assert.rejects(open({...account,id:'bob'}).status(id))
+  const signature=await sign()
+  await assert.rejects(sign())
+  await api.cancel(id)
+  assert.equal((await api.submit(id,signature)).state,'cancelled')
+  assert.equal(posts.length,0)
+ })
+ test(side+' eligibility revoked, insufficient balance and stale approval',async()=>{
+  const {api,id,services,sign,state,posts}=await fixture(side)
+  const sig=await sign()
+  services.eligible=async()=>false
+  await assert.rejects(api.submit(id,sig))
+  services.eligible=async()=>true
+  services.review=async()=>({...await review(side),reason:'insufficient'})
+  await assert.rejects(api.submit(id,sig))
+  state.time+=91000
+  assert.equal((await api.submit(id,sig)).state,'expired')
+  assert.equal(posts.length,0)
+ })
+}
+test('duplicate fills and repeated cursors cannot settle, mixed final outcomes stay partial',async()=>{
+ const {api,id,services,sign,order,fill}=await fixture('SELL')
+ await api.submit(id,await sign())
+ services.order=async()=>order
+ fill.size='5'
+ services.trades=async()=>({data:[fill,fill],next_cursor:'LTE='})
+ assert.equal((await api.status(id)).state,'checking')
+ services.trades=async()=>({data:[],next_cursor:'MA=='})
+ assert.equal((await api.status(id)).state,'checking')
+ services.trades=async (market,asset,c)=>c==='MA=='?{data:[fill],next_cursor:'second'}:{data:[{...fill,id:'second',status:'FAILED'}],next_cursor:'LTE='}
+ const result=await api.status(id)
+ assert.equal(result.state,'partial')
+ assert.equal(result.fills.length,1)
+})

@@ -138,3 +138,32 @@ test('BUY and SELL account reads keep secrets server-only and query the correct 
  expires=0
  await assert.rejects(read(),/expired/)
 })
+
+test('order transport signs scoped requests and never treats duplicate errors as rejection',async()=>{
+ const {orderTransport}=await import('../api/pocket/polymarket-credentials.ts')
+ const f=await fixture()
+ await f.run()
+ const calls=[]
+ const api=await orderTransport(f.owner,f.db,async(url,init)=>{
+  calls.push({url,init})
+  return Response.json({error:calls.length===1?'INVALID_ORDER_DUPLICATED':'FOK_ORDER_NOT_FILLED_ERROR'},{status:400})
+ },f.key)
+ const body={orderType:'FOK',order:{side:'BUY'},deferExec:false}
+ assert.equal(await api.post(body,Date.now()-1),'expired')
+ assert.equal(calls.length,0)
+ assert.equal(await api.post(body,Date.now()+5000),undefined)
+ assert.equal(await api.post(body,Date.now()+5000),'rejected')
+ assert.throws(()=>api.order('../order'))
+ await assert.rejects(api.order('0x'+'3'.repeat(64)))
+ await assert.rejects(api.trades('market','12','MA=='))
+ assert.equal(calls.length,4)
+ assert.equal(calls[0].url,'https://clob.polymarket.com/order')
+ assert.equal(calls[0].init.method,'POST')
+ assert.deepEqual(JSON.parse(calls[0].init.body),{...body,owner:'fixture-key'})
+ assert.equal(calls[3].url,'https://clob.polymarket.com/data/trades?market=market&asset_id=12&next_cursor=MA%3D%3D')
+ for(const {init} of calls){
+  assert.equal(init.redirect,'error')
+  assert.equal(init.headers.POLY_ADDRESS,f.owner.address)
+  assert.ok(init.headers.POLY_SIGNATURE)
+ }
+})

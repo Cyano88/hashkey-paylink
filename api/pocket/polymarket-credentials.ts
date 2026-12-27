@@ -3,6 +3,7 @@ import {createWalletClient,getAddress,http,recoverTypedDataAddress,type Address}
 import {polygon} from 'viem/chains'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 
+import type {signedOrder} from './polymarket-order-signature.js'
 import {checkDepth,reservations,type CheckOrder} from './polymarket-order-check.js'
 type Owner={id:string;walletId:string;address:Address}
 type Cred={apiKey:string;secret:string;passphrase:string}
@@ -138,4 +139,44 @@ export async function marketLogin(w:Owner,proof?:unknown,db=store,request:typeof
   v.open(saved)
   return 'saved'
  }catch{return 'unavailable'}
+}
+
+// Only for the server-owned order journal. Never expose a generic authenticated proxy.
+export async function orderTransport(w:Owner,db=store,request:typeof fetch=fetch,key=process.env.POCKET_POLYMARKET_CREDENTIAL_KEY_V1??''){
+ const v=vault(w,key),row=await db.read(v.index)
+ if(!row||!('sealed' in row))throw Error('Connect your market account.')
+ const data=v.open(row)
+ const signer=createWalletClient({account:w.address,chain:polygon,transport:http()})
+ const {createL2Headers}=await import('@polymarket/clob-client-v2')
+ async function send(path:string,query='',body?:string,deadline?:number){
+  const method=body?'POST':'GET'
+  const signed=await createL2Headers(signer,{key:data.apiKey,secret:data.secret,passphrase:data.passphrase},{method,requestPath:path,body})
+  if(getAddress(signed.POLY_ADDRESS)!==getAddress(w.address))throw Error()
+  if(deadline!==undefined&&Date.now()>=deadline)return
+  return request(host+path+query,{method,body,signal:AbortSignal.timeout(5500),credentials:'omit',redirect:'error',cache:'no-store',
+   headers:{'Content-Type':'application/json',...Object.fromEntries(Object.entries(signed).map(([k,val])=>[k,String(val)]))}})
+ }
+ async function read(path:string,query=''){
+  const res=await send(path,query)
+  if(!res?.ok)throw Error('Order status unavailable.')
+  return res.json()
+ }
+ return {
+  order:(hash:string)=>{
+   if(!/^0x[a-f0-9]{64}$/i.test(hash))throw Error()
+   return read('/data/order/'+hash)
+  },
+  trades:(market:string,asset:string,cursor:string)=>read('/data/trades','?'+new URLSearchParams({market,asset_id:asset,next_cursor:cursor})),
+  async post(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number){
+   if(!Number.isSafeInteger(deadline)||payload.orderType!=='FOK')throw Error()
+   const res=await send('/order','',JSON.stringify({...payload,owner:data.apiKey}),deadline)
+   if(!res)return 'expired' as const
+   // Only definitive validation failures can close the journal. Duplicates and timeouts require lookup.
+   if(res.status===400||res.ok){
+    const result=await res.json()
+    if(!result?.orderID&&(res.status===400||result.success===false)&&
+       ['FOK_ORDER_NOT_FILLED_ERROR','INVALID_ORDER_NOT_ENOUGH_BALANCE','INVALID_ORDER_MIN_SIZE','INVALID_ORDER_MIN_TICK_SIZE'].includes(result.errorMsg??result.error))return 'rejected' as const
+   }
+  }
+ }
 }

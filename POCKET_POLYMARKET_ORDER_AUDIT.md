@@ -24,11 +24,17 @@
 | Permissions | Exchange allowance on pUSD | PositionManager approval for the V2 exchange | Read checks only. Approval creation, confirmation and refreshed exchange allowance remain unverified. |
 | Location | Verify end-user access before order entry | Respect venue policy for closing positions | Missing on the new execution path. Never infer eligibility from the backend IP alone or from closed-only status. |
 | Signing | Exact spend, limit, expiry and outcome | Exact shares, price floor, expiry and outcome | Type 3 and V2 exchange domain v3 verified offline. Live Circle challenge and trading authorization still pending. Circle sign-in proof and bridge signatures are not trade approvals. |
-| Submission | One immutable request per user intent | Same | Missing. Journal before submission. Recheck quote after PIN and Circle delays. A lost response requires lookup before retry. |
-| Fills | Deduct actual spend and credit matched shares | Deduct filled shares and credit actual net pUSD | Missing. Separate rejected, delayed, partial, matched, failed settlement and final credit. Never show success from HTTP 200, approval or balance movement alone. |
+| Submission | One immutable request per user intent | Same | Local journal and authenticated FOK transport tested offline. One POST per reviewed ID. Rechecks eligibility, price, wallet and funds before submission. Lost responses use order-hash lookup only. No live route yet. |
+| Fills | Deduct actual spend and credit matched shares | Deduct filled shares and credit actual net pUSD | Fixture tests link confirmed taker fills to the journal by order hash, market, side, asset, wallet and matched quantity. This verifies venue fills only. Fee-inclusive debits and net credits still need independent verification. Never show success from HTTP 200, approval or balance movement alone. |
 | Portfolio | Open position, basis, P&L | Remaining shares and realized P&L | Read-only positions wired. No active per-position sell action. No verified new fill or partial exit. |
 | Activity and receipts | Show executed shares and paid value | Show executed shares and net proceeds | Latest 100 account events plus Pocket transfers. Needs complete pagination and verified fee interpretation. Group fills by actual order ID. Do not infer order identity from amount or hash alone. |
-| Relaunch and notifications | Resume outstanding orders in background | Same | No order journal or fill notification pipeline yet. Verify one push and one receipt, including across devices and restarts. |
+| Relaunch and notifications | Resume outstanding orders in background | Same | Journal supports lookup by ID. Outstanding-order discovery, background reconciliation and notifications remain open. Verify one push and one receipt, including across devices and restarts. |
+
+## Recovery boundaries
+
+- The journal persists the server intent and order hash, never the raw signature. The device must preserve the same intent ID across retries. A second review has a different ID.
+- A crash after journal reservation but before the POST can leave a checking record without a venue order. Missing orders and ambiguous rejections require resolution, never automatic replay.
+- Tests use an in-memory atomic store with serialized rows and simulated exchange responses. Test the real PostgreSQL lock across processes before enabling. Verify the authenticated venue response schema, pagination, rounding and rejection codes.
 
 ## Before enabling
 
