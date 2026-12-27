@@ -59,3 +59,9 @@ Test first-time approval, returning accounts, refusal and close-only accounts, s
 - Store one receipt per order hash in the same transaction that removes the pending ID. Only confirmed fills contribute to quantity and gross value. Show order time and all transaction IDs. Do not infer paid fees or net proceeds from the quoted price.
 - Main Activity and Portfolio share the latest 100 journal receipts. Suppress matching public rows only when the entire transaction, condition, asset, outcome, side and share quantity reconcile. A partial API page or ambiguous provider match can still leave separate rows.
 - Push uses the existing delivery claim and order ID with ten-minute expiry from order creation. Test concurrent workers, PostgreSQL writes, actual APNs and Firebase, net balance and receipt navigation on the Pixel before launch. Chrome tests use simulated order and permission responses.
+
+## Polygon settlement proof
+
+Confirmed ExchangeV3 taker fills are journaled while awaiting Polygon finality. For each unique hash, verify the order hash, deposit wallet, exact position ID, side, quantities, pUSD movements and ERC-1155 movements against OrderFilled and OrdersMatched. Apply the fee once to arrive at net paid or received. Only matching proof promotes a fill to Activity and notifications. Missing or ambiguous evidence stays checking, including multiple unrelated movements affecting the same wallet within one transaction. No new submission on recovery.
+
+Public Polygon buy and sell samples are pinned in scripts/pocket-polymarket-settlement.test.mjs. These are historical public transactions, not orders placed by Pocket. Confirm production RPC finality support, authenticated CLOB field mapping and the real wallet balance on both sides before release. No live signing, claims, notifications or deployment tested here.

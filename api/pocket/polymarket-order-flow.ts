@@ -1,3 +1,4 @@
+import {verifySettlement} from './polymarket-settlement.js'
 import {saveTrade,tradeReceipt} from './polymarket-trade-receipt.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {getAddress,type Address,type Hex} from 'viem'
@@ -10,7 +11,7 @@ type Envelope=ReturnType<typeof orderEnvelope>
 type Review=Parameters<typeof orderEnvelope>[0]
 type Account={id:string;walletId:string;address:Address;deposit:Address}
 type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired'}
-type Row={attempt?:string;input:CheckOrder;packed:string;status:Status}
+type Row={matched?:Extract<Result,{fills:unknown}>;attempt?:string;input:CheckOrder;packed:string;status:Status}
 type Journal={pending:(scope:string)=>Promise<string[]>;read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
 const queue=(scope:string)=>'pocket:pm-pending:1:'+scope
 const durable=(owner:string):Journal=>({
@@ -33,6 +34,7 @@ const durable=(owner:string):Journal=>({
  })
 })
 type Services={
+ settle:typeof verifySettlement
  eligible:(side:CheckOrder['side'])=>Promise<boolean>
  approve:(token:string,owner:string)=>Promise<boolean>
  review:(input:CheckOrder)=>Promise<Review>
@@ -61,7 +63,7 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
  async function advance(id:string,from:Status['state'][],status:Status){
   return (await db.update(key(id),row=>{
    requireOrder(row)
-   return from.includes(row.status.state)?{...row,status}:row
+   return from.includes(row.status.state)?{...row,status,matched:undefined}:row
   })).status
  }
  async function review(input:CheckOrder){
@@ -119,7 +121,19 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   }
   let result:Result
   try{
-   result=await reconcileOrder(env,await s.order(env.orderHash),cursor=>s.trades(env.condition,String(env.typed.message.contents.tokenId),cursor))
+   result=row.matched??await reconcileOrder(env,await s.order(env.orderHash),cursor=>s.trades(env.condition,String(env.typed.message.contents.tokenId),cursor))
+   if('fills' in result){
+    const matched=result
+    if(!row.matched){
+     const latest=await db.update(key(id),current=>{
+      requireOrder(current)
+      return current.status.state==='checking'&&!current.matched?{...current,matched}:current
+     })
+     if(latest.status.state!=='checking')return latest.status
+     result=latest.matched!
+    }
+    result={...result,settlement:await s.settle(env,result.fills)}
+   }
   }catch{return row.status}
   if(result.state==='checking')return row.status
   return advance(id,['checking'],result)
@@ -148,7 +162,7 @@ export async function verifiedMarketOrders(w:Account,eligible:Services['eligible
  const {orderTransport,tradingSnapshot}=await import('./polymarket-credentials.js')
  const transport=await orderTransport(w)
  return marketOrders(w,{
-  ...transport,eligible,approve,
+  ...transport,eligible,approve,settle:verifySettlement,
   async review(input){
    const result=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input})
    requireOrder(result.state==='review'&&(result.reason==='checked'||result.reason==='approval'))

@@ -6,7 +6,7 @@ import type {CheckOrder} from './polymarket-order-check.js'
 import type {orderEnvelope} from './polymarket-order-signature.js'
 
 export type MarketTrade={id:string;wallet:string;kind:'buy'|'sell';at:number;outcome:string;title:string;condition:string;asset:string;
- shares:string;gross:string;partial:boolean;hashes:string[];legs:{hash:string;shares:string}[]}
+ shares:string;gross:string;fee?:string;net?:string;partial:boolean;hashes:string[];legs:{hash:string;shares:string}[]}
 const decimal=(n:bigint,scale:number)=>{
  const s=String(n).padStart(scale+1,'0')
  return s.slice(0,-scale)+('.'+s.slice(-scale)).replace(/0+$/,'').replace(/\.$/,'')
@@ -18,17 +18,19 @@ export function tradeReceipt(input:CheckOrder,env:ReturnType<typeof orderEnvelop
  if(!('fills' in result)||!result.fills.length)return
  const c=env.typed.message.contents
  const legs=new Map<string,bigint>()
- let size=0n,value=0n
+ let size=0n
  for(const f of result.fills){
   const hash=f.transaction.toLowerCase()
   const quantity=BigInt(f.shares)
   legs.set(hash,(legs.get(hash)??0n)+quantity)
-  size+=quantity;value+=quantity*BigInt(f.price)
+  size+=quantity
  }
+ const settled=result.settlement
+ if(!settled)return
  const title=input.ticker.split('-')[0].slice(2).replace(/(\d+)M$/,' $1 min')
  return {id:'polymarket:order:'+env.orderHash.toLowerCase(),wallet:c.maker,at:Number(c.timestamp),
   kind:input.side==='BUY'?'buy':'sell',outcome:input.outcome,title,asset:String(c.tokenId),condition:env.condition,
-  partial:result.state==='partial',shares:decimal(size,6),gross:decimal(value,12),hashes:[...legs.keys()],
+  partial:result.state==='partial',shares:decimal(size,6),gross:decimal(BigInt(settled.grossUnits),6),net:decimal(BigInt(settled.netUnits),6),fee:decimal(BigInt(settled.feeUnits),6),hashes:[...legs.keys()],
   legs:Array.from(legs,([hash,n])=>({hash,shares:decimal(n,6)}))}
 }
 
@@ -42,7 +44,7 @@ export async function saveTrade(client:PoolClient,owner:string,trade:MarketTrade
 }
 export function tradeRow(t:MarketTrade):PocketActivityRow{
  const buy=t.kind==='buy'
- return {eventId:t.id,ts:t.at,chain:'polygon',txHash:t.hashes[0],assetSymbol:'pUSD',amount:t.gross,
+ return {eventId:t.id,ts:t.at,chain:'polygon',txHash:t.hashes[0],assetSymbol:'pUSD',amount:t.net??t.gross,
   payer:buy?t.wallet:'',recipient:buy?'':t.wallet,source:'polymarket-order',direction:buy?'out':'in',
   paycrestStatus:'confirmed',memo:t.title,marketTrade:t} as PocketActivityRow
 }

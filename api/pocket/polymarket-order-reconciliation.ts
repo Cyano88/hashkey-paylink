@@ -1,8 +1,9 @@
+import type {Settlement} from './polymarket-settlement.js'
 import type {orderEnvelope} from './polymarket-order-signature.js'
 
 type Envelope=ReturnType<typeof orderEnvelope>
 type Fill={id:string;shares:string;price:string;transaction:string}
-export type Result={state:'checking'|'unfilled'|'failed'}|{state:'confirmed'|'partial';fills:Fill[]}
+export type Result={state:'checking'|'unfilled'|'failed'}|{state:'confirmed'|'partial';fills:Fill[];settlement?:Settlement}
 const pending={state:'checking'} as const
 function units(v:unknown){
  if(typeof v!=='string'||!/^\d{1,24}(\.\d{1,6})?$/.test(v))throw Error('Invalid trade amount')

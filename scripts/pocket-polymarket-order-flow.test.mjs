@@ -28,7 +28,10 @@ async function fixture(side='BUY'){
   return value
  }}
  const state={time:now}
- const services={eligible:async()=>true,approve:async(t,id)=>t==='valid'&&id==='alice',review:()=>review(side),
+ const services={settle:async(_,fills)=>{
+  const gross=fills.reduce((sum,f)=>sum+BigInt(f.price)*BigInt(f.shares),0n)/1000000n
+  return {grossUnits:String(gross),feeUnits:'10000',netUnits:String(gross+(side==='BUY'?10000n:-10000n))}
+ },eligible:async()=>true,approve:async(t,id)=>t==='valid'&&id==='alice',review:()=>review(side),
   post:async body=>{posts.push(body);throw Error('response lost')},
   order:async()=>null,trades:async()=>null}
  const open=(w=account)=>marketOrders(w,services,db,()=>state.time)
@@ -146,4 +149,23 @@ for(const side of ['BUY','SELL'])test(side+' split settlement produces one stabl
  const legs=[{...common,shares:1},{...common,shares:2},{...common,shares:3,hash:second}]
  assert.deepEqual(excludePostedTrades([...legs,unrelated],[receipt]),[unrelated])
  assert.deepEqual(excludePostedTrades([legs[0]],[receipt]),[legs[0]])
+})
+
+test('delayed finality survives restart without another exchange fetch or an early receipt',async()=>{
+ const {api,open,id,sign,services,order,fill}=await fixture('SELL')
+ await api.submit(id,await sign())
+ let reads=0
+ services.order=async()=>{reads++;return order}
+ services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+ const verify=services.settle
+ services.settle=async()=>{throw Error('not finalized')}
+ assert.equal((await api.status(id)).state,'checking')
+ assert.equal(await api.receipt(id),undefined)
+ services.settle=verify
+ assert.equal((await open().status(id)).state,'confirmed')
+ assert.equal(reads,1)
+ const receipt=await api.receipt(id)
+ assert.equal(receipt.net,'5.09')
+ assert.equal(receipt.fee,'0.01')
+ assert.equal(tradeRow(receipt).amount,'5.09')
 })
