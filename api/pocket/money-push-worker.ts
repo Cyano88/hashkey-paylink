@@ -1,7 +1,7 @@
 import {marketEvents,readMarketEvents,marketNotice,deferMarketPush} from './polymarket-activity.js'
 import {stockDisplay} from './base-stock-display.js'
 import {cashSendHistory} from './gateway-send-history.js'
-import {gatewayCashNotice,markCashWithdrawals,withdrawalNotice} from './gateway-cash-notification.js'
+import {gatewayCashNotice,markCashWithdrawals,cashTransferNotice} from './gateway-cash-notification.js'
 import {localCurrencyProfileRepository} from '../local-currency-profile.js'
 import {readPocketPaycrestQuote} from './fx-quote.js'
 import {cashNotificationBody} from './cash-notification-body.js'
@@ -141,7 +141,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       for(const row of context)if(row.source==='bank-withdraw')await retryBank(pocketMoneyNotification(row))
       const since = dependencies.now() - 24 * 60 * 60_000
       const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since && n.occurredAt<=dependencies.now())
-      for(const row of sends){const notice=withdrawalNotice(row);if(notice&&notice.occurredAt>=since&&notice.occurredAt<=dependencies.now())cashNotices.push(notice)}
+      for(const row of sends){const notice=cashTransferNotice(row);if(notice&&notice.occurredAt>=(row.activityLabel==='Cash withdrawal'?since:Math.max(cutoff,dependencies.now()-600_000))&&notice.occurredAt<=dependencies.now())cashNotices.push(notice)}
       const cashSent = cashNotices.length && dependencies.sendPush === sendPocketPush
         ? await deliveredPocketPushEvents(ownerId,cashNotices.map(n=>n.eventId)) : new Set<string>()
       for (const notice of cashNotices) {

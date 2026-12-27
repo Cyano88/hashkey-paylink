@@ -6,14 +6,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 const hash=n=>'0x'+String(n).repeat(64)
 const {PGlite}=await import(process.env.POCKET_PGLITE)
-for(const network of ['base','arc'])test(network+' verified wallet credit before finality, single dispatch and notification',async()=>{
+for(const external of [true,false])for(const network of ['base','arc'])test(network+(external?' external':' self')+' verified wallet credit before finality, single dispatch and notification',async()=>{
  const db=new PGlite()
  try{
  const arc=network==='arc',owner='user',payment='cash-send:12345678-1234-4123-8123-123456789012'
  const recipient='0x'+'1'.repeat(40),total='2755037'
  const r={domain:26,destinationDomain:arc?26:6,source:hash(1),units:total,cursor:'100',hash:hash(4),
  minter:'0x2222222d7164433c4c09b0b0d809a9b52c04c205',token:arc?'0x3600000000000000000000000000000000000000':'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',recipient,
- sendReceipt:{recipient,network,ownWallet:true,credit:total,estimatedFee:'55375',maxDebit:'2810421'}}
+ sendReceipt:{recipient,network,...(external?{externalSend:true}:{ownWallet:true}),credit:total,estimatedFee:'55375',maxDebit:'2810421'}}
  const fees={token:'USDC',total:'0.055376',perIntent:[{domain:r.domain,transferSpecHash:r.hash}]}
  for(const bad of [{token:'USDT'},{total:'0.055385'},{total:'0.0000001'},{perIntent:[]},{perIntent:[{domain:r.domain,transferSpecHash:hash(3)}]}])
   assert.equal(withdrawalFee(r,{...fees,...bad}),undefined)

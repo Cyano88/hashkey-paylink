@@ -24,6 +24,16 @@ export function withdrawalNotice(row:PocketActivityRow):PocketMoneyNotice|null{
  return {eventId:tag+':completed',tag,title:'Cash withdrawn',body:row.amount+' USDC added to your '+network+' wallet.',
   path:'/activity?receipt='+encodeURIComponent(row.eventId),occurredAt:row.ts}
 }
+export function cashTransferNotice(row:PocketActivityRow):PocketMoneyNotice|null{
+ if(row.activityLabel==='Cash withdrawal')return withdrawalNotice(row)
+ if(row.activityLabel!=='Sent'||row.source!=='wallet-withdrawal'||row.payer!=='Pocket Cash'||row.direction!=='out'||
+    row.assetSymbol!=='USDC'||!['solana','arc','base'].includes(row.chain)||row.paycrestStatus!=='completed'||
+    !row.txHash||!row.recipient||!row.providerReference?.startsWith('cash-send:')||!Number.isFinite(row.ts)||row.ts<=0)return null
+ const tag='pocket-payment:'+row.providerReference
+ const network=row.chain==='solana'?'Solana':row.chain==='arc'?'Arc':'Base'
+ return {eventId:tag+':completed',tag,title:'USDC sent',body:row.amount+' USDC sent from Pocket Cash on '+network+'.',
+  path:'/activity?receipt='+encodeURIComponent(row.eventId),occurredAt:row.ts}
+}
 export function gatewayCashNotice(row:Record<string,unknown>):PocketMoneyNotice|null{
  const {id,state,credit,hash,credited_ms}=row
  if(state!=='completed'||typeof id!=='string'||!id||typeof hash!=='string'||!/^0x[0-9a-f]{64}$/i.test(hash)||

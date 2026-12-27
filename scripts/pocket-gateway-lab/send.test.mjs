@@ -212,7 +212,10 @@ for(const to of ['base','arc','solana'])for(const chain of ['base','arc'])for(co
   assert.equal((await scanSolana([own],proof.units,quick,true)).state,'checking')
   post.owner=recipient
   assert.equal((await scanSolana([own],proof.units,quick,true)).state,'funded')
-  await assert.rejects(scanSolana([proof],proof.units,quick,true))
+  assert.equal(proof.sendReceipt.externalSend,true)
+  assert.equal((await scanSolana([proof],proof.units,quick,true)).state,'funded')
+  await assert.rejects(scanSolana([{...proof,sendReceipt:{...proof.sendReceipt,externalSend:false}}],proof.units,quick,true))
+  rpc.getAccountInfo=quick.getAccountInfo
   const status=()=>run({action:'send-status',payment:review.payment})
   await assert.rejects(journal.lookup('other',review.payment))
   if(chain==='arc'){

@@ -37,7 +37,7 @@ export async function recipientAccount(owner,client){
 // the exact signed spec, including the recipient token account, amount and salt.
 export async function scanSolana(rows,total,client,early=false){
  const commitment=early?'confirmed':'finalized'
- if(early&&!(rows[0]?.sendReceipt?.ownWallet===true&&rows[0].sendReceipt.network==='solana'&&rows[0].sendReceipt.credit===total))throw Error('Missing withdrawal receipt')
+ if(early&&!((rows[0]?.sendReceipt?.ownWallet===true||rows[0]?.sendReceipt?.externalSend===true)&&rows[0].sendReceipt.network==='solana'&&rows[0].sendReceipt.credit===total))throw Error('Missing cash transfer receipt')
  const [row]=rows
  if(rows.length!==1||row.bankRevision||row.destinationDomain!==5||![6,26].includes(row.domain)||
     row.units!==total||!/^0x[0-9a-f]{64}$/.test(row.hash)||!/^0x[0-9a-f]{64}$/.test(row.recipient)||
@@ -64,7 +64,7 @@ export async function scanSolana(rows,total,client,early=false){
     const end=accounts.findIndex(i=>keys[i]===proof.toBase58())
     if(end<2||keys[accounts[end-1]]!==target)continue
     const dest=accounts[end-1],custody=accounts[end-2]
-    if(!tx.meta.postTokenBalances?.some(b=>b.accountIndex===dest&&b.mint===usdc.toBase58()&&(!row.sendReceipt?.ownWallet||b.owner===row.sendReceipt.recipient)))continue
+    if(!tx.meta.postTokenBalances?.some(b=>b.accountIndex===dest&&b.mint===usdc.toBase58()&&(!(early||row.sendReceipt?.ownWallet||row.sendReceipt?.externalSend)||b.owner===row.sendReceipt.recipient)))continue
     // The recipient can spend funds in the same transaction. Verify the
     // minter's exact SPL transfer rather than relying on the net balance.
     for(const child of calls.slice(pos+1)){

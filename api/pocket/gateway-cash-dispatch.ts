@@ -1,4 +1,4 @@
-import {gatewayCashNotice,markCashWithdrawals,withdrawalNotice} from './gateway-cash-notification.js'
+import {gatewayCashNotice,markCashWithdrawals,cashTransferNotice} from './gateway-cash-notification.js'
 import {cashSendHistory} from './gateway-send-history.js'
 import {deliveredPocketPushEvents,pocketPushConfigured,sendPocketPush} from './push-devices.js'
 import {localCurrencyProfileRepository} from '../local-currency-profile.js'
@@ -19,7 +19,7 @@ async function dispatch(owner:string,id:string){
  if(send){
   const rows=(await cashSendHistory(owner,undefined,true)).filter(row=>row.providerReference===id)
   const [row]=await markCashWithdrawals(owner,rows)
-  const notice=row&&withdrawalNotice(row)
+  const notice=row&&cashTransferNotice(row)
   if(notice)await sendPocketPush(owner,notice.eventId,notice)
   return
  }

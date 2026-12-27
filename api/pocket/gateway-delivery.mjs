@@ -59,6 +59,7 @@ export function deliveryBatch(client){
  }
  return (rows,total,observed,early=false)=>scanUnifiedDelivery(rows,total,base,observed,early)
 }
+const cashTransfer=row=>row.sendReceipt?.ownWallet===true||row.sendReceipt?.externalSend===true
 async function scanAt(row,base,blockTag,knownTx){
   let height,earlyReceipt
   if(blockTag==='latest'&&knownTx&&row.bankRevision&&base.getBlockNumber){
@@ -68,7 +69,7 @@ async function scanAt(row,base,blockTag,knownTx){
     earlyReceipt={receipt}
     check(chain===8453&&row.destinationDomain!==26)
     height=latest
-  }else if(blockTag==='latest'&&row.sendReceipt?.ownWallet){
+  }else if(blockTag==='latest'&&cashTransfer(row)){
     const [chain,head]=await Promise.all([base.getChainId(),base.getBlockNumber
       ?base.getBlockNumber({cacheTime:0}):base.getBlock({blockTag}).then(block=>block.number)])
     check(chain===(row.destinationDomain===26?5042:8453)&&typeof head==='bigint')
@@ -100,16 +101,16 @@ async function scanAt(row,base,blockTag,knownTx){
     const [log]=logs
     check(logs.length===1&&matches(log,row)&&log.blockNumber>=fromBlock&&log.blockNumber<=toBlock&&
       /^0x[0-9a-f]{64}$/.test(log.transactionHash)&&/^0x[0-9a-f]{64}$/.test(log.blockHash))
-    // Read the canonical block alongside the receipt only for verified self withdrawals.
+    // Read the canonical block alongside the receipt for cash sends and withdrawals.
     const [r,block]=await Promise.all([base.getTransactionReceipt({hash:log.transactionHash}),
-      blockTag==='latest'&&row.sendReceipt?.ownWallet?base.getBlock({blockNumber:log.blockNumber}):undefined])
+      blockTag==='latest'&&cashTransfer(row)?base.getBlock({blockNumber:log.blockNumber}):undefined])
     check(r.status==='success'&&r.transactionHash===log.transactionHash&&r.blockNumber===log.blockNumber&&
       r.blockHash===log.blockHash&&r.logs.some(l=>matches(l,row)&&l.logIndex===log.logIndex))
     return verifyReceipt(row,base,r,block)
   }
 }
 async function verifyReceipt(row,base,r,block){
-    if(row.bankRevision||row.sendReceipt?.ownWallet){
+    if(row.bankRevision||cashTransfer(row)){
       const transfer=keccak256(toHex('Transfer(address,address,uint256)'))
       check(r.logs.filter(l=>!l.removed&&same(l.address,row.token)&&l.topics.length===3&&
         l.topics[0]===transfer&&l.topics[1]===padHex('0x00')&&l.topics[2]===padHex(row.recipient)&&
@@ -124,9 +125,9 @@ async function verifyReceipt(row,base,r,block){
 // Partial delivery cannot release a funding lock or trigger the provider payout.
 export async function scanUnifiedDelivery(rows,total,base,observed=null,early=false){
   const r=rows?.[0],receipt=r?.sendReceipt
-  const withdrawal=rows?.length===1&&!r.bankRevision&&receipt?.ownWallet===true&&
+  const cash=rows?.length===1&&!r.bankRevision&&cashTransfer(r)&&
    receipt.recipient===r.recipient&&receipt.credit===total&&receipt.network===(r.destinationDomain===26?'arc':'base')
-  if(early)check(withdrawal&&!observed)
+  if(early)check(cash&&!observed)
   check(Array.isArray(rows)&&rows.length>=1&&rows.length<=3&&typeof total==='string'&&/^[1-9]\d{0,17}$/.test(total))
   const seen=new Set(),domains=new Set()
   let sum=0n
@@ -143,7 +144,7 @@ export async function scanUnifiedDelivery(rows,total,base,observed=null,early=fa
   check(sum===BigInt(total))
   if(observed!==null){
     check(Array.isArray(observed)&&observed.length===1&&typeof observed[0]==='string'&&/^0x[a-f0-9]{64}$/.test(observed[0])&&
-      rows.length===1&&(rows[0].bankRevision||withdrawal)&&[6,26].includes(rows[0].domain))
+      rows.length===1&&(rows[0].bankRevision||cash)&&[6,26].includes(rows[0].domain))
   }
   const transactions=[],cursors={}
   for(const row of rows){

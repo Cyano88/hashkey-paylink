@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {markCashWithdrawals,withdrawalNotice,gatewayCashNotice} from '../api/pocket/gateway-cash-notification.ts'
+import {cashTransferNotice,markCashWithdrawals,withdrawalNotice,gatewayCashNotice} from '../api/pocket/gateway-cash-notification.ts'
 import {cashSendHistory} from '../api/pocket/gateway-send-history.ts'
 import {runPocketMoneyPushWorker} from '../api/pocket/money-push-worker.ts'
 import {sendPocketPush} from '../api/pocket/push-devices.ts'
@@ -9,9 +9,20 @@ const now=Date.now(),hash='0x'+'b'.repeat(64),recipient='0x'+'a'.repeat(40)
 const payment='cash-send:12345678-1234-4123-8123-123456789012'
 const event={id:'a',state:'completed',hash,credit:'2000000',credited_ms:now}
 const [out]=await cashSendHistory('owner',async()=>[{payment,tx:hash,recipient,total:'1000000',fee:'5000',maximum:'1010000',network:'base',ts:String(now-60000)}])
+test('push distinguishes self even if the wallet lookup is unavailable',async()=>{
+ const entry={payment,tx:hash,recipient,total:'1000000',network:'base',ts:String(now-60000)}
+ const rows=await cashSendHistory('owner',async()=>[entry,{...entry,own:'true'}],true)
+ assert.equal(rows.length,1)
+ const [row]=await markCashWithdrawals('owner',rows,async()=>{throw Error()})
+ assert.equal(cashTransferNotice(row).title,'Cash withdrawn')
+})
 const [own]=await markCashWithdrawals('owner',[out],async()=>recipient)
 test('wallet ownership, pending state and receipt link',async()=>{
  assert.equal(withdrawalNotice(out),null)
+ assert.equal(cashTransferNotice(out).body,'1 USDC sent from Pocket Cash on Base.')
+ assert.equal(cashTransferNotice(out).eventId,withdrawalNotice(own).eventId)
+ assert.equal(cashTransferNotice({...out,txHash:''}),null)
+ assert.equal(cashTransferNotice({...out,paycrestStatus:'processing'}),null)
  assert.equal(withdrawalNotice({...own,txHash:''}),null)
  assert.equal(withdrawalNotice({...own,paycrestStatus:'processing'}),null)
  assert.equal(withdrawalNotice(own).body,'1 USDC added to your Base wallet.')
@@ -41,6 +52,8 @@ test('one withdrawal, no raw USDC mint and no days-old replay',async()=>{
  assert.equal(deferred.length,0)
  assert.equal(result.errors,0)
  assert.deepEqual(sent,['Cash withdrawn'])
+ await run([out,out,{...out,providerReference:'cash-send:old',ts:now-3600000}])
+ assert.deepEqual(sent,['Cash withdrawn','USDC sent'])
  assert.equal(await sendPocketPush('fixture','pocket-payment:gateway:a:completed',{occurredAt:now-86400001}),false)
 })
 test('second phone retry skips the successful phone',async()=>{

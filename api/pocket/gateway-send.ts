@@ -100,7 +100,7 @@ export async function cashSend(owner:string,b:Record<string,string>,d=defaults,c
    target=profile.privyUserId
    check(await account(target,to)===receiver)
   }
-  // Only a server-verified self transfer may use the early wallet-credit path.
+  // Only classify a verified self transfer as a withdrawal.
   const ownWallet=!preview&&!pocketId&&(to==='base'?payer:await account(owner,to,read).catch(()=>null))===receiver
   return {kind:'send',ownWallet,withdrawMax,receiver,destinationDomain,state:'review',owner,payment,payer,total:credit,recipient:destination,expiresAt,
    revision:JSON.stringify([target,pocketId,destination,credit,...(to!=='base'?[to,receiver]:[])])}

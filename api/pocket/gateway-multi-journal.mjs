@@ -3,10 +3,10 @@ import {randomUUID} from 'node:crypto'
 import {scanSolana,solanaDelivery} from './gateway-solana-delivery.mjs'
 import {deliveryBatch} from './gateway-delivery.mjs'
 
-// Only a matching, single-intent Circle response can price an own-wallet receipt.
+// Only a matching, single-intent Circle response can price a cash transfer receipt.
 export function withdrawalFee(proof,fees){
  const r=proof?.sendReceipt,part=fees?.perIntent?.[0]
- if(!r?.ownWallet||r.credit!==proof.units||fees?.token!=='USDC'||!Array.isArray(fees.perIntent)||fees.perIntent.length!==1||
+ if(!(r?.ownWallet===true||r?.externalSend===true)||r.credit!==proof.units||fees?.token!=='USDC'||!Array.isArray(fees.perIntent)||fees.perIntent.length!==1||
     part?.domain!==proof.domain||typeof part?.transferSpecHash!=='string'||part.transferSpecHash.toLowerCase()!==proof.hash||
     typeof fees.total!=='string'||!/^\d{1,18}(?:\.\d{1,6})?$/.test(fees.total))return
  const [whole,fraction='']=fees.total.split('.')
@@ -36,10 +36,10 @@ export function multiJournal(query,notify){
   if(!row)return null
   if(row.owner!==owner)throw Error('Payment mismatch')
   if(payment.startsWith('cash-send:')&&row.dispatched){
-   const own=row.receipt?.ownWallet===true
-   const retryMs=own&&!row.transactions&&row.due?new Date(row.due).getTime()-Date.now():0
+   const cashReceipt=row.receipt?.ownWallet===true||row.receipt?.externalSend===true
+   const retryMs=cashReceipt&&!row.transactions&&row.due?new Date(row.due).getTime()-Date.now():0
    return {state:row.transactions?'funded':'checking',transactions:row.transactions,receipt:row.receipt,
-    ...(own?{dispatchedAt:new Date(row.dispatched).getTime()}:{}),
+    ...(cashReceipt?{dispatchedAt:new Date(row.dispatched).getTime()}:{}),
     ...(retryMs>0&&retryMs<=10000?{retryMs}:{}),
     fast:!row.transactions&&row.attempts<4&&row.due&&new Date(row.due).getTime()<=Date.now()}
   }
@@ -79,10 +79,10 @@ export function multiJournal(query,notify){
    VALUES ($1,$2,$3,$2,$4,$5,$6,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING claim`,
    [payment,owner,claim,key(6),key(26),key(5)])
   if(!inserted.length)return await lookup(owner,payment)??{state:'busy'}
-  let ownProof
+  let cashProof
   try{
    const {proofs,total,expiresAt}=await review()
-   if(payment.startsWith('cash-send:')&&proofs.length===1&&proofs[0].sendReceipt?.ownWallet)ownProof=proofs[0]
+   if(payment.startsWith('cash-send:')&&proofs.length===1&&proofs[0].sendReceipt)cashProof=proofs[0]
    const marked=await sql(`UPDATE pocket_gateway_multi_v1 SET dispatched=now(),due=now(),expires=NULL,proofs=$2,total=$3
     WHERE claim=$1 AND dispatched IS NULL AND expires>now() AND to_timestamp($4::double precision/1000)>clock_timestamp() RETURNING claim`,
     [claim,JSON.stringify(proofs),total,expiresAt])
@@ -103,10 +103,10 @@ export function multiJournal(query,notify){
    if(removed.length===1)throw Object.assign(new Error('Cash send not submitted'),{unsubmittedPayment:payment,reason:'review'})
    return {state:'checking',needsReview:true}
   }
-  if(ownProof)try{
-   const fee=withdrawalFee(ownProof,fees)
+  if(cashProof)try{
+   const fee=withdrawalFee(cashProof,fees)
    if(fee!==undefined)await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=jsonb_set(proofs,'{0,sendReceipt,actualFee}',to_jsonb($2::text))
-    WHERE claim=$1 AND dispatched IS NOT NULL AND proofs->0->>'hash'=$3`,[claim,fee,ownProof.hash])
+    WHERE claim=$1 AND dispatched IS NOT NULL AND proofs->0->>'hash'=$3`,[claim,fee,cashProof.hash])
   }catch{console.warn('[gateway] withdrawal fee unavailable')}
   return {state:'checking'}
  }
@@ -125,8 +125,9 @@ export function multiJournal(query,notify){
   for(const job of jobs){
    try{
     const network=job.proofs[0]?.destinationDomain
-    const own=job.payment.startsWith('cash-send:')&&job.proofs.length===1&&job.proofs[0].sendReceipt?.ownWallet===true
-    const early=own&&!job.transactions&&!job.overdue
+    const receipt=job.proofs[0]?.sendReceipt
+    const cash=job.payment.startsWith('cash-send:')&&job.proofs.length===1&&(receipt?.ownWallet===true||receipt?.externalSend===true)
+    const early=cash&&!job.transactions&&!job.overdue
     const scan=network===5?(rows,total)=>scanSolana(rows,total,solana,early):network===26?scanArc:scanBase
     if(!scan)throw Error('Missing destination client')
     let result
