@@ -20,20 +20,26 @@ export function verifyMovement(receipt:TransactionReceipt,tx:Hex,route:FundingRo
   return String(value)
 }
 
-export async function confirmedReceipt(leg:'source'|'credit',tx:Hex,inclusionOnly=false){
+export async function confirmedReceipt(leg:'source'|'credit',tx:Hex,inclusionOnly:boolean|'observeWithdrawal'=false){
   const source=leg==='source'
   const url=source?process.env.PRIVATE_RPC_URL:process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL
   if(!url?.startsWith('https://')||!hash(tx))throw Error('Funding verification unavailable')
   const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:4500})})
   const expected=source?8453:137
   const [chain,receipt,head]=await Promise.all([
-    rpc.getChainId(),rpc.getTransactionReceipt({hash:tx}),rpc.getBlock({blockTag:source&&inclusionOnly?'latest':marketBlockTag(expected)})
+    rpc.getChainId(),rpc.getTransactionReceipt({hash:tx}),rpc.getBlock({blockTag:source&&inclusionOnly===true?'latest':marketBlockTag(expected)})
   ])
   if(chain!==expected)throw Error('Unexpected network')
-  if(head.number===null||typeof receipt.blockNumber!=='bigint'||head.number<receipt.blockNumber||!hash(receipt.blockHash))return
+  if(typeof head.number!=='bigint'||typeof receipt.blockNumber!=='bigint'||!hash(receipt.blockHash))return
+  const provisional=head.number<receipt.blockNumber
+  if(provisional){
+    if(!source||inclusionOnly!=='observeWithdrawal')return
+    const latest=await rpc.getBlockNumber({cacheTime:0})
+    if(latest<receipt.blockNumber+2n)return
+  }
   const block=await rpc.getBlock({blockNumber:receipt.blockNumber})
-  if(!same(block.hash,receipt.blockHash))return
-  return {receipt,time:Number(block.timestamp)*1000}
+  if(block.number!==receipt.blockNumber||!same(block.hash,receipt.blockHash)||typeof block.timestamp!=='bigint')return
+  return {receipt,time:Number(block.timestamp)*1000,provisional}
 }
 
 export async function bridgePage(target:Address){
@@ -55,4 +61,24 @@ export function creditCandidate(page:unknown,route:FundingRoute,sourceTime:numbe
   const recent=rows.filter(r=>Number(r.createdTimeMs)>=sourceTime)
   if(recent.length!==1||recent[0].status!=='COMPLETED'||!hash(recent[0].txHash))return
   return recent[0].txHash
+}
+
+// One read-only follow-up per transfer. Never retain approval credentials.
+// A durable sent record remains recoverable after a restart or retry exhaustion.
+const following=new Set<string>()
+export function followMarketDelivery(id:string,read:()=>Promise<{state:string}|null>){
+  if(following.has(id)||following.size>=512)return
+  following.add(id)
+  const delays=[16000,20000,30000,45000,60000,90000]
+  function schedule(){
+    const delay=delays.shift()
+    if(!delay){following.delete(id);return}
+    setTimeout(async()=>{
+      try{
+        if((await read())?.state!=='sent'){following.delete(id);return}
+      }catch{}
+      schedule()
+    },delay).unref()
+  }
+  schedule()
 }

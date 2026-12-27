@@ -5,13 +5,13 @@ import {BuilderConfig} from '@polymarket/builder-signing-sdk'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 import {quoteDetails,cash,base,bridgeRequest,cashDependencies} from './polymarket-cash.js'
 import {marketBalance} from './polymarket-balance.js'
-import {bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
+import {followMarketDelivery,bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
 import {matchedHistory,reconcileSource} from './polymarket-funding-match.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 
 type Account={owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
+type Job=Account&{reads?:number;bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
@@ -134,11 +134,13 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
  async function authorize(user:string,a:Account,id:string,proof:string){
   const {db,j}=await current(user,a,id)
   check(j.state==='review'&&j.expires>d.now()&&proof&&await d.approve(proof,user))
-  const [available,nonce]=await Promise.all([d.balance(a.market),d.nonce(a.owner)])
+  // Start address resolution only after proof consumption. Keep all checks before signing.
+  const [available,nonce,{target,page}]=await Promise.all([d.balance(a.market),d.nonce(a.owner),(async()=>{
+   const target=getAddress(await d.address(a))
+   check(![zeroAddress,a.owner,a.base,a.market,getAddress(cash.token),getAddress(base.token),getAddress(factory)].includes(target))
+   return {target,page:await d.page(target)}
+  })()])
   check(BigInt(available)>=BigInt(j.amount)&&j.expires>d.now())
-  const target=getAddress(await d.address(a))
-  check(![zeroAddress,a.owner,a.base,a.market,getAddress(cash.token),getAddress(base.token),getAddress(factory)].includes(target))
-  const page=await d.page(target)
   check(typeof nonce==='string'&&/^\d{1,78}$/.test(nonce)&&matchedHistory(page,route({...j,target}),history(db))&&j.expires>d.now())
   const signed=await update(user,j,{target,nonce,deadline:String(Math.floor(d.now()/1000)+walletDeadlineSeconds),state:'sign'})
   return {...view(signed),typedData:batch(signed),target}
@@ -175,7 +177,8 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
    return view(unused?await update(user,reserved,{state:'failed',failure:'deadline'}):reserved)
   }
   if(!['submitted','sent'].includes(j.state)||(j.after??0)>d.now())return view(j)
-  const r=await update(user,j,{after:d.now()+15000})
+  const reads=(j.reads??0)+1
+  const r=await update(user,j,{reads,after:d.now()+(reads<=2?6500:15000)})
   let source=r.source
   if(!source){
    const rows=await d.lookup(r.relayId!)
@@ -196,9 +199,15 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   const split=pair?await d.splitReceipt(path,proof.receipt.blockNumber,pair,past):undefined
   const dest=direct??split?.destination
   if(!dest||past.some(x=>x.destination?.toLowerCase()===dest.toLowerCase()||x.source?.toLowerCase()===source!.toLowerCase()))return view(debit)
-  const credit=await d.receipt('source',dest)
+  const credit=await d.receipt('source',dest,'observeWithdrawal')
   const credited=credit&&verifyMovement(credit.receipt,dest,path,'credit')
   if(!credit||!credited||credit.time<proof.time||(pair&&Math.abs(credit.time-pair.time)>90000)||!await d.linked(path,{source,time:proof.time,block:proof.receipt.blockNumber,destinationTime:credit.time},past))return view(debit)
+  if(credit.provisional){
+   // Display the actual wallet credit. Only the safe path below can write the
+   // final journal entry, unlock another withdrawal or send the notification.
+   if(d.update===deps.update)followMarketDelivery(id,()=>status(user,a,id))
+   return {...view(debit),delivery:{at:credit.time,creditedUnits:credited,sourceHash:source,txHash:dest}}
+  }
   return view(await update(user,debit,{...split,state:'credited',creditedAt:credit.time,destination:dest,credited}))
  }
  async function pending(user:string,a:Account){

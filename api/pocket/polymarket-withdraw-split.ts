@@ -50,8 +50,8 @@ export async function splitReceipt(r:FundingRoute,block:bigint,pair:Pair,past:Pr
  const polygonUrl=process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL,baseUrl=process.env.PRIVATE_RPC_URL
  if(!r.reverse||!polygonUrl?.startsWith('https://')||!baseUrl?.startsWith('https://'))return
  const polygon=client(polygonUrl),evm=client(baseUrl)
- // Source and destination chain IDs are checked by confirmedReceipt on both legs.
- const [tip,head]=await Promise.all([polygon.getBlock({blockTag:'finalized'}),evm.getBlock({blockTag:'safe'})])
+ // Discover candidates only. The receipt verifier checks both chains, block hashes and finality.
+ const [tip,head]=await Promise.all([polygon.getBlock({blockTag:'finalized'}),evm.getBlock({blockTag:'latest'})])
  if(tip.number===null||head.number===null||tip.number<block||Number(head.timestamp)*1000<pair.time-10000)return
  const exits=await polygon.getLogs({address:getAddress(intermediate),event:transfer,args:{from:r.target},
   fromBlock:block,toBlock:tip.number<block+120n?tip.number:block+120n,strict:true})

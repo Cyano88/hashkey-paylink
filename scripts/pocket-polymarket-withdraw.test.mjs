@@ -22,10 +22,11 @@ function fixture(realPrepare=false){
      toChainId:'8453',toTokenAddress:base.token,status:'COMPLETED',txHash:destination,createdTimeMs:101000}]:[]}),
    ...(!realPrepare&&{prepare:async body=>async()=>{c.calls++;c.sent=JSON.parse(body);if(c.lost)throw Error();return {transactionID:'id'}}}),
    lookup:async()=>[{state:'STATE_CONFIRMED',transactionID:'id',transactionHash:source}],
-   receipt:async(leg,tx)=>{
+   receipt:async(leg,tx,mode)=>{
      const debit=leg==='credit'
      assert.equal(tx,debit?source:destination)
-     return {time:debit?100000:120000,receipt:{blockNumber:1000n,status:'success',transactionHash:tx,
+     if(!debit)assert.equal(mode,'observeWithdrawal')
+     return {provisional:!debit&&c.behind,time:debit?100000:120000,receipt:{blockNumber:1000n,status:'success',transactionHash:tx,
        logs:[{address:debit?cash.token:base.token,topics:encodeEventTopics({abi:erc20Abi,eventName:'Transfer',
          args:{from:debit?a.market:target,to:debit?target:c.wrong?a.market:a.base}}),
        data:encodeAbiParameters([{type:'uint256'}],[debit?2000000n:1997900n])}]}}
@@ -52,7 +53,7 @@ test('withdrawal: review does not allocate addresses, signature matches official
  assert.equal(c.calls,1)
  assert.equal((await d.status(user,a,id)).state,'sent')
  c.time+=4200
- assert.equal((await d.status(user,a,id)).retryAfterMs,10800)
+ assert.equal((await d.status(user,a,id)).retryAfterMs,2300)
  c.time+=15800;c.success=true;c.wrong=true
  assert.equal((await d.status(user,a,id)).state,'sent')
  c.time+=20000;c.wrong=false
@@ -222,4 +223,52 @@ test('split withdrawal stays pending until a matching Base receipt and credits o
  assert.equal((await d.status(user,a,id)).state,'credited')
  assert.equal(await d.pending(user,a),null)
  assert.equal(c.calls,1)
+})
+
+for(const split of [false,true])test('Base delivery is distinct from settlement, split='+split,async()=>{
+ const {c,d}=fixture()
+ Object.assign(c,{split,match:true,behind:true})
+ const {id}=await d.review(user,a,amount)
+ const {typedData}=await d.authorize(user,a,id,'pin')
+ await d.submit(user,a,id,await signer.signTypedData(typedData))
+ c.success=true
+ const result=await d.status(user,a,id)
+ assert.equal(result.state,'sent')
+ assert.deepEqual(result.delivery,{sourceHash:source,txHash:destination,creditedUnits:'1997900',at:120000})
+ assert.equal(c.db.current.credited,undefined)
+ await assert.rejects(d.review(user,a,amount))
+ c.time+=20000;c.behind=false
+ assert.equal((await d.status(user,a,id)).state,'credited')
+ assert.equal(c.calls,1)
+})
+
+test('Base receipt observation requires canonical inclusion plus two blocks and never finalizes early',async t=>{
+ const {confirmedReceipt}=await import('../api/pocket/polymarket-funding-proof.ts')
+ const saved=process.env.PRIVATE_RPC_URL
+ t.after(()=>{if(saved===undefined)delete process.env.PRIVATE_RPC_URL;else process.env.PRIVATE_RPC_URL=saved})
+ process.env.PRIVATE_RPC_URL='https://withdrawal.test.invalid'
+ let latest=1001,safe=990,canonical=true
+ const blockHash='0x'+'4'.repeat(64)
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  assert.match(String(url),/^https:\/\/withdrawal\.test\.invalid/)
+  const req=JSON.parse(opts.body)
+  const hex=n=>'0x'+n.toString(16)
+  const result={
+   eth_chainId:'0x2105',
+   eth_getTransactionReceipt:{transactionHash:destination,blockNumber:hex(1000),blockHash,status:'0x1',logs:[]},
+   eth_getBlockByNumber:req.params?.[0]==='safe'?{number:hex(safe)}:{number:hex(1000),hash:canonical?blockHash:source,timestamp:'0x78'},
+   eth_blockNumber:hex(latest)
+  }[req.method]
+  assert.ok(result)
+  return Response.json({jsonrpc:'2.0',id:req.id,result})
+ })
+ const read=()=>confirmedReceipt('source',destination,'observeWithdrawal')
+ assert.equal(await read(),undefined)
+ latest++
+ assert.equal(await confirmedReceipt('source',destination),undefined)
+ assert.equal((await read()).provisional,true)
+ canonical=false
+ assert.equal(await read(),undefined)
+ canonical=true;safe=1000
+ assert.equal((await read()).provisional,false)
 })

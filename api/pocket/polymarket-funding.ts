@@ -6,13 +6,12 @@ import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 import {quoteDetails,base,cashDependencies,bridgeRequest} from './polymarket-cash.js'
 import {createMarketWallet} from './polymarket-wallet.js'
-import {bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
+import {followMarketDelivery,bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
 
 type State='review'|'issuing'|'approval'|'sent'|'cancelled'|'failed'|'credited'
 type Intent=FundingRoute & {id:string;state:State;walletId:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;bridgeId?:Hex;observedCredit?:Hex;destination?:Hex;creditedAt?:number;credited?:string;checkAfter?:number}
 type Store={current?:Intent;history:Intent[]}
 type Session={chain:'base';walletId:string;walletAddress:Address;userToken:string}
-const following=new Set<string>()
 const key=(id:string)=>'pocket:polymarket:funding:'+id
 const validAmount=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,17}$/.test(v)
 const abi=parseAbi(['function executeBatch((address target,uint256 value,bytes data)[] calls)'])
@@ -194,30 +193,12 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     }
     if(match==='received'){
       // Response-only evidence. Leave the durable state sent until the safe head catches up.
-      if(!onlySentId&&d.update===defaults.update)followDelivery(user,r.id)
+      const id=r.id
+      if(!onlySentId&&d.update===defaults.update)followMarketDelivery(id,()=>status(user,'',id))
       return {...view(r),delivery:{at:proof.time,creditedUnits:credited,txHash:destination,sourceHash:r.source}}
     }
     if(match!==true)return view(r)
     return view(await change(user,r,{state:'credited',creditedAt:proof.time,destination,credited,...(wrap&&{bridgeId:wrap.bridgeId})}))
-  }
-  // Bounded, read-only follow-up. No wallet token, challenge or signature is retained.
-  // The durable sent record remains recoverable after a process restart.
-  function followDelivery(user:string,id:string){
-    if(following.has(id)||following.size>=512)return
-    following.add(id)
-    const delays=[16000,20000,30000,45000,60000,90000]
-    function schedule(){
-      const delay=delays.shift()
-      if(!delay){following.delete(id);return}
-      setTimeout(async()=>{
-        try{
-          const result=await status(user,'',id)
-          if(!result||result.state!=='sent'){following.delete(id);return}
-        }catch{}
-        schedule()
-      },delay).unref()
-    }
-    schedule()
   }
   // Read-only from the wallet's perspective. Never recover, create or reopen a Circle approval here.
   async function progress(user:string,market:Address){
