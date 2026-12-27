@@ -172,3 +172,40 @@ test('order transport signs scoped requests and never treats duplicate errors as
   assert.ok(init.headers.POLY_SIGNATURE)
  }
 })
+
+test('Max uses uncommitted funds, reserves buy fees and never rounds above the balance',async()=>{
+ const {affordableUnits}=await import('../api/pocket/polymarket-order-check.ts')
+ for(const rate of [0n,10000n,50000n,70000n,123456n]){
+  for(const balance of [0n,1n,999999n,1050000n,1050001n,30500000n,9007199254740993n]){
+   const reserved=balance/7n
+   const cap=affordableUnits(balance,reserved,'BUY',rate)
+   const cost=amount=>amount+(amount*rate+999999n)/1000000n
+   assert.equal(cap%10000n,0n)
+   assert.ok(cost(cap)<=balance-reserved)
+   assert.ok(cost(cap+10000n)>balance-reserved)
+   assert.equal(affordableUnits(balance,reserved,'SELL',rate),(balance-reserved)/10000n*10000n)
+  }
+ }
+ assert.equal(affordableUnits(1000000n,2000000n,'BUY',0n),0n)
+})
+test('capacity reads only the linked wallet, with close-only and reservations enforced',async()=>{
+ const f=await fixture()
+ await f.run()
+ const wallet='0x'+'3'.repeat(40)
+ let closed=false
+ for(const side of ['BUY','SELL']){
+  const request=async(url,init)=>{
+   assert.equal(init.method,'GET')
+   const u=new URL(url)
+   if(u.pathname==='/data/orders')return Response.json({data:[{id:'held',maker_address:wallet,asset_id:'12',side,order_type:'GTC',status:'LIVE',original_size:'2',size_matched:'0',price:'0.50'}],next_cursor:'LTE='})
+   if(u.pathname==='/auth/ban-status/closed-only')return Response.json({closed_only:closed})
+   assert.equal(u.searchParams.get('asset_type'),side==='BUY'?'COLLATERAL':'CONDITIONAL-V2')
+   return Response.json({balance:'11500000',allowances:{}})
+  }
+  const read=()=>tradingSnapshot(f.owner,'v2',f.db,request,f.key,{wallet,input:{side},capacity:true},async()=>{throw Error('unexpected quote')},async()=>({asset:'12',side,rate:'50000',condition:'fixture',closesAt:Date.now()/1000+60}))
+  closed=false
+  assert.equal((await read()).units,side==='BUY'?'10000000':'9500000')
+  closed=true
+  assert.equal((await read()).units,side==='BUY'?'0':'9500000')
+ }
+})

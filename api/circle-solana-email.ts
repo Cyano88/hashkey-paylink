@@ -652,6 +652,12 @@ export default async function handler(req: Request, res: Response) {
       const {marketSetupRequest}=await import('./pocket/polymarket-setup.js')
       const key=(id:string)=>'pocket:polymarket:signer-setup:v1:'+id
       return marketSetupRequest(req,res,{
+        ...(process.env.POCKET_PM_ORDERS==='enabled'&&{
+          orderPolicy:async(request:typeof req,_owner:string,side:'BUY'|'SELL')=>{
+            const {marketLocation,permitted}=await import('./pocket/polymarket-location.js')
+            return permitted(marketLocation(request),side)
+          }
+        }),
         identity:async r=>(await verifiedPrivyUser(r)).userId,
         link:id=>readCircleLink(circleLinkKey(id,'base','payment')),
         inventory:token=>listCircleUserWallets(token,'base'),

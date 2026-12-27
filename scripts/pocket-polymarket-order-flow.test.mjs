@@ -22,7 +22,7 @@ const account={id:'alice',walletId:'abc',address:wallet.address,deposit}
 async function fixture(side='BUY'){
  const rows=new Map(),posts=[]
  const input={ticker,side,outcome:'Up',...(side==='BUY'?{spend:'10000000'}:{shares:'10000000'})}
- const db={read:async k=>structuredClone(rows.get(k)),update:async(k,f)=>{
+ const db={pending:async scope=>[...rows].filter(([k,row])=>k.startsWith('pocket:pm-order:1:'+scope+':')&&row.status.state==='checking').map(([k])=>k.split(':').pop()),read:async k=>structuredClone(rows.get(k)),update:async(k,f)=>{
   const value=JSON.parse(JSON.stringify(f(rows.get(k))))
   rows.set(k,value)
   return value
@@ -46,7 +46,7 @@ async function fixture(side='BUY'){
 }
 for(const side of ['BUY','SELL']){
  test(side+' double submission, lost response, restart, matching confirmed fill',async()=>{
-  const {api,id,open,sign,posts,services,order,fill,rows}=await fixture(side)
+  const {api,id,open,sign,posts,services,order,fill,rows,state}=await fixture(side)
   const signature=await sign()
   await Promise.all(Array.from({length:6},()=>open().submit(id,signature)))
   assert.equal(posts.length,1)
@@ -60,6 +60,10 @@ for(const side of ['BUY','SELL']){
    assert.equal((await open().status(id)).state,'checking')
   }
   services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+  state.time+=600000
+  assert.deepEqual(await open({...account,id:'another'}).recover(),{items:[]})
+  assert.deepEqual(await open().recover(),{items:[{id,state:'confirmed'}]})
+  assert.deepEqual(await open().recover(),{items:[]})
   assert.equal((await open().status(id)).state,'confirmed')
   assert.equal((await api.submit(id,signature)).state,'confirmed')
   assert.equal(posts.length,1)

@@ -88,6 +88,11 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
           requireMatch(validCommand(command))
           const proof=String(req.headers['x-pocket-payment-approval']??'')
           const eligible=(side:'BUY'|'SELL')=>d.orderPolicy!(req,id,side)
+          if(command.action==='capacity'){
+            if(await eligible(command.input.side)!==true)return res.sendStatus(403)
+            const result=await (d.snapshot??tradingSnapshot)(account,'v2',undefined,undefined,undefined,{wallet:deposit.address,input:command.input,capacity:true})
+            return res.json({ok:true,result})
+          }
           if(command.action==='permission'||command.action==='permissionSubmit'||command.action==='permissionStatus'){
             const {permissions}=await import('./polymarket-permission.js')
             const service=permissions({...account,deposit:deposit.address},{eligible,approve:d.approve})

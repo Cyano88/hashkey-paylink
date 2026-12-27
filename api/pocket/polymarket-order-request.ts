@@ -2,19 +2,21 @@ import type {Hex} from 'viem'
 import {validCheck,type CheckOrder} from './polymarket-order-check.js'
 import type {marketOrders} from './polymarket-order-flow.js'
 
-type Permission={action:'permission';input:CheckOrder}|{action:'permissionStatus';id:string}|{action:'permissionSubmit';id:string;signature:Hex}
-type Command={action:'review';input:CheckOrder}|{action:'authorize'|'cancel'|'status';id:string}|{action:'submit';id:string;signature:Hex}
+type Permission={action:'capacity';input:CheckOrder}|{action:'permission';input:CheckOrder}|{action:'permissionStatus';id:string}|{action:'permissionSubmit';id:string;signature:Hex}
+type Command={action:'recover'}|{action:'review';input:CheckOrder}|{action:'authorize'|'cancel'|'status';id:string}|{action:'submit';id:string;signature:Hex}
 export function validCommand(value:unknown):value is Command|Permission{
  if(!value||typeof value!=='object'||Array.isArray(value))return false
  const o=value as Record<string,unknown>
  const count=Object.keys(o).length
- if(o.action==='review'||o.action==='permission')return count===2&&validCheck(o.input)&&(o.input.side==='SELL'||!!o.input.spend)
+ if(o.action==='recover')return count===1
+ if(o.action==='capacity'||o.action==='review'||o.action==='permission')return count===2&&validCheck(o.input)&&(o.input.side==='SELL'||!!o.input.spend)
  if(typeof o.id!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(o.id))return false
  if(o.action==='submit'||o.action==='permissionSubmit')return count===3&&typeof o.signature==='string'&&/^0x[0-9a-f]{130}$/i.test(o.signature)
  return count===2&&(o.action==='permissionStatus'||o.action==='cancel'||o.action==='status'||o.action==='authorize')
 }
 export async function dispatchOrder(api:ReturnType<typeof marketOrders>,command:Command,proof:string){
  switch(command.action){
+  case 'recover':return api.recover()
   case 'review':return api.review(command.input)
   case 'authorize':{
    const data=await api.authorize(command.id,proof)

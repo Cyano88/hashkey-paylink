@@ -43,6 +43,23 @@ export async function reservations(wallet:Address,asset:string,side:CheckOrder['
  throw Error('Open orders incomplete')
 }
 
+// Amount-entry ceiling only. A fresh depth check is still mandatory before review and signing.
+export function affordableUnits(balance:bigint,reserved:bigint,side:CheckOrder['side'],rate:bigint){
+ check(balance>=0n&&reserved>=0n&&rate>=0n&&rate<scale)
+ const free=balance>reserved?balance-reserved:0n
+ const principal=side==='BUY'?free*scale/(scale+rate):free
+ return principal/10000n*10000n
+}
+export async function capacityMarket(input:CheckOrder,read:typeof fetch,signal:AbortSignal,resolve=resolveOutcome){
+ const {asset,condition,closesAt}=await resolve(input.ticker,input.outcome)
+ const r=await read('https://clob.polymarket.com/clob-markets/'+condition,{signal,redirect:'error',cache:'no-store'})
+ check(r.ok)
+ const m=await r.json()
+ check(m?.v==='v2'&&m.c===condition&&m.ao===true&&m.t?.some((t:any)=>t.t===asset&&t.o===input.outcome))
+ check(m.fd?.e===1&&m.fd.to===true&&typeof m.fd.r==='number'&&m.fd.r>=0&&m.fd.r<1)
+ return {asset,condition,closesAt,rate:String(decimal(String(m.fd.r))),side:input.side}
+}
+
 // Read-only depth check for a share-sized, all-or-nothing request. No signature or submission.
 export async function checkDepth(input:CheckOrder,read=fetch,resolve=resolveOutcome,clock=Date.now){
  check(validCheck(input))

@@ -10,8 +10,23 @@ type Review=Parameters<typeof orderEnvelope>[0]
 type Account={id:string;walletId:string;address:Address;deposit:Address}
 type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired'}
 type Row={attempt?:string;input:CheckOrder;packed:string;status:Status}
-type Journal={read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
-const durable:Journal={read:key=>readDurableJson<Row>(key),update:(key,f)=>mutateDurableJson<Row>(key,f)}
+type Journal={pending:(scope:string)=>Promise<string[]>;read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
+const queue=(scope:string)=>'pocket:pm-pending:1:'+scope
+const durable:Journal={
+ read:key=>readDurableJson<Row>(key),
+ pending:async scope=>Object.keys(await readDurableJson<Record<string,boolean>>(queue(scope))??{}),
+ update:(key,f)=>mutateDurableJson<Row>(key,f,async(client,previous,next)=>{
+  const checking=next.status.state==='checking'
+  if((previous?.status.state==='checking')===checking)return
+  // The queue and the order are committed together, including when the POST response is lost.
+  const [,scope,id]=/^pocket:pm-order:1:([a-f0-9]{64}):([a-f0-9-]{36})$/.exec(key)!
+  if(checking)await client.query(
+   'insert into render_durable_kv (store_key,value,updated_at) values ($1,$2::jsonb,now()) '+
+   'on conflict (store_key) do update set value=render_durable_kv.value || excluded.value,updated_at=now()',
+   [queue(scope),JSON.stringify({[id]:true})])
+  else await client.query('update render_durable_kv set value=value - $2::text,updated_at=now() where store_key=$1',[queue(scope),id])
+ })
+}
 type Services={
  eligible:(side:CheckOrder['side'])=>Promise<boolean>
  approve:(token:string,owner:string)=>Promise<boolean>
@@ -104,7 +119,18 @@ export function marketOrders(w:Account,s:Services,db=durable,clock=Date.now){
   if(result.state==='checking')return row.status
   return advance(id,['checking'],result)
  }
- return {review,authorize,submit,status,cancel:(id:string)=>advance(id,['review','signing'],{state:'cancelled'})}
+ async function recover(){
+  const ids=await db.pending(scope)
+  // Rotate a bounded pair to avoid a stuck order starving later attempts. No order creation or signing here.
+  const offset=ids.length?Math.floor(clock()/15000)%ids.length:0
+  const selected=ids.slice(offset).concat(ids.slice(0,offset)).slice(0,2)
+  const items=await Promise.all(selected.map(async id=>{
+   const state=(await status(id)).state
+   return {id,state}
+  }))
+  return {items}
+ }
+ return {review,authorize,submit,status,recover,cancel:(id:string)=>advance(id,['review','signing'],{state:'cancelled'})}
 }
 
 // Build only after the setup handler re-verifies the linked Circle signer and deployed deposit wallet.

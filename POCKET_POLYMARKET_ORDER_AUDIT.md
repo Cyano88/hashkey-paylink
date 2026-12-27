@@ -22,19 +22,25 @@
 | Price and depth | Walk asks from lowest price | Walk bids from highest price | Tested with both share and pUSD inputs. Validate again before sign. Cap fee-inclusive spend and floor net proceeds. |
 | Funds | pUSD less open buy commitments | Matching conditional V2 shares less open sell commitments | Server-side signed GETs tested with fixture credentials. No client-supplied wallet or spender. |
 | Permissions | Exchange allowance on pUSD | PositionManager approval for the V2 exchange | Offline relay batches match the native adapter. Require explicit permission consent, then a fresh review. From Dec 29 partial pUSD allowances are insufficient per [Polymarket](https://docs.polymarket.com/trading/wallets-auth). Live relay, consent UI, allowance refresh and recovery remain unverified. |
-| Location | Verify end-user access before order entry | Respect venue policy for closing positions | Missing on the new execution path. Never infer eligibility from the backend IP alone or from closed-only status. |
+| Location | Verify end-user access before order entry | Respect venue policy for closing positions | Local signed edge policy with independent close-only and blocked rules. Live network and legal eligibility verification outstanding. |
 | Signing | Exact spend, limit, expiry and outcome | Exact shares, price floor, expiry and outcome | Type 3 and V2 exchange domain v3 verified offline. Live Circle challenge and trading authorization still pending. Circle sign-in proof and bridge signatures are not trade approvals. |
 | Submission | One immutable request per user intent | Same | Local journal and authenticated FOK transport tested offline. One POST per reviewed ID. Rechecks eligibility, price, wallet and funds before submission. Lost responses use order-hash lookup only. No live route yet. |
 | Fills | Deduct actual spend and credit matched shares | Deduct filled shares and credit actual net pUSD | Fixture tests link confirmed taker fills to the journal by order hash, market, side, asset, wallet and matched quantity. This verifies venue fills only. Fee-inclusive debits and net credits still need independent verification. Never show success from HTTP 200, approval or balance movement alone. |
 | Portfolio | Open position, basis, P&L | Remaining shares and realized P&L | Read-only positions wired. No active per-position sell action. No verified new fill or partial exit. |
 | Activity and receipts | Show executed shares and paid value | Show executed shares and net proceeds | Latest 100 account events plus Pocket transfers. Needs complete pagination and verified fee interpretation. Group fills by actual order ID. Do not infer order identity from amount or hash alone. |
-| Relaunch and notifications | Resume outstanding orders in background | Same | Journal supports lookup by ID. Outstanding-order discovery, background reconciliation and notifications remain open. Verify one push and one receipt, including across devices and restarts. |
+| Relaunch and notifications | Resume outstanding orders in background | Same | The durable queue adds and removes IDs atomically with checking status. Portfolio load checks at most two outstanding IDs without replay. No scheduled worker or live notification verification. Verify one push and one receipt, including across devices and restarts. |
 
 ## Recovery boundaries
 
 - The journal persists the server intent and order hash, never the raw signature. The device must preserve the same intent ID across retries. A second review has a different ID.
 - A crash after journal reservation but before the POST can leave a checking record without a venue order. Missing orders and ambiguous rejections require resolution, never automatic replay.
 - Tests use an in-memory atomic store with serialized rows and simulated exchange responses. Test the real PostgreSQL lock across processes before enabling. Verify the authenticated venue response schema, pagination, rounding and rejection codes.
+
+## Local trading controls (27 December 2026)
+
+- Keep POCKET_PM_ORDERS and VITE_POCKET_PM_ORDERS off during validation. The dedicated scripts/pocket-polymarket-edge.mjs Worker and origin need the same separate POCKET_PM_EDGE_SECRET. Never put the secret in the app. Test the scoped route and confirm the origin receives the intended path. Do not replace an existing Worker or use stock credentials.
+- The signed edge location is an IP-based signal. It does not establish age, residency, legal eligibility or exchange acceptance. Recheck the official rules before release. Pocket mirrors frontend close-only for IE, JP, NL and KR. Sports-only restrictions are outside this crypto market list. Unknown or unauthenticated location must fail closed. Validate the provider's geoblock endpoint from the end-user network before switching. No location overrides or proxy rerouting.
+- Max checks open reservations and uses a conservative upper bound for fees. Max remains subject to book depth, live minimum, price and permissions. Background recovery requires an authenticated Portfolio visit. Pre-index attempts, permissions and absent exchange acknowledgments still need recovery testing. Verify atomic queue updates on real PostgreSQL and confirm the status on a second device.
 
 ## Before enabling
 
