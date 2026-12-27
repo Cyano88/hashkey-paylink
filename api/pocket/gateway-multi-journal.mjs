@@ -162,10 +162,12 @@ export function multiJournal(query,notify){
      THEN jsonb_set($3::jsonb,'{0,sendReceipt}',proofs->0->'sendReceipt') ELSE $3::jsonb END,due=now()+CASE
      WHEN payment LIKE 'cash-send:%' AND attempts<4 AND dispatched>now()-interval '45 seconds'
      THEN CASE WHEN $4::boolean THEN
-       CASE attempts WHEN 1 THEN interval '2 seconds' WHEN 2 THEN interval '2500 milliseconds' ELSE interval '3500 milliseconds' END
+       CASE attempts WHEN 1 THEN interval '2 seconds'
+        WHEN 2 THEN CASE WHEN $5::boolean THEN interval '1 second' ELSE interval '2500 milliseconds' END
+        ELSE interval '3500 milliseconds' END
        ELSE CASE attempts WHEN 1 THEN interval '2 seconds' WHEN 2 THEN interval '4 seconds' ELSE interval '7 seconds' END END
      ELSE interval '30 seconds' END
-     WHERE claim=$1 AND attempts=$2 AND transactions IS NULL RETURNING due`,[job.claim,job.attempts,JSON.stringify(proofs),early])
+     WHERE claim=$1 AND attempts=$2 AND transactions IS NULL RETURNING due`,[job.claim,job.attempts,JSON.stringify(proofs),early,receipt?.externalSend===true&&(network??6)===6])
     if(target&&early&&scheduled){
      const delay=new Date(scheduled.due).getTime()-Date.now()
      if(delay>0&&delay<=10000)counts.retryMs=delay

@@ -52,6 +52,9 @@ for(const external of [true,false])for(const network of ['base','arc'])test(netw
  client.getLogs=async q=>q.toBlock>=log.blockNumber?logs():[]
  await due();await drain()
  assert.equal((await journal.lookup(owner,payment)).state,'checking','must keep two blocks of depth')
+ const second=await journal.lookup(owner,payment)
+ const expectedDelay=external&&!arc?1000:2500
+ assert.ok(second.retryMs>expectedDelay-800&&second.retryMs<=expectedDelay)
  height=112n
  await due();await drain()
  assert.equal(await nextDue(),true,'missing mint still must not count as credit')

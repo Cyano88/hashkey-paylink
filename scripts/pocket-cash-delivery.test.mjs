@@ -19,7 +19,9 @@ test('push distinguishes self even if the wallet lookup is unavailable',async()=
 const [own]=await markCashWithdrawals('owner',[out],async()=>recipient)
 test('wallet ownership, pending state and receipt link',async()=>{
  assert.equal(withdrawalNotice(out),null)
- assert.equal(cashTransferNotice(out).body,'1 USDC sent from Pocket Cash on Base.')
+ assert.equal(cashTransferNotice(out).body,'1.00 USDC sent from Pocket Cash on Base.')
+ assert.equal(cashTransferNotice({...out,amount:'0.2'}).body,'0.20 USDC sent from Pocket Cash on Base.')
+ assert.equal(cashTransferNotice({...out,amount:'0.000001',chain:'solana'}).body,'0.000001 USDC sent from Pocket Cash on Solana.')
  assert.equal(cashTransferNotice(out).eventId,withdrawalNotice(own).eventId)
  assert.equal(cashTransferNotice({...out,txHash:''}),null)
  assert.equal(cashTransferNotice({...out,paycrestStatus:'processing'}),null)
