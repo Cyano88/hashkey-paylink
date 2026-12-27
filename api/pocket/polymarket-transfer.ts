@@ -7,7 +7,7 @@ import {withdrawals} from './polymarket-withdraw.js'
 import {gatewayBaseUsdcBalance} from '../circle-solana-email.js'
 
 type Account={owner:Address;market:Address;base:Address}
-type Input={action:string;direction:'fund'|'withdraw';id?:string;amount?:string;signature?:Hex}
+type Input={action:string;direction:'fund'|'withdraw';id?:string;expires?:string;amount?:string;signature?:Hex}
 const budget=new Map<string,{start:number;count:number}>()
 export function permitBridgeRequest(id:string,now=Date.now()){
  const prior=budget.get(id)
@@ -16,10 +16,12 @@ export function permitBridgeRequest(id:string,now=Date.now()){
  budget.set(id,{start:now,count:1})
  return true
 }
-const commands={balances:[],quote:['amount'],review:['amount'],authorize:['id'],submit:['id','signature'],status:['id']}
+const commands={balances:[],recheck:['id'],resume:['id','expires'],quote:['amount'],review:['amount'],authorize:['id'],submit:['id','signature'],status:['id']}
 export function requestValid(input:Input){
  if(!input||typeof input.action!=='string'||!Object.hasOwn(commands,input.action)||!['fund','withdraw'].includes(input.direction))return false
  const args=commands[input.action as keyof typeof commands] as string[]
+ if((input.action==='resume'||input.action==='recheck')&&input.direction!=='fund')return false
+ if(input.action==='resume'&&(typeof input.expires!=='string'||!/^\d{13}$/.test(input.expires)))return false
  return Object.keys(input).length===args.length+2&&args.every(k=>Object.hasOwn(input,k))&&
   (!args.includes('amount')||typeof input.amount==='string'&&/^[1-9]\d{0,17}$/.test(input.amount))&&
   (!args.includes('id')||typeof input.id==='string'&&/^[a-f0-9-]{36}$/i.test(input.id))&&
@@ -61,6 +63,11 @@ export async function marketTransfer(user:string,a:Account,input:Input,token:str
   return safe
  }
  if(process.env.POCKET_POLYMARKET_TRANSFERS!=='true')throw Error()
+ if(input.action==='recheck'||input.action==='resume'){
+  if(!fund||input.action==='resume'&&!proof)throw Error()
+  await networks()
+  return api.revisit(user,input.id!,token,input.action==='resume'?proof:undefined,input.expires)
+ }
  if(input.action==='review'||input.action==='authorize'||input.action==='submit')await networks()
  if(input.action==='review'){
   const result=fund?await api.prepare(user,input.amount!):await withdraw.review(user,a,input.amount!)

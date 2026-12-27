@@ -29,7 +29,7 @@ const defaults={
   approve:consumePocketPaymentApproval,
   create:async(input:Session&{idempotencyKey:string;refId:string;callData:string;beforeIssue:()=>Promise<void>})=>
     (await circle()).createCircleGasStationEvmChallenge(input),
-  inspect:async(input:Session&{challengeId:string})=>(await circle()).readCircleEvmChallenge(input),
+  inspect:async(input:Session&{challengeId:string;depositRef:string})=>(await circle()).readCircleEvmChallenge({...input,depositCheck:true}),
   recover:async(input:Session&{refId:string})=>(await circle()).recoverCircleNativeSendChallenge(input),
   receipt:confirmedReceipt,page:bridgePage,
   wrapTransaction,linked:reconcileSource,
@@ -76,6 +76,35 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     })
     return view(s.current!)
   }
+  // Recheck a dismissed sheet without creating a second Circle request.
+  async function revisit(user:string,id:string,userToken:string,proof?:string,expires?:string){
+    const r=(await d.read(user))?.current
+    check(userToken&&r?.id===id)
+    const safe=()=>{const {challengeId:_,...rest}=view(r);return rest}
+    if(r.state!=='approval'||!r.challenge)return safe()
+    const {wallet,walletId}=await account(user)
+    check(wallet===r.wallet&&walletId===r.walletId&&await d.deriveMarketWallet(await d.marketOwner(user))===r.market)
+    const result=await d.inspect({chain:'base',walletId,walletAddress:wallet,userToken,challengeId:r.challenge,depositRef:'pocket:poly-fund:'+id})
+    if(result.status==='failed'&&'notSubmitted' in result&&result.notSubmitted){
+      return view(await change(user,r,{state:result.approvalOutcome==='cancelled'?'cancelled':'failed'}))
+    }
+    if(result.status!=='awaiting_approval'||('txHash' in result&&result.txHash))return safe()
+    if(proof!==undefined){
+      check(proof&&String(r.expires)===expires&&r.expires>d.now()&&await d.balance(wallet)>=BigInt(r.amount)&&await d.approve(proof,user))
+      const current=(await d.read(user))?.current
+      check(current?.id===id&&current.state==='approval'&&current.challenge===r.challenge&&current.expires===r.expires&&current.expires>d.now())
+      return view(current)
+    }
+    let current=r
+    if(r.expires<=d.now()+5000){
+      const q=await d.quote(bridgeRequest('fund',r.amount,{base:wallet,market:r.market}))
+      check(validAmount(q?.estToTokenBaseUnit)&&typeof q.quoteId==='string'&&q.quoteId.trim())
+      const details=quoteDetails(q)
+      check(details.feeUsdUnits&&details.minimumUnits)
+      current=await change(user,r,{...details,estimate:q.estToTokenBaseUnit,expires:d.now()+30000})
+    }
+    return view({...current,state:'review'})
+  }
   async function confirm(user:string,id:string,userToken:string,proof:string){
     const r=(await d.read(user))?.current
     check(r?.id===id)
@@ -119,7 +148,8 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
         if(!challenge)return view(r)
         r=await change(user,r,{state:'approval',challenge})
       }
-      const result=await d.inspect({...session,challengeId:r.challenge!})
+      const result=await d.inspect({...session,challengeId:r.challenge!,depositRef:'pocket:poly-fund:'+r.id})
+      if(result.status==='awaiting_approval')return {...view(r),awaitingApproval:true}
       if(result.status==='failed'&&'notSubmitted' in result&&result.notSubmitted){
         return view(await change(user,r,{state:result.approvalOutcome==='cancelled'?'cancelled':'failed'}))
       }
@@ -169,5 +199,5 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     const {challengeId:_,...safe}=view(j)
     return safe
   }
-  return {prepare,confirm,status,progress,pending}
+  return {prepare,confirm,status,progress,pending,revisit}
 }

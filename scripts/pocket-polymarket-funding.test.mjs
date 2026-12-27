@@ -56,6 +56,36 @@ test('insufficient, below minimum, expired and unsigned reviews cannot issue',as
  await assert.rejects(confirm(id))
  assert.equal(ctx.issues.length,0)
 })
+test('dismissal reopens only the same pending Circle request with fresh approval',async()=>{
+ const a=setup({inspect:async p=>{
+   assert.equal(p.depositRef,'pocket:poly-fund:'+a.ctx.store.current.id)
+   return {status:'awaiting_approval'}
+ },quote:async()=>({quoteId:'q',estToTokenBaseUnit:'1999000',estFeeBreakdown:{appFeeUsd:0,fillCostUsd:0,gasUsd:0.001,minReceived:1.95}})})
+ const {id}=await a.prepare()
+ await a.confirm(id)
+ const retry=(token,expiry)=>a.service.revisit('u',id,'circle-session',token,expiry)
+ assert.equal((await a.status()).awaitingApproval,true)
+ a.ctx.now+=31000
+ const quote=await retry()
+ assert.equal(quote.state,'review')
+ assert.equal(quote.challengeId,undefined)
+ await assert.rejects(retry('approved','1'))
+ await assert.rejects(retry('invalid',String(quote.expires)))
+ assert.equal((await retry('approved',String(quote.expires))).challengeId,'challenge')
+ assert.equal(a.ctx.issues.length,1)
+})
+test('ambiguous or submitted approvals cannot be reissued, terminal non-submission releases the old review',async()=>{
+ for(const state of [{status:'pending'},{status:'pending',txHash:source},{status:'failed',notSubmitted:true,approvalOutcome:'cancelled'}]){
+  const a=setup({inspect:async()=>state})
+  const {id}=await a.prepare()
+  await a.confirm(id)
+  const next=await a.service.revisit('u',id,'circle-session')
+  assert.equal(next.challengeId,undefined)
+  assert.equal(next.state,state.notSubmitted?'cancelled':'approval')
+  assert.equal((await a.prepare()).id===id,!state.notSubmitted)
+  assert.equal(a.ctx.issues.length,1)
+ }
+})
 test('only explicit unsigned cancellation permits a fresh review',async()=>{
  const a=setup({inspect:async()=>({status:'failed',notSubmitted:true,approvalOutcome:'cancelled'})})
  const {id}=await a.prepare()
