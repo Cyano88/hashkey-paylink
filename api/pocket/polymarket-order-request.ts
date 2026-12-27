@@ -1,0 +1,28 @@
+import type {Hex} from 'viem'
+import {validCheck,type CheckOrder} from './polymarket-order-check.js'
+import type {marketOrders} from './polymarket-order-flow.js'
+
+type Command={action:'review';input:CheckOrder}|{action:'authorize'|'cancel'|'status';id:string}|{action:'submit';id:string;signature:Hex}
+export function validCommand(value:unknown):value is Command{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const o=value as Record<string,unknown>
+ const count=Object.keys(o).length
+ if(o.action==='review')return count===2&&validCheck(o.input)&&(o.input.side==='SELL'||!!o.input.spend)
+ if(typeof o.id!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(o.id))return false
+ if(o.action==='submit')return count===3&&typeof o.signature==='string'&&/^0x[0-9a-f]{130}$/i.test(o.signature)
+ return count===2&&(o.action==='cancel'||o.action==='status'||o.action==='authorize')
+}
+export async function dispatchOrder(api:ReturnType<typeof marketOrders>,command:Command,proof:string){
+ switch(command.action){
+  case 'review':return {state:'review',...await api.review(command.input)}
+  case 'authorize':{
+   const data=await api.authorize(command.id,proof)
+   // The app builds the exact typed data from the reviewed order. Never send arbitrary signing instructions.
+   const {salt,timestamp}=data.message.contents
+   return {state:'sign',id:command.id,salt,timestamp}
+  }
+  case 'cancel':return {id:command.id,...await api.cancel(command.id)}
+  case 'status':return {id:command.id,...await api.status(command.id)}
+  case 'submit':return {id:command.id,...await api.submit(command.id,command.signature)}
+ }
+}

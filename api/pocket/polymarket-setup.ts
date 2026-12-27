@@ -9,6 +9,8 @@ type Inventory=Parameters<Plan>[2]
 type Body=NonNullable<ReturnType<Plan>['request']>
 export type Setup={baseId:string;challengeId?:string;attempt:number;walletId?:string;address?:string}
 type IO={
+  orderPolicy?:(req:Request,owner:string,side:'BUY'|'SELL')=>Promise<boolean>
+  orders?:typeof import('./polymarket-order-flow.js').verifiedMarketOrders
   snapshot?:typeof import('./polymarket-credentials.js').tradingSnapshot
   deposit?:(owner:Address)=>Promise<Deposit>
   identity:(req:Request)=>Promise<string>
@@ -29,7 +31,8 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
   const inspectDeposit=req.body?.action==='inspectMarketSigner'&&(req.body?.includeDeposit===true||req.body?.includeDeposit==='withLogin')
   const login=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'login')
   const review=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'orderCheck')
-  const snapshot=review||req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'tradingSnapshot')
+  const trade=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'marketOrder')
+  const snapshot=trade||review||req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'tradingSnapshot')
   const transfer=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'transfer')
   const create=req.body?.action==='prepareMarketSigner'
   const activate=create&&req.body.activateDeposit===true
@@ -40,7 +43,15 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
   const id=await d.identity(req).catch(()=>null)
   if(!id)return res.sendStatus(401)
   try{
-    if(snapshot){
+    if(trade){
+      const {validCommand}=await import('./polymarket-order-request.js')
+      if(!validCommand(req.body.marketOrder))return res.sendStatus(400)
+      if(!d.orderPolicy)return res.sendStatus(403)
+      const command=req.body.marketOrder.action
+      if(command==='authorize'&&!req.headers['x-pocket-payment-approval'])return res.sendStatus(403)
+      const {permitBridgeRequest}=await import('./polymarket-transfer.js')
+      if(!permitBridgeRequest('pm-order:'+command+':'+id))return res.sendStatus(429)
+    }else if(snapshot){
       const {supportedProtocol}=await import('./polymarket-credentials.js')
       if(review){
         const {validCheck}=await import('./polymarket-order-check.js')
@@ -71,6 +82,14 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
         if(!deposit.deployed)return res.json({ok:true,result:{state:'setup'}})
         const {tradingSnapshot}=await import('./polymarket-credentials.js')
         const account={id,walletId:plan.walletId,address:plan.address}
+        if(trade){
+          const {dispatchOrder}=await import('./polymarket-order-request.js')
+          const {verifiedMarketOrders}=await import('./polymarket-order-flow.js')
+          const factory=d.orders??verifiedMarketOrders
+          const api=await factory({...account,deposit:deposit.address},side=>d.orderPolicy!(req,id,side),d.approve)
+          const result=await dispatchOrder(api,req.body.marketOrder,String(req.headers['x-pocket-payment-approval']??''))
+          return res.json({ok:true,result})
+        }
         const read=d.snapshot??tradingSnapshot
         const result=review?await read(account,'v2',undefined,undefined,undefined,{wallet:deposit.address,input:req.body.orderCheck}):await read(account,req.body.tradingSnapshot)
         return res.json({ok:true,result})

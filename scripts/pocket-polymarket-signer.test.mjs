@@ -188,3 +188,30 @@ test('Account inspection is read-only, requires linked signer and verifies deplo
  assert.equal(f.issued.length,0)
  assert.equal(f.get(),undefined)
 })
+
+test('order commands fail closed and only use the linked deployed wallet',async()=>{
+ const f=fixture(),id='12345678-1234-4321-8123-123456789abc'
+ const call=(marketOrder,proof='')=>f.call(false,proof,{marketOrder})
+ const auth={action:'authorize',id}
+ assert.equal(await call(auth,'valid'),403)
+ f.d.orderPolicy=async()=>true
+ assert.equal(await call(auth),403)
+ assert.equal(await call({...auth,deposit:base.address},'valid'),400)
+ assert.equal(await call({action:'submit',id,signature:'bad'}),400)
+ assert.equal(await call({action:'review',input:{ticker:'PMBTC5M-1798366200',outcome:'Up',side:'BUY',shares:'10000000'}}),400)
+ assert.deepEqual(await call(auth,'valid'),{ok:true,result:{state:'setup'}})
+ f.d.read=async()=>({baseId:base.id,attempt:0,...prior})
+ f.wallets.push(signer)
+ const deposit='0x'+'3'.repeat(40)
+ f.d.deposit=async()=>({address:deposit,deployed:true})
+ f.d.orders=async(w,eligible,approve)=>{
+  assert.deepEqual(w,{id:'u',...prior,deposit})
+  return {authorize:async(intent,token)=>{
+   assert.equal(intent,id)
+   assert.equal(await eligible('BUY'),true)
+   assert.equal(await approve(token,w.id),true)
+   return {message:{contents:{salt:'1',timestamp:'123',signature:'never-return'}}}
+  }}
+ }
+ assert.deepEqual(await call(auth,'valid'),{ok:true,result:{state:'sign',id,salt:'1',timestamp:'123'}})
+})
