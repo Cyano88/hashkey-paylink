@@ -25,7 +25,10 @@ export async function dispatchOrder(api:ReturnType<typeof marketOrders>,command:
    return {state:'sign',id:command.id,salt,timestamp}
   }
   case 'cancel':return {id:command.id,...await api.cancel(command.id)}
-  case 'status':return {id:command.id,...await api.status(command.id)}
+  case 'status':{
+   const result=await api.status(command.id)
+   return {id:command.id,...result,...('fills' in result&&{receipt:await api.receipt(command.id)})}
+  }
   case 'submit':return {id:command.id,...await api.submit(command.id,command.signature)}
  }
 }

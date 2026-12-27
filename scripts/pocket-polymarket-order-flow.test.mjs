@@ -113,3 +113,37 @@ test('missing permissions do not create a signable order',async()=>{
  assert.deepEqual(await api.review({ticker,outcome:'Up',side:'BUY',spend:'10000000'}),{state:'permissionRequired',side:'BUY'})
  assert.equal(rows.size,before)
 })
+
+import {tradeRow} from '../api/pocket/polymarket-trade-receipt.ts'
+import {marketEvents,mergeMarketEvents,marketNotice} from '../api/pocket/polymarket-activity.ts'
+import {excludePostedTrades} from '../api/pocket/polymarket-history.ts'
+for(const side of ['BUY','SELL'])test(side+' split settlement produces one stable receipt and notification, excludes failed legs',async()=>{
+ const {api,id,services,sign,order,fill}=await fixture(side)
+ await api.submit(id,await sign())
+ assert.equal(await api.receipt(id),undefined)
+ services.order=async()=>order
+ const second='0x'+'b'.repeat(64)
+ const failed=side==='BUY'?'13.2307':'4'
+ services.trades=async()=>({data:[
+  {...fill,size:'2'},{...fill,id:'2',size:'1'},{...fill,id:'3',size:'3',transaction_hash:second},
+  {...fill,id:'4',size:failed,status:'FAILED'}],next_cursor:'LTE='})
+ assert.equal((await api.status(id)).state,'partial')
+ const receipt=await api.receipt(id)
+ assert.equal(receipt.shares,'6')
+ assert.equal(receipt.gross,side==='BUY'?'3.12':'3.06')
+ assert.deepEqual(receipt.hashes,[fill.transaction_hash,second])
+ assert.equal(receipt.partial,true)
+ const row=tradeRow(receipt)
+ assert.equal(row.eventId,'polymarket:order:'+order.id)
+ const events=marketEvents()
+ events.rows.push(row)
+ assert.deepEqual(mergeMarketEvents([row],events),[row])
+ const notice=marketNotice(row)
+ assert.match(notice.body,/6 shares/)
+ assert.equal(notice.tag,marketNotice(tradeRow(await api.receipt(id))).tag)
+ const common={kind:side.toLowerCase(),outcome:'Up',asset:token,condition,hash:fill.transaction_hash}
+ const unrelated={...common,asset:'other',shares:3}
+ const legs=[{...common,shares:1},{...common,shares:2},{...common,shares:3,hash:second}]
+ assert.deepEqual(excludePostedTrades([...legs,unrelated],[receipt]),[unrelated])
+ assert.deepEqual(excludePostedTrades([legs[0]],[receipt]),[legs[0]])
+})

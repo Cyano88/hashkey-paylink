@@ -1,3 +1,4 @@
+import {saveTrade,tradeReceipt} from './polymarket-trade-receipt.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {getAddress,type Address,type Hex} from 'viem'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
@@ -12,10 +13,14 @@ type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired'}
 type Row={attempt?:string;input:CheckOrder;packed:string;status:Status}
 type Journal={pending:(scope:string)=>Promise<string[]>;read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
 const queue=(scope:string)=>'pocket:pm-pending:1:'+scope
-const durable:Journal={
+const durable=(owner:string):Journal=>({
  read:key=>readDurableJson<Row>(key),
  pending:async scope=>Object.keys(await readDurableJson<Record<string,boolean>>(queue(scope))??{}),
  update:(key,f)=>mutateDurableJson<Row>(key,f,async(client,previous,next)=>{
+  if(previous?.status.state==='checking'&&'fills' in next.status){
+   const receipt=tradeReceipt(next.input,unpack(next),next.status)
+   if(receipt)await saveTrade(client,owner,receipt)
+  }
   const checking=next.status.state==='checking'
   if((previous?.status.state==='checking')===checking)return
   // The queue and the order are committed together, including when the POST response is lost.
@@ -26,7 +31,7 @@ const durable:Journal={
    [queue(scope),JSON.stringify({[id]:true})])
   else await client.query('update render_durable_kv set value=value - $2::text,updated_at=now() where store_key=$1',[queue(scope),id])
  })
-}
+})
 type Services={
  eligible:(side:CheckOrder['side'])=>Promise<boolean>
  approve:(token:string,owner:string)=>Promise<boolean>
@@ -41,7 +46,7 @@ function unpack(row:Row):Envelope{
 }
 
 // Construct per authenticated request from verified wallet links. Never take services or identity from a request body.
-export function marketOrders(w:Account,s:Services,db=durable,clock=Date.now){
+export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.now){
  requireOrder(w.id&&w.walletId)
  const scope=createHash('sha256').update(JSON.stringify([w.id,w.walletId,getAddress(w.address),getAddress(w.deposit)])).digest('hex')
  function key(id:string){
@@ -130,7 +135,11 @@ export function marketOrders(w:Account,s:Services,db=durable,clock=Date.now){
   }))
   return {items}
  }
- return {review,authorize,submit,status,recover,cancel:(id:string)=>advance(id,['review','signing'],{state:'cancelled'})}
+ async function receipt(id:string){
+  const row=await load(id)
+  return 'fills' in row.status?tradeReceipt(row.input,unpack(row),row.status):undefined
+ }
+ return {review,authorize,submit,status,recover,receipt,cancel:(id:string)=>advance(id,['review','signing'],{state:'cancelled'})}
 }
 
 // Build only after the setup handler re-verifies the linked Circle signer and deployed deposit wallet.

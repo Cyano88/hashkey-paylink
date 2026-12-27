@@ -53,3 +53,9 @@ Test first-time approval, returning accounts, refusal and close-only accounts, s
 - [Position ledgers](https://docs.polymarket.com/concepts/positions-tokens)
 - [Geographic restrictions](https://docs.polymarket.com/api-reference/geoblock)
 - [Order response errors](https://docs.polymarket.com/resources/error-codes)
+
+## Confirmed trade history
+
+- Store one receipt per order hash in the same transaction that removes the pending ID. Only confirmed fills contribute to quantity and gross value. Show order time and all transaction IDs. Do not infer paid fees or net proceeds from the quoted price.
+- Main Activity and Portfolio share the latest 100 journal receipts. Suppress matching public rows only when the entire transaction, condition, asset, outcome, side and share quantity reconcile. A partial API page or ambiguous provider match can still leave separate rows.
+- Push uses the existing delivery claim and order ID with ten-minute expiry from order creation. Test concurrent workers, PostgreSQL writes, actual APNs and Firebase, net balance and receipt navigation on the Pixel before launch. Chrome tests use simulated order and permission responses.

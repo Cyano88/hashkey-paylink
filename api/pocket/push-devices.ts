@@ -63,7 +63,7 @@ export async function unregisterAllPocketPushDevices(ownerId: string) {
       if (device.ownerId === ownerId) delete store.devices[token]
     }
     for (const deliveryKey of Object.keys(store.delivered)) {
-      if (deliveryKey.startsWith(ownerId + ':') && !bankEvent(deliveryKey.slice(ownerId.length+1)) && !baseSendEvent(deliveryKey.slice(ownerId.length+1))) delete store.delivered[deliveryKey]
+      if (deliveryKey.startsWith(ownerId + ':') && !timeBoundPayment(deliveryKey.slice(ownerId.length+1)) && !baseSendEvent(deliveryKey.slice(ownerId.length+1))) delete store.delivered[deliveryKey]
     }
     for(const key of Object.keys(store.bankClaims))if(key.startsWith(ownerId+':')&&!baseSendEvent(key.slice(ownerId.length+1)))delete store.bankClaims[key]
     return store
@@ -169,7 +169,7 @@ async function sendApplePush(
       'apns-topic': credentials.topic,
       'apns-push-type': 'alert',
       'apns-priority': '10',
-      ...(input.path.startsWith('/activity')?{'apns-expiration':String(Math.floor((bankEvent(eventId)?(input.occurredAt??0):Date.now())/1000)+600)}:{}),
+      ...(input.path.startsWith('/activity')?{'apns-expiration':String(Math.floor((timeBoundPayment(eventId)?(input.occurredAt??0):Date.now())/1000)+600)}:{}),
       'content-type': 'application/json',
     })
     let status = 0
@@ -206,16 +206,16 @@ export async function deliveredPocketPushEvents(ownerId:string,eventIds:string[]
 type PushInput={ category?: PocketNoticeCategory; title: string; body: string; path: string; tag?: string; occurredAt?: number }
 const activePaymentPushes=new Map<string,Promise<boolean>>()
 const baseSendEvent=(id:string)=>id.startsWith('pocket-payment:wallet-withdrawal:base:')
-const bankEvent=(id:string)=>id.startsWith('pocket-payment:bank-withdraw:')
-const bankWindow=600_000
-function bankSeconds(input:PushInput){
-  return Math.floor(((input.occurredAt??0)+bankWindow-Date.now())/1000)
+const timeBoundPayment=(id:string)=>id.startsWith('pocket-payment:bank-withdraw:')||/^polymarket:order:0x[a-f0-9]{64}$/.test(id)
+const paymentWindow=600_000
+function paymentSeconds(input:PushInput){
+  return Math.floor(((input.occurredAt??0)+paymentWindow-Date.now())/1000)
 }
 export async function sendPocketPush(ownerId:string,eventId:string,input:PushInput){
   const cash=/^pocket-payment:(gateway|cash-send):/.test(eventId)
-  const bank=bankEvent(eventId)
-  if(!cash&&!bank)return deliverPocketPush(ownerId,eventId,input,false)
-  if(bank&&(!input.occurredAt||!Number.isSafeInteger(input.occurredAt)||bankSeconds(input)<1||input.occurredAt>Date.now()))return false
+  const timeBound=timeBoundPayment(eventId)
+  if(!cash&&!timeBound)return deliverPocketPush(ownerId,eventId,input,false)
+  if(timeBound&&(!input.occurredAt||!Number.isSafeInteger(input.occurredAt)||paymentSeconds(input)<1||input.occurredAt>Date.now()))return false
   if(!input.occurredAt||!Number.isFinite(input.occurredAt)||input.occurredAt<Date.now()-86400000)return false
   const key=ownerId+':'+eventId
   const existing=activePaymentPushes.get(key)
@@ -234,9 +234,9 @@ async function deliverPocketPush(ownerId:string,eventId:string,input:PushInput,c
   const activityAlert = !isPocketInboxNotice(input) && input.path.startsWith('/activity')
   const deliveryKey = ownerId + ':' + eventId
   if (snapshot.delivered[deliveryKey]) return true
-  const bank=bankEvent(eventId)
+  const timeBound=timeBoundPayment(eventId)
   // The verified send callback and normal scan can race, including across deploys.
-  const coordinated=bank||baseSendEvent(eventId)
+  const coordinated=timeBound||baseSendEvent(eventId)
   let claim=0
   if(coordinated){
     // Coordinate the settlement callback and retry workers across service instances.
@@ -254,12 +254,12 @@ async function deliverPocketPush(ownerId:string,eventId:string,input:PushInput,c
     if(!claim)return Boolean(snapshot.delivered[deliveryKey])
   }
   const devices = Object.values(snapshot.devices).filter(device => device.ownerId === ownerId).slice(0, 500)
-  if (!devices.length&&!bank) return false
+  if (!devices.length&&!timeBound) return false
   const trackDevices=cash||eventId.startsWith('cash-gift:')
-  const accessToken = serviceAccount && (!bank||devices.some(d=>d.platform==='android')) ? await firebaseAccessToken(serviceAccount).catch(error=>{if(!trackDevices)throw error;return ''}) : ''
+  const accessToken = serviceAccount && (!timeBound||devices.some(d=>d.platform==='android')) ? await firebaseAccessToken(serviceAccount).catch(error=>{if(!trackDevices)throw error;return ''}) : ''
   const send=async (device:PocketPushDevice) => {
-    const ttl=bank?bankSeconds(input):600
-    if((bank&&ttl<1)||(coordinated&&Date.now()>=claim))return {token:device.token,ok:false,body:''}
+    const ttl=timeBound?paymentSeconds(input):600
+    if((timeBound&&ttl<1)||(coordinated&&Date.now()>=claim))return {token:device.token,ok:false,body:''}
     if (device.platform === 'ios') {
       if (!appleCredentials) return { token: device.token, ok: false, body: 'Apple push is not configured.' }
       const result = await sendApplePushWithEnvironmentFallback(appleCredentials, device.token, eventId, input)

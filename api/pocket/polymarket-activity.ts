@@ -1,3 +1,4 @@
+import {tradeKey,tradeRow,tradeNotice,rowTrade,type MarketTrade} from './polymarket-trade-receipt.js'
 import {readDurableJson} from '../render-durable-store.js'
 import type {PocketActivityRow} from '../../src/pocket/lib/pocketSchemas.js'
 
@@ -36,8 +37,10 @@ export function marketEvents(funding?:Journal,withdrawal?:Journal){
  return {rows,hashes,pending}
 }
 export async function readMarketEvents(owner:string){
- const [fund,withdraw]=await Promise.all([readDurableJson<Journal>('pocket:polymarket:funding:'+owner),readDurableJson<Journal>('pocket:polymarket:withdraw:v1:'+owner)])
- return marketEvents(fund,withdraw)
+ const [fund,withdraw,trades]=await Promise.all([readDurableJson<Journal>('pocket:polymarket:funding:'+owner),readDurableJson<Journal>('pocket:polymarket:withdraw:v1:'+owner),readDurableJson<MarketTrade[]>(tradeKey(owner))])
+ const result=marketEvents(fund,withdraw)
+ result.rows.push(...(trades??[]).map(tradeRow))
+ return result
 }
 type Events=ReturnType<typeof marketEvents>
 function walletRow(row:PocketActivityRow){
@@ -45,9 +48,12 @@ function walletRow(row:PocketActivityRow){
 }
 export function mergeMarketEvents(rows:PocketActivityRow[],events:Events){
  if(!events.rows.length)return rows
- return [...events.rows,...rows.filter(row=>!walletRow(row)||!events.hashes.has(row.txHash?.toLowerCase()))].sort((a,b)=>b.ts-a.ts)
+ const ids=new Set(events.rows.map(row=>row.eventId))
+ return [...events.rows,...rows.filter(row=>!ids.has(row.eventId)&&(!walletRow(row)||!events.hashes.has(row.txHash?.toLowerCase())))].sort((a,b)=>b.ts-a.ts)
 }
 export function marketNotice(row:PocketActivityRow){
+ const trade=rowTrade(row)
+ if(trade)return tradeNotice(trade)
  const transfer=(row as PocketActivityRow&{marketTransfer?:{creditedUnits:string;direction:string}}).marketTransfer
  if(!transfer||!units(transfer.creditedUnits))return
  const fund=transfer.direction==='fund',[whole,fraction='']=decimal(transfer.creditedUnits).split('.')

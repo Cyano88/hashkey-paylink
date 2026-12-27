@@ -53,3 +53,12 @@ test('worker sends one receipt-linked notice per completed transfer and no raw U
   assert.equal(p.path,'/activity?receipt='+encodeURIComponent(p.id))
  }
 })
+
+test('stale trade pushes are dropped before delivery',async()=>{
+ const {sendPocketPush}=await import('../api/pocket/push-devices.ts')
+ const id='polymarket:order:'+hash(8)
+ const push={title:'Position sold',body:'Fixture',path:'/activity'}
+ for(const occurredAt of [undefined,Date.now()-601000,Date.now()+120000]){
+  assert.equal(await sendPocketPush('fixture',id,{...push,occurredAt}),false)
+ }
+})

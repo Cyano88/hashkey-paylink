@@ -1,7 +1,8 @@
 import type {Request,Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {marketIdentity} from './polymarket-cash.js'
-import {recentMarketActivity} from './polymarket-history.js'
+import {rowTrade} from './polymarket-trade-receipt.js'
+import {excludePostedTrades,recentMarketActivity} from './polymarket-history.js'
 import {marketView} from './polymarket-board.js'
 
 export default async function polymarketMarkets(req:Request,res:Response){
@@ -18,7 +19,8 @@ export default async function polymarketMarkets(req:Request,res:Response){
       const wallet=await marketIdentity.deriveMarketWallet(await marketIdentity.marketOwner(owner.userId))
       const [{rows},trades]=await Promise.all([readMarketEvents(owner.userId),recentMarketActivity(wallet).catch(()=>null)])
       const items=rows.filter(row=>[row.payer,row.recipient].some(a=>a?.toLowerCase()===wallet.toLowerCase()))
-      return res.json({provider:'polymarket',items:items.sort((a,b)=>b.ts-a.ts),trades})
+      const posted=items.flatMap(r=>rowTrade(r)??[])
+      return res.json({provider:'polymarket',items:items.sort((a,b)=>b.ts-a.ts),trades:trades&&excludePostedTrades(trades,posted)})
     }
     return res.json(await marketView(req.query))
   }catch(e){
