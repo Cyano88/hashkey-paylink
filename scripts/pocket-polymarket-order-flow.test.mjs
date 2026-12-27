@@ -19,7 +19,7 @@ async function review(side,changes={},at=now,levels={}){
 }
 import {marketOrders} from '../api/pocket/polymarket-order-flow.ts'
 const account={id:'alice',walletId:'abc',address:wallet.address,deposit}
-async function fixture(side='BUY'){
+async function fixture(side='BUY',tolerance){
  const rows=new Map(),posts=[]
  const input={ticker,side,outcome:'Up',...(side==='BUY'?{spend:'10000000'}:{shares:'10000000'})}
  const db={pending:async scope=>[...rows].filter(([k,row])=>k.startsWith('pocket:pm-order:1:'+scope+':')&&row.status.state==='checking').map(([k])=>k.split(':').pop()),read:async k=>structuredClone(rows.get(k)),update:async(k,f)=>{
@@ -35,7 +35,7 @@ async function fixture(side='BUY'){
   post:async body=>{posts.push(body);throw Error('response lost')},
   order:async()=>null,trades:async()=>null}
  const open=(w=account)=>marketOrders(w,services,db,()=>state.time)
- const api=open(),{id}=await api.review(input)
+ const api=open(),{id,depth}=await api.review(input,tolerance)
  async function sign(){
   const {domain,types:{Order,TypedDataSign},message}=await api.authorize(id,'valid')
   return wallet.signTypedData(domain,{Order,TypedDataSign},message)
@@ -45,7 +45,7 @@ async function fixture(side='BUY'){
  const order={...common,id:env.orderHash,order_type:'FOK',status:'MATCHED',size_matched:side==='BUY'?'19.2307':'10'}
  const fill={...common,taker_order_id:order.id,id:'first',price:side==='BUY'?'0.52':'0.51',size:order.size_matched,
   trader_side:'TAKER',status:'CONFIRMED',transaction_hash:'0x'+'a'.repeat(64)}
- return {api,id,open,state,services,sign,posts,rows,order,fill}
+ return {depth,api,id,open,state,services,sign,posts,rows,order,fill}
 }
 for(const side of ['BUY','SELL']){
  test(side+' double submission, lost response, restart, matching confirmed fill',async()=>{
@@ -168,4 +168,32 @@ test('delayed finality survives restart without another exchange fetch or an ear
  assert.equal(receipt.net,'5.09')
  assert.equal(receipt.fee,'0.01')
  assert.equal(tradeRow(receipt).amount,'5.09')
+})
+
+for(const side of ['BUY','SELL']){
+ test(side+' only the opted-in review accepts one adverse tick within 2 percent',async()=>{
+  for(const move of [1,2]){
+   const {api,id,sign,posts,services,depth}=await fixture(side,200)
+   const buy=side==='BUY'
+   assert.equal(depth.limit,buy?'530000':'500000')
+   assert.equal(depth.minimumReceived,buy?'18867900':'4875000')
+   const sig=await sign()
+   services.review=()=>review(side,{},now,buy?{asks:[{price:move===1?'0.53':'0.54',size:'50'}]}:{bids:[{price:move===1?'0.50':'0.49',size:'50'}]})
+   const result=await api.submit(id,sig)
+   assert.equal(result.state,move===1?'checking':'expired')
+   assert.equal(posts.length,move===1?1:0)
+  }
+ })
+}
+test('price bounds respect size, rounding, tick and legacy limits',async()=>{
+ const {boundedDepth}=await import('../api/pocket/polymarket-order-flow.ts')
+ const d=(await review('BUY',{spend:'2600000'})).depth
+ assert.equal(boundedDepth(d).limit,'520000')
+ assert.equal((await fixture('BUY')).depth.limit,'520000')
+ for(const p of ['0.45','0.50','0.52','0.99']){
+  const {depth}=await review('BUY',{},now,{bids:[],asks:[{price:p,size:'100'}]})
+  const limit=boundedDepth(depth)
+  assert.ok(BigInt(limit.limit)<1000000n)
+  assert.ok(BigInt(limit.makerAmount)*100000000n<=BigInt(limit.takerAmount)*BigInt(depth.limit)*102n)
+ }
 })

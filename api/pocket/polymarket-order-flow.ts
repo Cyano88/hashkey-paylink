@@ -9,9 +9,36 @@ import {reconcileOrder,type Result} from './polymarket-order-reconciliation.js'
 
 type Envelope=ReturnType<typeof orderEnvelope>
 type Review=Parameters<typeof orderEnvelope>[0]
+// Only newer reviews disclose the signed output floor. Older apps retain exact limits.
+export function boundedDepth(d:Review['depth']){
+ const scale=1000000n,price=BigInt(d.limit),maker=BigInt(d.makerAmount!)
+ const buy=d.side==='BUY',step=BigInt(d.bookStep),meta=BigInt(d.metaStep)
+ requireOrder(step>=100n&&meta>=100n&&price>0n&&price<scale)
+ const precision=(tick:bigint)=>tick===100000n?1000n:tick===10000n?100n:tick===5000n||tick===1000n?10n:1n
+ const increment=precision(step>meta?step:meta)
+ const delta=price*2n/100n
+ let limit=price,output=BigInt(d.takerAmount!)
+ for(let move=step;move<=delta;move+=step){
+  const p=buy?price+move:price-move
+  if(p<=0n||p>=scale||p%meta)continue
+  if(buy){
+   const qty=maker*scale/p/increment*increment
+   // Rounding must not breach the relative cap or the venue share minimum.
+   if(qty<BigInt(d.minimumUnits!)||maker*scale*100n>qty*price*102n||maker*scale>=qty*(p+100n))continue
+   output=qty
+  }else{
+   if(maker*p%scale)continue
+   output=maker*p/scale
+  }
+  limit=p
+ }
+ const fee=buy?0n:(maker*BigInt(d.rate)*limit*(scale-limit)+scale**3n-1n)/scale**3n
+ requireOrder(output>fee)
+ return {...d,quotedLimit:d.limit,limit:String(limit),shares:buy?String(output):d.shares,takerAmount:String(output),minimumReceived:String(output-fee)}
+}
 type Account={id:string;walletId:string;address:Address;deposit:Address}
 type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired'}
-type Row={matched?:Extract<Result,{fills:unknown}>;attempt?:string;input:CheckOrder;packed:string;status:Status}
+type Row={bounded?:boolean;matched?:Extract<Result,{fills:unknown}>;attempt?:string;input:CheckOrder;packed:string;status:Status}
 type Journal={pending:(scope:string)=>Promise<string[]>;read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
 const queue=(scope:string)=>'pocket:pm-pending:1:'+scope
 const durable=(owner:string):Journal=>({
@@ -66,18 +93,19 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
    return from.includes(row.status.state)?{...row,status,matched:undefined}:row
   })).status
  }
- async function review(input:CheckOrder){
+ async function review(input:CheckOrder,toleranceBps?:200){
   requireOrder(validCheck(input)&&(input.side==='SELL'||!!input.spend))
   requireOrder(await s.eligible(input.side)===true)
   const checked=await s.review(input)
   if(checked.reason==='approval')return {state:'permissionRequired' as const,side:input.side}
-  const env=orderEnvelope(checked,w.address,w.deposit,clock())
+  const depth=toleranceBps===200&&checked.reason==='checked'?boundedDepth(checked.depth):checked.depth
+  const env=orderEnvelope({...checked,depth},w.address,w.deposit,clock())
   const c=env.typed.message.contents
   requireOrder(checked.depth.side===input.side&&String(c.makerAmount)===(input.spend??input.shares))
   const packed=JSON.stringify(env,(_,v)=>typeof v==='bigint'?{$units:String(v)}:v)
   const id=randomUUID()
-  await db.update(key(id),old=>{requireOrder(!old);return {input,packed,status:{state:'review'}}})
-  return {state:'review' as const,id,depth:checked.depth,expires:env.expires}
+  await db.update(key(id),old=>{requireOrder(!old);return {input,packed,bounded:toleranceBps===200,status:{state:'review'}}})
+  return {state:'review' as const,id,depth,expires:env.expires}
  }
  async function authorize(id:string,token:string){
   const row=await load(id),env=unpack(row)
@@ -95,8 +123,15 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   const env=unpack(row)
   if(clock()>=env.expires)return advance(id,['signing'],{state:'expired'})
   requireOrder(await s.eligible(row.input.side)===true)
-  const fresh=await s.review(row.input)
-  const body=await signedOrder(env,signature,fresh,w.address,w.deposit,clock())
+  let fresh:Review,body:Awaited<ReturnType<typeof signedOrder>>
+  try{
+   fresh=await s.review(row.input)
+   body=await signedOrder(env,signature,fresh,w.address,w.deposit,clock())
+  }catch(error){
+   // No exchange request was made. Never clear a concurrently claimed submission.
+   if(row.bounded)return advance(id,['signing'],{state:'expired'})
+   throw error
+  }
   const deadline=Math.min(env.expires,fresh.depth.expires)
   // Exactly one transaction can consume the signing state. Never retry a POST after this point.
   const attempt=randomUUID()

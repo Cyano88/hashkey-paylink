@@ -117,7 +117,7 @@ export async function checkDepth(input:CheckOrder,read=fetch,resolve=resolveOutc
   // Upper bound in pUSD even if the matching price improves. No builder fee.
   const reserve=(spend*rate+scale-1n)/scale
   return {asset,condition,closesAt,rate:String(rate),bookStep:String(bookStep),metaStep:String(metaStep),side:input.side,shares:String(floorShares),limit:String(limit),
-   makerAmount:input.spend,takerAmount:String(floorShares),expectedShares:String(expected),
+   minimumUnits:String(minimumUnits),makerAmount:input.spend,takerAmount:String(floorShares),expectedShares:String(expected),
    estimatedFee:String(fee),estimatedValue:String(spend+fee),required:String(spend+reserve),
    expires:Math.min(at+5000,closesAt*1000)}
  }
