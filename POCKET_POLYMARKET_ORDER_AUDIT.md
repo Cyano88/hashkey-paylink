@@ -8,7 +8,9 @@
 
 - Public read pass over 17 active rounds, both outcomes, both sides, 100 shares per check. After the tick compatibility fix, 33 buy and 33 sell depth checks succeeded. One buy and one sell lacked depth. These are point-in-time reads, not transactions or predictions of fill success.
 - One live BTC 15-minute book returned a 0.01 tick while the market and dedicated tick endpoint returned 0.001. Require prices valid under both schedules. Do not silently round a user's limit.
-- The current backend accepts only a share quantity in six-decimal base units for orderCheck. The app enters pUSD on Buy. The conversion from a maximum spend to a bounded share order is still required. Do not interpret pUSD as shares.
+- The server review now accepts a buy principal in pUSD or a sale quantity in shares. Each input uses six-decimal base units and two-decimal entry increments. Buy principal excludes fees. The review reserves the full fee rate as an upper bound. Show the actual estimated fee separately from the maximum debit. Never convert a gross spending cap into principal without reserving fees.
+- Read-only second pass using 10 pUSD buys and 10-share sells. Across 17 markets, 33 buy and 33 sell checks passed. One buy and one sell lacked depth. No exchange orders were submitted.
+- The isolated signing adapter round-tripped both sides through JSON, viem and ethers with disposable test wallets. Its 90-second local deadline ends earlier if the market closes. This is a Pocket guard only. The signed order is not time-limited on chain by a local deadline. Never log or return a wrapped signature to the device. Recheck the original intent and price immediately before submission.
 - The active Pixel uses World. PocketBitcoinPrediction disables PM order entry and PocketPredictionsPage rejects legacy quotes for PM tickers. The Solana order handler cannot sign a Polygon order.
 - The market account's earlier read returned 0.10 pUSD and required approval. That snapshot does not prove permission to sell any outcome.
 
@@ -17,11 +19,11 @@
 | Stage | Buy | Sell | Verification |
 |---|---|---|---|
 | Market identity | Resolve exact Up or Down position ID | Same condition and held position ID | Public reads and fixtures. Never use the opposing token or next round. |
-| Price and depth | Walk asks from lowest price | Walk bids from highest price | Tested for a fixed share size. Validate again before sign. Cap fee-inclusive spend and floor net proceeds. |
+| Price and depth | Walk asks from lowest price | Walk bids from highest price | Tested with both share and pUSD inputs. Validate again before sign. Cap fee-inclusive spend and floor net proceeds. |
 | Funds | pUSD less open buy commitments | Matching conditional V2 shares less open sell commitments | Server-side signed GETs tested with fixture credentials. No client-supplied wallet or spender. |
 | Permissions | Exchange allowance on pUSD | PositionManager approval for the V2 exchange | Read checks only. Approval creation, confirmation and refreshed exchange allowance remain unverified. |
 | Location | Verify end-user access before order entry | Respect venue policy for closing positions | Missing on the new execution path. Never infer eligibility from the backend IP alone or from closed-only status. |
-| Signing | Exact spend, limit, expiry and outcome | Exact shares, price floor, expiry and outcome | Deposit-wallet signature type 3 and correct exchange domain required. Circle sign-in proof and bridge signatures are not trade approvals. |
+| Signing | Exact spend, limit, expiry and outcome | Exact shares, price floor, expiry and outcome | Type 3 and V2 exchange domain v3 verified offline. Live Circle challenge and trading authorization still pending. Circle sign-in proof and bridge signatures are not trade approvals. |
 | Submission | One immutable request per user intent | Same | Missing. Journal before submission. Recheck quote after PIN and Circle delays. A lost response requires lookup before retry. |
 | Fills | Deduct actual spend and credit matched shares | Deduct filled shares and credit actual net pUSD | Missing. Separate rejected, delayed, partial, matched, failed settlement and final credit. Never show success from HTTP 200, approval or balance movement alone. |
 | Portfolio | Open position, basis, P&L | Remaining shares and realized P&L | Read-only positions wired. No active per-position sell action. No verified new fill or partial exit. |
