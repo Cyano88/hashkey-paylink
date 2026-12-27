@@ -91,7 +91,7 @@ test('Trading snapshot uses only signed GETs for deposit collateral and close-on
  assert.equal(await f.run(),'saved')
  assert.deepEqual(await read({...f.owner,id:'bob'}),{state:'setup'})
  assert.equal(calls.length,0)
- assert.deepEqual(await read(),{state:'checked',protocol:'v2',closedOnly:true,balanceUnits:'2500000',approvedUnits:'1000000'})
+ assert.deepEqual(await read(),{state:'checked',protocol:'v2',closedOnly:true,balanceUnits:'2500000',approvedUnits:'0'})
  assert.equal(calls.length,2)
  assert.equal((await read(f.owner,'v1')).approvedUnits,'0')
  await assert.rejects(read(f.owner,'__proto__'))
@@ -135,6 +135,11 @@ test('BUY and SELL account reads keep secrets server-only and query the correct 
  assert.equal((await read()).reason,'closeOnly')
  closed=false
  assert.equal((await read()).reason,'insufficient')
+ balance='5000000'
+ approval=balance
+ assert.equal((await read()).reason,'approval')
+ approval=String(2n**256n-1n)
+ assert.equal((await read()).reason,'checked')
  expires=0
  await assert.rejects(read(),/expired/)
 })

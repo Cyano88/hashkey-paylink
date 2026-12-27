@@ -48,7 +48,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       if(!validCommand(req.body.marketOrder))return res.sendStatus(400)
       if(!d.orderPolicy)return res.sendStatus(403)
       const command=req.body.marketOrder.action
-      if(command==='authorize'&&!req.headers['x-pocket-payment-approval'])return res.sendStatus(403)
+      if((command==='authorize'||command==='permission')&&!req.headers['x-pocket-payment-approval'])return res.sendStatus(403)
       const {permitBridgeRequest}=await import('./polymarket-transfer.js')
       if(!permitBridgeRequest('pm-order:'+command+':'+id))return res.sendStatus(429)
     }else if(snapshot){
@@ -83,11 +83,22 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
         const {tradingSnapshot}=await import('./polymarket-credentials.js')
         const account={id,walletId:plan.walletId,address:plan.address}
         if(trade){
-          const {dispatchOrder}=await import('./polymarket-order-request.js')
+          const {dispatchOrder,validCommand}=await import('./polymarket-order-request.js')
+          const command:unknown=req.body.marketOrder
+          requireMatch(validCommand(command))
+          const proof=String(req.headers['x-pocket-payment-approval']??'')
+          const eligible=(side:'BUY'|'SELL')=>d.orderPolicy!(req,id,side)
+          if(command.action==='permission'||command.action==='permissionSubmit'||command.action==='permissionStatus'){
+            const {permissions}=await import('./polymarket-permission.js')
+            const service=permissions({...account,deposit:deposit.address},{eligible,approve:d.approve})
+            const result=command.action==='permission'?await service.prepare(command.input,proof):
+              command.action==='permissionSubmit'?await service.submit(command.id,command.signature):await service.status(command.id)
+            return res.json({ok:true,result})
+          }
           const {verifiedMarketOrders}=await import('./polymarket-order-flow.js')
           const factory=d.orders??verifiedMarketOrders
-          const api=await factory({...account,deposit:deposit.address},side=>d.orderPolicy!(req,id,side),d.approve)
-          const result=await dispatchOrder(api,req.body.marketOrder,String(req.headers['x-pocket-payment-approval']??''))
+          const api=await factory({...account,deposit:deposit.address},eligible,d.approve)
+          const result=await dispatchOrder(api,command,proof)
           return res.json({ok:true,result})
         }
         const read=d.snapshot??tradingSnapshot

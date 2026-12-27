@@ -48,13 +48,14 @@ export function marketOrders(w:Account,s:Services,db=durable,clock=Date.now){
   requireOrder(validCheck(input)&&(input.side==='SELL'||!!input.spend))
   requireOrder(await s.eligible(input.side)===true)
   const checked=await s.review(input)
+  if(checked.reason==='approval')return {state:'permissionRequired' as const,side:input.side}
   const env=orderEnvelope(checked,w.address,w.deposit,clock())
   const c=env.typed.message.contents
   requireOrder(checked.depth.side===input.side&&String(c.makerAmount)===(input.spend??input.shares))
   const packed=JSON.stringify(env,(_,v)=>typeof v==='bigint'?{$units:String(v)}:v)
   const id=randomUUID()
   await db.update(key(id),old=>{requireOrder(!old);return {input,packed,status:{state:'review'}}})
-  return {id,depth:checked.depth,expires:env.expires}
+  return {state:'review' as const,id,depth:checked.depth,expires:env.expires}
  }
  async function authorize(id:string,token:string){
   const row=await load(id),env=unpack(row)
@@ -115,7 +116,7 @@ export async function verifiedMarketOrders(w:Account,eligible:Services['eligible
   ...transport,eligible,approve,
   async review(input){
    const result=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input})
-   requireOrder(result.state==='review'&&result.reason==='checked')
+   requireOrder(result.state==='review'&&(result.reason==='checked'||result.reason==='approval'))
    return result
   }
  })

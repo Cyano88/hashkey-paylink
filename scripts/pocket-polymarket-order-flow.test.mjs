@@ -101,3 +101,11 @@ test('duplicate fills and repeated cursors cannot settle, mixed final outcomes s
  assert.equal(result.state,'partial')
  assert.equal(result.fills.length,1)
 })
+
+test('missing permissions do not create a signable order',async()=>{
+ const {api,services,rows}=await fixture('BUY')
+ services.review=async()=>({...await review('BUY'),reason:'approval'})
+ const before=rows.size
+ assert.deepEqual(await api.review({ticker,outcome:'Up',side:'BUY',spend:'10000000'}),{state:'permissionRequired',side:'BUY'})
+ assert.equal(rows.size,before)
+})

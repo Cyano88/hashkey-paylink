@@ -1,5 +1,5 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto'
-import {createWalletClient,getAddress,http,recoverTypedDataAddress,type Address} from 'viem'
+import {createWalletClient,getAddress,http,maxUint256,recoverTypedDataAddress,type Address} from 'viem'
 import {polygon} from 'viem/chains'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 
@@ -51,7 +51,7 @@ async function proofHeaders(address:Address,proof:unknown){
 }
 
 // Read-only collateral snapshot. Neither the caller nor the handset selects a spender or URL.
-const exchanges={
+export const exchanges={
  v2:'0xe3333700ca9d93003f00f0f71f8515005f6c00aa',
  v1:'0xe111180000d2663c0091e4f400237545b87b996b',
  v1Negative:'0xe2222d279d744050d28e00520010520000310f59'
@@ -95,12 +95,14 @@ export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request
  if(depth){
   if(Date.now()>=depth.expires)throw Error('Price expired')
   const required=BigInt(depth.required)
+  // Exchange V3 requires full pUSD approval even when a partial allowance covers this buy.
+  const missing=depth.side==='BUY'?allowance!==maxUint256:allowance<required+reserved
   const reason=restrictions.closed_only&&depth.side==='BUY'?'closeOnly':balance<required?'insufficient':
-    balance<required+reserved?'reserved':allowance<required+reserved?'approval':'checked'
+    balance<required+reserved?'reserved':missing?'approval':'checked'
   return {state:'review' as const,reason,depth,reservedUnits:String(reserved)}
  }
  // This is not spendable balance. Open orders and fees must be checked at review.
- return {state:'checked' as const,protocol,balanceUnits:balance.toString(),approvedUnits:(allowance<balance?allowance:balance).toString(),closedOnly:restrictions.closed_only}
+ return {state:'checked' as const,protocol,balanceUnits:balance.toString(),approvedUnits:allowance===maxUint256?balance.toString():'0',closedOnly:restrictions.closed_only}
 }
 
 // No arbitrary paths or headers. The only write to the exchange is first-time key creation.

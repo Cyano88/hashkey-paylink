@@ -77,6 +77,9 @@ const deps={
  lookup:(id:string)=>json(relay+'/transaction?id='+encodeURIComponent(id)),
  splitReceipt,page:bridgePage,receipt:confirmedReceipt,linked:reconcileSource
 }
+// Internal transport shared with fixed-scope trading approvals.
+export const depositRelay={nonce:deps.nonce,prepare:deps.prepare,lookup:deps.lookup,factory}
+
 function route(j:Job):FundingRoute{
  check(j.target)
  return {reverse:true,wallet:j.market,market:j.base,target:j.target,amount:j.amount}
