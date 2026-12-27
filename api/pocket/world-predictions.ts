@@ -7,12 +7,7 @@ const orderApi = 'https://quote-api.world.xyz'
 const dflowOrderApi = 'https://quote-api.dflow.net'
 export const settlementMint = 'CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH'
 const usdcMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
-const spotPairs:Record<string,string>={BTC:'XBTUSD',ETH:'ETHUSD',SOL:'SOLUSD',XRP:'XRPUSD',HYPE:'HYPEUSD',ZEC:'ZECUSD'}
-type SpotPoint={time:number;price:number}
-type SpotSeries={status:'live'|'delayed'|'unavailable'|'sources-disagree';last:SpotPoint|null;points:SpotPoint[]}
-const spotCache=new Map<string,{until:number;value:SpotSeries}>()
-const spotPending=new Map<string,Promise<SpotSeries>>()
-
+export {worldSpotSeries} from './prediction-spot.js'
 
 async function readWorld(url: URL,timeout=12000) {
   const key = process.env.WORLD_API_KEY
@@ -135,78 +130,6 @@ export async function bitcoinProbabilityHistory(market: Awaited<ReturnType<typeo
     Number.isInteger(p.ts) && p.ts >= start && p.ts <= end &&
     Number.isFinite(p.percentage) && p.percentage >= 0 && p.percentage <= 1
   ).sort((a:{ts:number}, b:{ts:number})=>a.ts-b.ts)
-}
-
-async function krakenSpotSeries(asset:string,open:number,close:number):Promise<SpotSeries|null>{
-  const pair=spotPairs[asset]
-  if(!pair)return null
-  const base='https://api.kraken.com/0/public/'
-  const [tradesResponse,candlesResponse]=await Promise.all([
-    fetch(base+'Trades?'+new URLSearchParams({pair}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
-    fetch(base+'OHLC?'+new URLSearchParams({pair,interval:'1',since:String(Math.floor(Math.max(0,open-60)/60)*60)}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
-  ])
-  if(!tradesResponse.ok||!candlesResponse.ok)throw Error('Spot price source unavailable.')
-  const [tradesBody,candlesBody]=await Promise.all([tradesResponse.json(),candlesResponse.json()])
-  if(tradesBody.error?.length||candlesBody.error?.length)throw Error('Spot price source unavailable.')
-  const tradeRow=Object.entries(tradesBody.result||{}).find(([key])=>key!=='last')?.[1]
-  const latest=Array.isArray(tradeRow)?tradeRow.reduce((best:any,row:any)=>Array.isArray(row)&&Number(row[2])>Number(best?.[2])?row:best,null):null
-  const tick=Array.isArray(latest)?{time:Number(latest[2]),price:Number(latest[0])}:null
-  const candleRow=Object.entries(candlesBody.result||{}).find(([key])=>key!=='last')?.[1]
-  const now=Date.now()/1000
-  const points=Array.isArray(candleRow)?candleRow.flatMap((row:any)=>{
-    if(!Array.isArray(row)||row.length<5)return []
-    const time=Number(row[0])+59,price=Number(row[4])
-    return Number.isFinite(time)&&time>=Math.max(0,open-60)&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
-  }):[]
-  return {status:tick&&tick.time<=now+5&&now-tick.time<=20?'live':tick&&now-tick.time<=90?'delayed':'unavailable',last:tick&&Number.isFinite(tick.time)&&Number.isFinite(tick.price)&&tick.price>0?tick:null,points:points.sort((a,b)=>a.time-b.time)}
-}
-
-async function coinbaseSpotSeries(asset:string,open:number,close:number):Promise<SpotSeries|null>{
-  const product='https://api.exchange.coinbase.com/products/'+encodeURIComponent(asset+'-USD')
-  const [tickerResponse,candlesResponse]=await Promise.all([
-    fetch(product+'/ticker',{signal:AbortSignal.timeout(4500),cache:'no-store'}),
-    fetch(product+'/candles?'+new URLSearchParams({granularity:'60',start:new Date(Math.max(0,open-60)*1000).toISOString(),end:new Date(Math.min(Date.now()/1000,close)*1000).toISOString()}),{signal:AbortSignal.timeout(4500),cache:'no-store'}),
-  ])
-  if(!tickerResponse.ok)throw Error('Spot price source unavailable.')
-  const [ticker,candles]=await Promise.all([tickerResponse.json(),candlesResponse.ok?candlesResponse.json():Promise.resolve([])])
-  const tick={time:Date.parse(ticker.time)/1000,price:Number(ticker.price)}
-  const now=Date.now()/1000
-  const points=Array.isArray(candles)?candles.flatMap((row:any)=>{
-    if(!Array.isArray(row)||row.length<5)return []
-    const time=Number(row[0])+59,price=Number(row[4])
-    return Number.isFinite(time)&&time>=Math.max(0,open-60)&&time<close&&time<=now&&Number.isFinite(price)&&price>0?[{time,price}]:[]
-  }):[]
-  return {status:Number.isFinite(tick.time)&&tick.time<=now+5&&now-tick.time<=20?'live':Number.isFinite(tick.time)&&now-tick.time<=90?'delayed':'unavailable',last:Number.isFinite(tick.time)&&Number.isFinite(tick.price)&&tick.price>0?tick:null,points:points.sort((a,b)=>a.time-b.time)}
-}
-
-/** Spot display is indicative only. Use two independent feeds when both are fresh;
- * never present an old quote as current or silently fall back to an unrelated price. */
-export async function worldSpotSeries(asset:string,open:number,close:number):Promise<SpotSeries>{
-  if(!spotPairs[asset]||!Number.isSafeInteger(open)||!Number.isSafeInteger(close)||close<=open||close-open>60*60)throw Object.assign(Error('Invalid spot-price request.'),{status:400})
-  const cacheKey=asset+':'+open+':'+close,cached=spotCache.get(cacheKey)
-  if(cached&&Date.now()<cached.until)return cached.value
-  const pending=spotPending.get(cacheKey)
-  if(pending)return pending
-  const task=(async()=>{
-    const results=await Promise.allSettled([krakenSpotSeries(asset,open,close),coinbaseSpotSeries(asset,open,close)])
-    const feeds=results.flatMap(result=>result.status==='fulfilled'&&result.value?[result.value]:[])
-    const fresh=feeds.filter(feed=>feed.status==='live'&&feed.last)
-    let value:SpotSeries
-    if(fresh.length>1){
-      const low=Math.min(...fresh.map(feed=>feed.last!.price)),high=Math.max(...fresh.map(feed=>feed.last!.price))
-      if((high-low)/low>0.01)value={status:'sources-disagree',last:null,points:[]}
-      else value=fresh.sort((a,b)=>b.last!.time-a.last!.time)[0]
-    }else if(fresh.length===1)value=fresh[0]
-    else{
-      const delayed=feeds.filter(feed=>feed.last).sort((a,b)=>b.last!.time-a.last!.time)[0]
-      value=delayed?{...delayed,status:'delayed'}:{status:'unavailable',last:null,points:[]}
-    }
-    value={...value,points:value.points.filter(point=>point.time>=Math.max(0,open-60)&&point.time<close&&point.time<=Date.now()/1000).slice(-120)}
-    spotCache.set(cacheKey,{until:Date.now()+5000,value})
-    return value
-  })().finally(()=>spotPending.delete(cacheKey))
-  spotPending.set(cacheKey,task)
-  return task
 }
 
 // Inspect the quote and pass its signing envelope to the caller for server-side verification.
