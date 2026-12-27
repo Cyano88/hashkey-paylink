@@ -93,13 +93,15 @@ export function batch(j:Job){
   Batch:[{name:'wallet',type:'address'},{name:'nonce',type:'uint256'},{name:'deadline',type:'uint256'},{name:'calls',type:'Call[]'}]},
   message:{wallet:j.market,nonce:j.nonce,deadline:j.deadline,calls}}
 }
-function view(j:Job){
+function presentWithdrawal(j:Job,now:number){
  return {id:j.id,state:j.state,amountUnits:j.amount,estimatedReceiveUnits:j.estimate,...(j.feeUsdUnits&&{feeUsdUnits:j.feeUsdUnits}),...(j.minimumUnits&&{minimumUnits:j.minimumUnits}),expires:j.expires,
+  ...((j.state==='submitted'||j.state==='sent')&&j.after!==undefined&&{retryAfterMs:Math.max(0,j.after-now)}),
   ...(j.state==='failed'&&j.failure&&{failure:j.failure}),
   ...(j.state==='credited'&&{at:j.creditedAt,creditedUnits:j.credited,txHash:j.destination,sourceHash:j.source,matchKind:'reconciled'})}
 }
 export function withdrawals(overrides:Partial<typeof deps>={}){
  const d={...deps,...overrides}
+ const view=(j:Job)=>presentWithdrawal(j,d.now())
  async function current(user:string,a:Account,id:string){
   const db=await d.read(user),j=db?.current
   check(j&&j.id===id&&j.market===a.market&&j.base===a.base&&j.owner===a.owner)

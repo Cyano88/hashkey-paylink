@@ -199,7 +199,9 @@ test('observed credit retries matching after 15 seconds without creating a secon
  assert.equal((await a.status()).state,'sent')
  assert.equal(a.ctx.store.current.observedCredit,destination)
  a.ctx.now+=14999
- assert.equal((await a.status()).state,'sent')
+ const waiting=await a.status()
+ assert.equal(waiting.state,'sent')
+ assert.equal(waiting.retryAfterMs,1)
  assert.equal(checks,1)
  a.ctx.now++
  assert.equal((await a.status()).state,'credited')

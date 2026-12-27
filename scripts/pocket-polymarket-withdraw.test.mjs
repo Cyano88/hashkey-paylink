@@ -51,7 +51,9 @@ test('withdrawal: review does not allocate addresses, signature matches official
  await assert.rejects(d.submit(user,a,id,sig))
  assert.equal(c.calls,1)
  assert.equal((await d.status(user,a,id)).state,'sent')
- c.time+=20000;c.success=true;c.wrong=true
+ c.time+=4200
+ assert.equal((await d.status(user,a,id)).retryAfterMs,10800)
+ c.time+=15800;c.success=true;c.wrong=true
  assert.equal((await d.status(user,a,id)).state,'sent')
  c.time+=20000;c.wrong=false
  const done=await d.status(user,a,id)

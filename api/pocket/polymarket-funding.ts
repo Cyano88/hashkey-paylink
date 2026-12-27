@@ -35,13 +35,15 @@ const defaults={
   wrapTransaction,linked:reconcileSource,
 }
 function check(v:unknown):asserts v{if(!v)throw Error('Recheck funding')}
-function view(r:Intent){
+function presentFunding(r:Intent,now:number){
   return {id:r.id,state:r.state,amountUnits:r.amount,estimatedReceiveUnits:r.estimate,...(r.feeUsdUnits&&{feeUsdUnits:r.feeUsdUnits}),...(r.minimumUnits&&{minimumUnits:r.minimumUnits}),expires:r.expires,
+    ...(r.state==='sent'&&r.checkAfter!==undefined&&{retryAfterMs:Math.max(0,r.checkAfter-now)}),
     ...(r.state==='approval'&&{challengeId:r.challenge}),
     ...(r.state==='credited'&&{at:r.creditedAt,creditedUnits:r.credited,txHash:r.destination,sourceHash:r.source,matchKind:"reconciled"})}
 }
 export function createFunding(overrides:Partial<typeof defaults>={}){
   const d={...defaults,...overrides}
+  const view=(r:Intent)=>presentFunding(r,d.now())
   async function account(user:string){
     const l=await d.link(user)
     check(l?.privyUserId===user&&l.chain==='base'&&l.purpose==='payment'&&l.circleBlockchain==='BASE'&&l.circleWalletId)
