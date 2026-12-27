@@ -188,10 +188,19 @@ export async function orderTransport(w:Owner,db=store,request:typeof fetch=fetch
    const res=await send('/order','',JSON.stringify({...payload,owner:data.apiKey}),deadline)
    if(!res)return 'expired' as const
    // Only definitive validation failures can close the journal. Duplicates and timeouts require lookup.
-   if(res.status===400||res.ok){
+   if(res.status===400||res.status===500||res.ok){
     const result=await res.json()
-    if(!result?.orderID&&(res.status===400||result.success===false)&&
-       ['FOK_ORDER_NOT_FILLED_ERROR','INVALID_ORDER_NOT_ENOUGH_BALANCE','INVALID_ORDER_MIN_SIZE','INVALID_ORDER_MIN_TICK_SIZE'].includes(result.errorMsg??result.error))return 'rejected' as const
+    const message=String(result?.error||result?.errorMsg||'').trim()
+    const negative=!result?.orderID&&!result?.orderId&&result?.success!==true&&!result?.transactionsHashes?.length&&!result?.tradeIDs?.length&&!result?.status
+    // FOK failure can be a documented HTTP 500. Unknown errors (including duplicates)
+    // remain pending and are never retried as new orders.
+    if(negative&&(res.status===400||res.status===500||result?.success===false)){
+     if(message==='FOK_ORDER_NOT_FILLED_ERROR'||/^(?:order couldn't be fully filled[.] )?FOK orders are filled or killed[.!]?$/i.test(message)||/^there are no matching orders[.!]?$/i.test(message))return 'unfilled' as const
+     if(res.status===400&&(/^(?:not enough balance \/ allowance|invalid signature)(?:$|[.: ])/i.test(message)||
+       /^order (?:0x)?[a-f0-9]{64} is invalid\. (?:Price \([0-9.]+\) breaks minimum tick size rule:|Size \([0-9.]+\) lower than the minimum:)/i.test(message)))return 'rejected' as const
+    }
+    if(negative&&(res.status===400||result.success===false)&&
+       ['INVALID_ORDER_NOT_ENOUGH_BALANCE','INVALID_ORDER_MIN_SIZE','INVALID_ORDER_MIN_TICK_SIZE'].includes(result.errorMsg??result.error))return 'rejected' as const
    }
   }
  }

@@ -157,7 +157,7 @@ test('order transport signs scoped requests and never treats duplicate errors as
  assert.equal(await api.post(body,Date.now()-1),'expired')
  assert.equal(calls.length,0)
  assert.equal(await api.post(body,Date.now()+5000),undefined)
- assert.equal(await api.post(body,Date.now()+5000),'rejected')
+ assert.equal(await api.post(body,Date.now()+5000),'unfilled')
  assert.throws(()=>api.order('../order'))
  await assert.rejects(api.order('0x'+'3'.repeat(64)))
  await assert.rejects(api.trades('market','12','MA=='))
@@ -210,5 +210,20 @@ test('capacity reads only the linked wallet, with close-only and reservations en
   closed=true
   assert.equal((await permission()).reason,side==='BUY'?'closeOnly':'approval')
   assert.equal((await read()).units,side==='BUY'?'0':'9500000')
+ }
+})
+
+test('documented FOK misses are terminal, ambiguous or conflicting replies never are',async()=>{
+ const {orderTransport}=await import('../api/pocket/polymarket-credentials.ts')
+ const f=await fixture();await f.run()
+ const error='FOK orders are filled or killed'
+ for(const [status,data,expected] of [
+  [500,{error},'unfilled'],[500,{error:"order couldn't be fully filled. FOK orders are filled or killed."},'unfilled'],[400,{error:'there are no matching orders'},'unfilled'],
+  [400,{error:'not enough balance / allowance'},'rejected'],
+  [500,{error:'order timed out'},undefined],[400,{error:'order abc is invalid. Duplicated.'},undefined],
+  [500,{error,orderID:'id'},undefined],[500,{error,success:true},undefined],[200,{success:true},undefined]
+ ]){
+  const api=await orderTransport(f.owner,f.db,async()=>Response.json(data,{status}),f.key)
+  assert.equal(await api.post({orderType:'FOK',order:{}},Date.now()+5000),expected)
  }
 })

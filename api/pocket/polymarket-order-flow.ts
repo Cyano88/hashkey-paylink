@@ -65,7 +65,7 @@ type Services={
  eligible:(side:CheckOrder['side'])=>Promise<boolean>
  approve:(token:string,owner:string)=>Promise<boolean>
  review:(input:CheckOrder)=>Promise<Review>
- post:(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number)=>Promise<'rejected'|'expired'|void>
+ post:(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number)=>Promise<'rejected'|'unfilled'|'expired'|void>
  order:(hash:Hex)=>Promise<unknown>
  trades:(market:string,asset:string,cursor:string)=>Promise<unknown>
 }
@@ -145,7 +145,7 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   try{
    const outcome=await s.post(body,deadline)
    if(outcome)return advance(id,['checking'],{state:outcome})
-  }catch{/* Lost acknowledgment. Only reconcile by hash. */}
+  }catch{console.warn('[pm-order] response uncertain, reconciling by hash')}
   return claimed.status
  }
  async function status(id:string):Promise<Status>{
