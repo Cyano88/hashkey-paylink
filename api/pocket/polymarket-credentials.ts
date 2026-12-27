@@ -48,6 +48,48 @@ async function proofHeaders(address:Address,proof:unknown){
  return {POLY_ADDRESS:address,POLY_SIGNATURE:signature,POLY_TIMESTAMP:timestamp,POLY_NONCE:'0'}
 }
 
+// Read-only collateral snapshot. Neither the caller nor the handset selects a spender or URL.
+const exchanges={
+ v2:'0xe3333700ca9d93003f00f0f71f8515005f6c00aa',
+ v1:'0xe111180000d2663c0091e4f400237545b87b996b',
+ v1Negative:'0xe2222d279d744050d28e00520010520000310f59'
+} as const
+export type Protocol=keyof typeof exchanges
+export function supportedProtocol(value:unknown):value is Protocol{
+ return typeof value==='string'&&Object.hasOwn(exchanges,value)
+}
+function collateralUnits(x:unknown){
+ if(typeof x!=='string'||!/^\d{1,78}$/.test(x)||BigInt(x)>=1n<<256n)throw Error('Invalid collateral response')
+ return BigInt(x)
+}
+export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request:typeof fetch=fetch,key=process.env.POCKET_POLYMARKET_CREDENTIAL_KEY_V1??''){
+ if(!supportedProtocol(protocol))throw Error('Invalid market version')
+ const v=vault(w,key)
+ const row=await db.read(v.index)
+ if(!row||!('sealed' in row))return {state:'setup' as const}
+ const data=v.open(row)
+ const signer=createWalletClient({account:w.address,chain:polygon,transport:http()})
+ const {createL2Headers}=await import('@polymarket/clob-client-v2')
+ const signal=AbortSignal.timeout(5500)
+ async function read(path:'/balance-allowance'|'/auth/ban-status/closed-only'){
+  const signed=await createL2Headers(signer,{key:data.apiKey,secret:data.secret,passphrase:data.passphrase},{method:'GET',requestPath:path})
+  if(getAddress(signed.POLY_ADDRESS)!==getAddress(w.address))throw Error()
+  const query=path==='/balance-allowance'?'?asset_type=COLLATERAL&signature_type=3':''
+  const response=await request(host+path+query,{method:'GET',signal,credentials:'omit',redirect:'error',cache:'no-store',
+   headers:Object.fromEntries(Object.entries(signed).map(([k,val])=>[k,String(val)]))})
+  if(!response.ok)throw Error('Exchange check unavailable')
+  return response.json()
+ }
+ const [cash,restrictions]=await Promise.all([read('/balance-allowance'),read('/auth/ban-status/closed-only')])
+ if(typeof restrictions?.closed_only!=='boolean'||!cash?.allowances||typeof cash.allowances!=='object'||Array.isArray(cash.allowances))throw Error()
+ const matching=Object.entries(cash.allowances).filter(([address])=>address.toLowerCase()===exchanges[protocol])
+ if(matching.length>1)throw Error()
+ const balance=collateralUnits(cash.balance)
+ const allowance=matching.length?collateralUnits(matching[0][1]):0n
+ // This is not spendable balance. Open orders and fees must be checked at review.
+ return {state:'checked' as const,protocol,balanceUnits:balance.toString(),approvedUnits:(allowance<balance?allowance:balance).toString(),closedOnly:restrictions.closed_only}
+}
+
 // No arbitrary paths or headers. The only write to the exchange is first-time key creation.
 export async function marketLogin(w:Owner,proof?:unknown,db=store,request:typeof fetch=fetch,key=process.env.POCKET_POLYMARKET_CREDENTIAL_KEY_V1??''){
  try{

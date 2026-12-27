@@ -19,7 +19,15 @@ export async function positions(wallet:Address,view:View,cursor:string,request=f
   url.searchParams.set('limit','25')
   if(view==='closed')url.searchParams.set('status','CLOSED')
   if(cursor)url.searchParams.set('cursor',cursor)
-  const response=await request(url,{signal:AbortSignal.timeout(7000),redirect:'error',cache:'no-store'})
+  const signal=AbortSignal.timeout(7000)
+  const read=()=>request(url,{signal,redirect:'error',cache:'no-store'})
+  let response=await read()
+  if([502,503,504].includes(response.status)&&!response.headers.has('retry-after')){
+    await response.body?.cancel().catch(()=>{})
+    await new Promise(resolve=>setTimeout(resolve,250))
+    signal.throwIfAborted()
+    response=await read()
+  }
   if(!response.ok)throw Error('Positions unavailable')
   const {data,pagination}=await response.json()
   if(!Array.isArray(data)||typeof pagination?.has_more!=='boolean')throw Error('Invalid positions page')

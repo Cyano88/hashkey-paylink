@@ -168,3 +168,23 @@ test('activation cannot create a signer or bypass Pocket approval',async()=>{
  assert.equal(await f.call(true,'valid',{activateDeposit:true,owner:'override'}),400)
  assert.equal(f.issued.length,1)
 })
+
+test('Account inspection is read-only, requires linked signer and verifies deployment',async()=>{
+ const f=fixture(),inspect=extra=>f.call(false,'',{tradingSnapshot:'v2',...extra})
+ assert.equal(await inspect({walletId:'arbitrary'}),400)
+ assert.equal(await inspect({tradingSnapshot:'bad'}),400)
+ assert.deepEqual(await inspect(),{ok:true,result:{state:'setup'}})
+ f.d.read=async()=>({baseId:base.id,attempt:0,...prior})
+ assert.equal(await inspect(),409)
+ f.wallets.push(signer)
+ let deployed=false,checks=0
+ f.d.deposit=async owner=>{assert.equal(owner,signer.address);return {address:'0x'+'3'.repeat(40),deployed}}
+ f.d.snapshot=async(w,p)=>{checks++;assert.deepEqual(w,{id:'u',...prior});assert.equal(p,'v2');return {state:'checked'}}
+ assert.deepEqual(await inspect(),{ok:true,result:{state:'setup'}})
+ assert.equal(checks,0)
+ deployed=true
+ assert.deepEqual(await inspect(),{ok:true,result:{state:'checked'}})
+ assert.equal(checks,1)
+ assert.equal(f.issued.length,0)
+ assert.equal(f.get(),undefined)
+})

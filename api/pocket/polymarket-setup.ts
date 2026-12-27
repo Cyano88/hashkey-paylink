@@ -9,6 +9,7 @@ type Inventory=Parameters<Plan>[2]
 type Body=NonNullable<ReturnType<Plan>['request']>
 export type Setup={baseId:string;challengeId?:string;attempt:number;walletId?:string;address?:string}
 type IO={
+  snapshot?:typeof import('./polymarket-credentials.js').tradingSnapshot
   deposit?:(owner:Address)=>Promise<Deposit>
   identity:(req:Request)=>Promise<string>
   link:(id:string)=>Promise<Link|null|undefined>
@@ -27,16 +28,23 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
   res.setHeader('Cache-Control','no-store')
   const inspectDeposit=req.body?.action==='inspectMarketSigner'&&(req.body?.includeDeposit===true||req.body?.includeDeposit==='withLogin')
   const login=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'login')
+  const snapshot=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'tradingSnapshot')
   const transfer=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'transfer')
   const create=req.body?.action==='prepareMarketSigner'
   const activate=create&&req.body.activateDeposit===true
   const token=req.body?.userToken
   if(req.method!=='POST'||(!create&&req.body?.action!=='inspectMarketSigner')||
-    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit||login||activate||transfer?3:2)||(login&&inspectDeposit)||
+    typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit||login||activate||transfer||snapshot?3:2)||(login&&inspectDeposit)||
     !/^Bearer .+/.test(String(req.headers.authorization??'')))return res.sendStatus(400)
   const id=await d.identity(req).catch(()=>null)
   if(!id)return res.sendStatus(401)
   try{
+    if(snapshot){
+      const {supportedProtocol}=await import('./polymarket-credentials.js')
+      if(!supportedProtocol(req.body.tradingSnapshot))return res.sendStatus(400)
+      const {permitBridgeRequest}=await import('./polymarket-transfer.js')
+      if(!permitBridgeRequest('market-read:'+id))return res.sendStatus(429)
+    }
     if(transfer){
       const {permitBridgeRequest,requestValid}=await import('./polymarket-transfer.js')
       if(!requestValid(req.body.transfer))return res.sendStatus(400)
@@ -46,12 +54,21 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
     requireMatch(link&&link.privyUserId===id)
     const previous=await d.read(id)
     requireMatch(!previous||previous.baseId===link.circleWalletId)
+    if(snapshot&&!previous?.walletId)return res.json({ok:true,result:{state:'setup'}})
     const wallets=await d.inventory(token)
     const prior=previous?.walletId?{walletId:previous.walletId,address:previous.address!}:undefined
     const plan=marketSignerPlan(id,link,wallets,prior,previous?.attempt??0)
     if(plan.state==='verify'){
       // Never adopt an untracked wallet just because it carries the same metadata.
       requireMatch(previous)
+      if(snapshot){
+        requireMatch(prior)
+        const deposit=await (d.deposit??inspectWallet)(plan.address)
+        if(!deposit.deployed)return res.json({ok:true,result:{state:'setup'}})
+        const {tradingSnapshot}=await import('./polymarket-credentials.js')
+        const result=await (d.snapshot??tradingSnapshot)({id,walletId:plan.walletId,address:plan.address},req.body.tradingSnapshot)
+        return res.json({ok:true,result})
+      }
       if(!prior)await d.save(id,current=>{
         requireMatch(current&&current.baseId===link.circleWalletId&&current.attempt===previous.attempt&&
           (!current.walletId||(current.walletId===plan.walletId&&current.address===plan.address)))
@@ -91,7 +108,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       const deposit=await (d.deposit??inspectWallet)(plan.address).catch(()=>null)
       return res.json({ok:true,state:'created',signer,deposit})
     }
-    if(login||activate||transfer)return res.sendStatus(409)
+    if(login||activate||transfer||snapshot)return res.sendStatus(409)
     let attempt=previous?.attempt??0
     let challengeId=previous?.challengeId
     if(challengeId){

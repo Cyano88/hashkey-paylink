@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import {generatePrivateKey,privateKeyToAccount} from 'viem/accounts'
-import {marketLogin} from '../api/pocket/polymarket-credentials.ts'
+import {marketLogin,tradingSnapshot} from '../api/pocket/polymarket-credentials.ts'
 
 async function fixture(){
  const signer=privateKeyToAccount(generatePrivateKey())
@@ -28,7 +28,7 @@ async function fixture(){
   }
   return Response.json({apiKey:'fixture-key',passphrase:'fixture-pass',secret:'ZmFrZQ=='})
  }
- return {owner,rows,calls,db,proof,run:(p=proof,r=request,w=owner,k=key)=>marketLogin(w,p,db,r,k),inspect:w=>marketLogin(w??owner,undefined,db,request,key)}
+ return {owner,rows,calls,db,proof,key,run:(p=proof,r=request,w=owner,k=key)=>marketLogin(w,p,db,r,k),inspect:w=>marketLogin(w??owner,undefined,db,request,key)}
 }
 test('create once, verify L2, recover encrypted session across devices and reject cross-account copies',async()=>{
  const f=await fixture()
@@ -69,4 +69,34 @@ test('lost response recovers by derivation after lease, concurrent requests issu
  g.db.exists=true
  assert.equal(await g.run(),'saved')
  assert.ok(g.calls.every(c=>c.startsWith('GET')))
+})
+
+test('Trading snapshot uses only signed GETs for deposit collateral and close-only status',async()=>{
+ const f=await fixture()
+ const calls=[]
+ const spender='0xe3333700cA9d93003F00f0F71f8515005F6c00Aa'
+ let response={balance:'2500000',allowances:{[spender]:'1000000'},secret:'must never leave server'}
+ const request=async(url,init)=>{
+  assert.equal(init.method,'GET')
+  assert.equal(init.headers.POLY_ADDRESS,f.owner.address)
+  assert.equal(init.headers.POLY_API_KEY,'fixture-key')
+  assert.equal(init.redirect,'error')
+  calls.push(url)
+  if(url==='https://clob.polymarket.com/auth/ban-status/closed-only')return Response.json({closed_only:true})
+  assert.equal(url,'https://clob.polymarket.com/balance-allowance?asset_type=COLLATERAL&signature_type=3')
+  return Response.json(response)
+ }
+ const read=(owner=f.owner,protocol='v2')=>tradingSnapshot(owner,protocol,f.db,request,f.key)
+ assert.deepEqual(await read(),{state:'setup'})
+ assert.equal(await f.run(),'saved')
+ assert.deepEqual(await read({...f.owner,id:'bob'}),{state:'setup'})
+ assert.equal(calls.length,0)
+ assert.deepEqual(await read(),{state:'checked',protocol:'v2',closedOnly:true,balanceUnits:'2500000',approvedUnits:'1000000'})
+ assert.equal(calls.length,2)
+ assert.equal((await read(f.owner,'v1')).approvedUnits,'0')
+ await assert.rejects(read(f.owner,'__proto__'))
+ response.allowances[spender.toLowerCase()]='2'
+ await assert.rejects(read())
+ response={balance:'-1',allowances:{}}
+ await assert.rejects(read())
 })

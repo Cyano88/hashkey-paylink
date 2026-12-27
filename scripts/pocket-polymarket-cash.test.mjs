@@ -139,3 +139,20 @@ test('withdrawal enforces the current pUSD source minimum',async()=>{
  assert.equal(r.code,422)
  assert.equal(r.calls.length,0)
 })
+
+test('Positions retry a gateway outage once with the same deadline, never retry denied or throttled reads',async()=>{
+ const account='0x983eedfbd75803602e4a6e6ea9aab6dc6b9c6748'
+ const signals=[]
+ const result=await positions(account,'current','',async(_,init)=>{
+  signals.push(init.signal)
+  return signals.length===1?new Response(null,{status:502}):Response.json({data:[],pagination:{has_more:false}})
+ })
+ assert.equal(signals.length,2)
+ assert.equal(signals[0],signals[1])
+ assert.deepEqual(result,{items:[],next:null})
+ for(const status of [403,429,503,504]){
+  let count=0
+  await assert.rejects(positions(account,'closed','',async()=>{count++;return new Response(null,{status,headers:status===503?{'Retry-After':'10'}:{}})}))
+  assert.equal(count,status===504?2:1)
+ }
+})
