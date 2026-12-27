@@ -110,6 +110,10 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
    check(s.current?.id===j.id&&s.current.state===j.state&&s.current.after===j.after)
    return {...s,current:{...s.current,...patch}}
   })
+  if(patch.state==='credited'&&db.current&&d.update===deps.update){
+   const saved=db.current
+   void import('./polymarket-activity.js').then(m=>m.notifyMarketCredit(user,'withdraw',saved)).catch(()=>{})
+  }
   return db.current!
  }
  async function review(user:string,a:Account,amount:string){
@@ -128,10 +132,11 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
  async function authorize(user:string,a:Account,id:string,proof:string){
   const {db,j}=await current(user,a,id)
   check(j.state==='review'&&j.expires>d.now()&&proof&&await d.approve(proof,user))
-  check(BigInt(await d.balance(a.market))>=BigInt(j.amount))
+  const [available,nonce]=await Promise.all([d.balance(a.market),d.nonce(a.owner)])
+  check(BigInt(available)>=BigInt(j.amount)&&j.expires>d.now())
   const target=getAddress(await d.address(a))
   check(![zeroAddress,a.owner,a.base,a.market,getAddress(cash.token),getAddress(base.token),getAddress(factory)].includes(target))
-  const [nonce,page]=await Promise.all([d.nonce(a.owner),d.page(target)])
+  const page=await d.page(target)
   check(typeof nonce==='string'&&/^\d{1,78}$/.test(nonce)&&matchedHistory(page,route({...j,target}),history(db))&&j.expires>d.now())
   const signed=await update(user,j,{target,nonce,deadline:String(Math.floor(d.now()/1000)+walletDeadlineSeconds),state:'sign'})
   return {...view(signed),typedData:batch(signed),target}

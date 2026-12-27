@@ -52,6 +52,10 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
       check(s.current?.id===r.id&&s.current.state===r.state)
       return {...s,current:{...s.current,...patch}}
     })
+    if(patch.state==='credited'&&s.current&&d.update===defaults.update){
+      const saved=s.current
+      void import('./polymarket-activity.js').then(m=>m.notifyMarketCredit(user,'fund',saved)).catch(()=>{})
+    }
     return s.current!
   }
   async function prepare(user:string,amount:string){

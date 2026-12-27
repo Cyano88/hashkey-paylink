@@ -67,10 +67,10 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
     }
     const link=await d.link(id)
     requireMatch(link&&link.privyUserId===id)
-    const previous=await d.read(id)
+    const [previous,inventory]=transfer?await Promise.all([d.read(id),d.inventory(token)]):[await d.read(id),undefined] as const
     requireMatch(!previous||previous.baseId===link.circleWalletId)
     if(snapshot&&!previous?.walletId)return res.json({ok:true,result:{state:'setup'}})
-    const wallets=await d.inventory(token)
+    const wallets=inventory??await d.inventory(token)
     const prior=previous?.walletId?{walletId:previous.walletId,address:previous.address!}:undefined
     const plan=marketSignerPlan(id,link,wallets,prior,previous?.attempt??0)
     if(plan.state==='verify'){

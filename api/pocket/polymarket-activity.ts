@@ -58,8 +58,19 @@ export function marketNotice(row:PocketActivityRow){
  if(!transfer||!units(transfer.creditedUnits))return
  const fund=transfer.direction==='fund',[whole,fraction='']=decimal(transfer.creditedUnits).split('.')
  const amount=whole+'.'+fraction.padEnd(2,'0')
- return {title:fund?'Polymarket funded':'Withdrawal received',body:fund?amount+' pUSD added to your Polymarket balance.':amount+' USDC received on Base.',
+ return {occurredAt:row.ts,title:fund?'Polymarket funded':'Withdrawal received',body:fund?amount+' pUSD added to your Polymarket balance.':amount+' USDC received on Base.',
   path:'/activity?receipt='+encodeURIComponent(row.eventId),tag:'pocket-'+row.eventId}
+}
+// Called only after the credited journal write commits. The worker uses the
+// identical event ID and durable delivery claim if this attempt fails.
+export async function notifyMarketCredit(owner:string,direction:'fund'|'withdraw',job:Job,send?:typeof import('./push-devices.js').sendPocketPush){
+ const single={current:job}
+ const [row]=(direction==='fund'?marketEvents(single):marketEvents(undefined,single)).rows
+ if(!row||row.ts>Date.now()||Date.now()-row.ts>=600000)return false
+ const notice=marketNotice(row)
+ if(!notice)return false
+ const deliver=send??(await import('./push-devices.js')).sendPocketPush
+ return deliver(owner,row.eventId,notice)
 }
 // Defer ambiguous inbound wallet pushes briefly. Never label a payment from the amount alone.
 export function deferMarketPush(row:PocketActivityRow,events:Events,now:number){

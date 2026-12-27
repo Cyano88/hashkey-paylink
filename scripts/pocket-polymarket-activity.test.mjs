@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {marketEvents,marketNotice,mergeMarketEvents,deferMarketPush} from '../api/pocket/polymarket-activity.ts'
+import {marketEvents,marketNotice,notifyMarketCredit,mergeMarketEvents,deferMarketPush} from '../api/pocket/polymarket-activity.ts'
 const hash=n=>'0x'+String(n).repeat(64)
 const wallet='0x'+'1'.repeat(40),market='0x'+'2'.repeat(40),target='0x'+'c'.repeat(40)
 const now=Date.now()
@@ -61,4 +61,18 @@ test('stale trade pushes are dropped before delivery',async()=>{
  for(const occurredAt of [undefined,Date.now()-601000,Date.now()+120000]){
   assert.equal(await sendPocketPush('fixture',id,{...push,occurredAt}),false)
  }
+})
+
+test('immediate settlement alerts use the worker ID, timestamp and payload only for recent verified credits',async()=>{
+ const calls=[]
+ const send=async(...args)=>{calls.push(args);return true}
+ for(const [dir,job,row] of [['fund',fund,events.rows[0]],['withdraw',withdrawal,events.rows[1]]]){
+  for(const bad of [{state:'sent'},{destination:undefined},{creditedAt:now-610000},{creditedAt:now+120000}]){
+   assert.equal(await notifyMarketCredit('u',dir,{...job,...bad},send),false)
+  }
+  assert.equal(await notifyMarketCredit('u',dir,job,send),true)
+  assert.deepEqual(calls.pop(),['u',row.eventId,marketNotice(row)])
+  assert.equal(marketNotice(row).occurredAt,job.creditedAt)
+ }
+ assert.equal(calls.length,0)
 })
