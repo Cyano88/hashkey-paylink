@@ -1,11 +1,25 @@
 import type {Request,Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
+import {marketIdentity} from './polymarket-cash.js'
+import {recentMarketActivity} from './polymarket-history.js'
 import {marketView} from './polymarket-board.js'
 
 export default async function polymarketMarkets(req:Request,res:Response){
   res.setHeader('Cache-Control','private, no-store')
   try{
-    await verifiedPrivyUser(req)
+    const owner=await verifiedPrivyUser(req)
+    if(req.query.view==='balance'&&Object.keys(req.query).length===1){
+      const wallet=await marketIdentity.deriveMarketWallet(await marketIdentity.marketOwner(owner.userId))
+      const {marketBalance}=await import('./polymarket-balance.js')
+      return res.json({provider:'polymarket',balanceUnits:await marketBalance(wallet)})
+    }
+    if(req.query.view==='activity'&&Object.keys(req.query).length===1){
+      const {readMarketEvents}=await import('./polymarket-activity.js')
+      const wallet=await marketIdentity.deriveMarketWallet(await marketIdentity.marketOwner(owner.userId))
+      const [{rows},trades]=await Promise.all([readMarketEvents(owner.userId),recentMarketActivity(wallet).catch(()=>null)])
+      const items=rows.filter(row=>[row.payer,row.recipient].some(a=>a?.toLowerCase()===wallet.toLowerCase()))
+      return res.json({provider:'polymarket',items:items.sort((a,b)=>b.ts-a.ts),trades})
+    }
     return res.json(await marketView(req.query))
   }catch(e){
     const status=Number((e as {status?:number})?.status)

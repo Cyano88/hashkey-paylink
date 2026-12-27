@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {createPublicClient,http,parseAbi,encodeFunctionData,erc20Abi,getAddress,zeroAddress,recoverTypedDataAddress,type Address,type Hex} from 'viem'
 import {BuilderConfig} from '@polymarket/builder-signing-sdk'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
-import {cash,base,bridgeRequest,cashDependencies} from './polymarket-cash.js'
+import {quoteDetails,cash,base,bridgeRequest,cashDependencies} from './polymarket-cash.js'
 import {marketBalance} from './polymarket-balance.js'
 import {bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
 import {matchedHistory,reconcileSource} from './polymarket-funding-match.js'
@@ -11,7 +11,7 @@ import {consumePocketPaymentApproval} from './payment-security.js'
 
 type Account={owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
+type Job=Account&{bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
@@ -91,7 +91,7 @@ export function batch(j:Job){
   message:{wallet:j.market,nonce:j.nonce,deadline:j.deadline,calls}}
 }
 function view(j:Job){
- return {id:j.id,state:j.state,amountUnits:j.amount,estimatedReceiveUnits:j.estimate,expires:j.expires,
+ return {id:j.id,state:j.state,amountUnits:j.amount,estimatedReceiveUnits:j.estimate,...(j.feeUsdUnits&&{feeUsdUnits:j.feeUsdUnits}),...(j.minimumUnits&&{minimumUnits:j.minimumUnits}),expires:j.expires,
   ...(j.state==='failed'&&j.failure&&{failure:j.failure}),
   ...(j.state==='credited'&&{at:j.creditedAt,creditedUnits:j.credited,txHash:j.destination,sourceHash:j.source,matchKind:'reconciled'})}
 }
@@ -117,7 +117,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   const result=await d.update(user,s=>{
     const prev=s.current
     check(!prev||['review','failed','credited'].includes(prev.state)||prev.state==='sign')
-    return {history:prev?.state==='credited'?[prev,...s.history]:s.history,current:{...a,amount,estimate:q.estToTokenBaseUnit,id:d.uuid(),expires:d.now()+30000,state:'review'}}
+    return {history:prev?.state==='credited'?[prev,...s.history]:s.history,current:{...a,amount,estimate:q.estToTokenBaseUnit,...quoteDetails(q),id:d.uuid(),expires:d.now()+30000,state:'review'}}
   })
   return view(result.current!)
  }

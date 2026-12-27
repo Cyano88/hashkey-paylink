@@ -18,6 +18,17 @@ function units(value: unknown): value is string {
   return typeof value === 'string' && /^[1-9]\d{0,17}$/.test(value)
 }
 
+// Keep quoted service and network costs separate from price impact.
+export function quoteDetails(q:{estFeeBreakdown?:Record<string,unknown>;estToTokenBaseUnit:string}){
+  const b=q.estFeeBreakdown
+  if(!b)return {}
+  const parts=[b.appFeeUsd,b.fillCostUsd,b.gasUsd]
+  const fee=parts.every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0)
+    ?Math.round((parts as number[]).reduce((a,n)=>a+n,0)*1e6):NaN
+  const min=typeof b.minReceived==='number'?Math.round(b.minReceived*1e6):NaN
+  return {...(Number.isSafeInteger(fee)&&{feeUsdUnits:String(fee)}),
+    ...(Number.isSafeInteger(min)&&min>0&&BigInt(min)<=BigInt(q.estToTokenBaseUnit)&&{minimumUnits:String(min)})}
+}
 export function bridgeRequest(direction: Direction, amount: string, wallets: {base: Address, market: Address}) {
   if (!units(amount) || !['fund','withdraw'].includes(direction)) throw new ReviewError(400, 'Check the amount.')
   if (!valid(wallets.base) || !valid(wallets.market) || getAddress(wallets.base) === getAddress(wallets.market))

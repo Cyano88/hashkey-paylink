@@ -4,12 +4,12 @@ import {randomUUID} from 'node:crypto'
 import {encodeFunctionData,parseAbi,erc20Abi,getAddress,type Address,type Hex} from 'viem'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
-import {base,cashDependencies,bridgeRequest} from './polymarket-cash.js'
+import {quoteDetails,base,cashDependencies,bridgeRequest} from './polymarket-cash.js'
 import {createMarketWallet} from './polymarket-wallet.js'
 import {bridgePage,confirmedReceipt,creditCandidate,verifyMovement,type FundingRoute} from './polymarket-funding-proof.js'
 
 type State='review'|'issuing'|'approval'|'sent'|'cancelled'|'failed'|'credited'
-type Intent=FundingRoute & {id:string;state:State;walletId:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;bridgeId?:Hex;observedCredit?:Hex;destination?:Hex;creditedAt?:number;credited?:string;checkAfter?:number}
+type Intent=FundingRoute & {id:string;state:State;walletId:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;challenge?:string;source?:Hex;sourceTime?:number;sourceBlock?:string;bridgeId?:Hex;observedCredit?:Hex;destination?:Hex;creditedAt?:number;credited?:string;checkAfter?:number}
 type Store={current?:Intent;history:Intent[]}
 type Session={chain:'base';walletId:string;walletAddress:Address;userToken:string}
 const key=(id:string)=>'pocket:polymarket:funding:'+id
@@ -36,7 +36,7 @@ const defaults={
 }
 function check(v:unknown):asserts v{if(!v)throw Error('Recheck funding')}
 function view(r:Intent){
-  return {id:r.id,state:r.state,amountUnits:r.amount,estimatedReceiveUnits:r.estimate,expires:r.expires,
+  return {id:r.id,state:r.state,amountUnits:r.amount,estimatedReceiveUnits:r.estimate,...(r.feeUsdUnits&&{feeUsdUnits:r.feeUsdUnits}),...(r.minimumUnits&&{minimumUnits:r.minimumUnits}),expires:r.expires,
     ...(r.state==='approval'&&{challengeId:r.challenge}),
     ...(r.state==='credited'&&{at:r.creditedAt,creditedUnits:r.credited,txHash:r.destination,sourceHash:r.source,matchKind:"reconciled"})}
 }
@@ -67,7 +67,7 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     const history=prior?.history??[]
     check(matchedHistory(initial,{market,target,wallet,amount},active?.state==='credited'?[active,...history]:history))
     check(validAmount(q?.estToTokenBaseUnit)&&typeof q.quoteId==='string'&&q.quoteId.trim())
-    const intent:Intent={id:randomUUID(),state:'review',amount,estimate:q.estToTokenBaseUnit,
+    const intent:Intent={id:randomUUID(),state:'review',amount,estimate:q.estToTokenBaseUnit,...quoteDetails(q),
       wallet,walletId,market,target,expires:d.now()+30000}
     const s=await d.update(user,s=>{
       const r=s.current

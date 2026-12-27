@@ -43,8 +43,9 @@ export async function marketTransfer(user:string,a:Account,input:Input,token:str
  const api=createFunding(),withdraw=withdrawals()
  if(input.action==='balances'){
   const [available,balance,minIn,minOut,ok,pendingFund,pendingWithdraw]=await Promise.all([gatewayBaseUsdcBalance(a.base,'base'),marketBalance(a.market),bridgeMinimum(base),bridgeMinimum(cash),networks().then(()=>true,()=>false),api.pending(user,a),withdraw.pending(user,a)])
-  return {pendingFund,pendingWithdraw,networkReady:ok,enabled:ok&&process.env.POCKET_POLYMARKET_TRANSFERS==='true',usdc:String(available),pusd:balance,minIn:String(Math.ceil(minIn*1e6)),minOut:String(Math.ceil(minOut*1e6))}
+  return {pendingFund,pendingWithdraw,networkReady:ok,enabled:ok&&process.env.POCKET_POLYMARKET_TRANSFERS==='true',usdc:String(available),pusd:balance,minIn:String(Math.max(1000000,Math.ceil(minIn*1e6))),minOut:String(Math.max(1000000,Math.ceil(minOut*1e6)))}
  }
+ if((input.action==='review'||input.action==='quote')&&BigInt(input.amount!)<1000000n)throw Error('Minimum transfer is one dollar')
  if(input.action==='quote'){
   const amount=input.amount!
   const min=await bridgeMinimum(fund?base:cash)
