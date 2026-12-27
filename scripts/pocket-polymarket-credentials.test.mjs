@@ -204,8 +204,11 @@ test('capacity reads only the linked wallet, with close-only and reservations en
   }
   const read=()=>tradingSnapshot(f.owner,'v2',f.db,request,f.key,{wallet,input:{side},capacity:true},async()=>{throw Error('unexpected quote')},async()=>({asset:'12',side,rate:'50000',condition:'fixture',closesAt:Date.now()/1000+60}))
   closed=false
+  const permission=()=>tradingSnapshot(f.owner,'v2',f.db,request,f.key,{wallet,input:{side,...(side==='BUY'?{spend:'2000000'}:{shares:'2000000'})},permission:true},async()=>{throw Error('permission must not quote a moving order book')},async()=>({asset:'12',side,rate:'50000',condition:'fixture',closesAt:Date.now()/1000+60}))
+  assert.deepEqual(await permission(),{state:'permission',reason:'approval'})
   assert.equal((await read()).units,side==='BUY'?'10000000':'9500000')
   closed=true
+  assert.equal((await permission()).reason,side==='BUY'?'closeOnly':'approval')
   assert.equal((await read()).units,side==='BUY'?'0':'9500000')
  }
 })

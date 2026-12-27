@@ -26,8 +26,8 @@ export function permissionBatch(deposit:Address,side:CheckOrder['side'],nonce:st
 }
 type Policy={eligible:(side:CheckOrder['side'])=>Promise<boolean>;approve:(token:string,id:string)=>Promise<boolean>}
 async function inspect(w:Wallet,input:CheckOrder){
- const r=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input})
- check(r.state==='review')
+ const r=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input,permission:true})
+ check(r.state==='permission')
  return r.reason
 }
 export function permissions(w:Wallet,policy:Policy,db=durable,relay=depositRelay,review=inspect,now=Date.now,unused=expiredUnused){
@@ -44,12 +44,19 @@ export function permissions(w:Wallet,policy:Policy,db=durable,relay=depositRelay
   })
  }
  function view(j:Job){return {id:j.id,state:j.stage,side:j.input.side}}
- async function prepare(input:CheckOrder,proof:string){
+ async function prepare(input:CheckOrder,proof:string,step:(s:string)=>void=()=>{}){
+  step('eligibility')
   check(validCheck(input)&&(input.side==='SELL'||input.spend)&&await policy.eligible(input.side)===true)
-  check(await review(w,input)==='approval')
+  step('allowance')
+  const reason=await review(w,input)
+  if(reason==='checked')return {state:'refresh' as const,side:input.side}
+  check(reason==='approval')
+  step('payment-proof')
   check(proof&&await policy.approve(proof,w.id)===true)
+  step('relay-nonce')
   const nonce=await relay.nonce(w.address),deadline=String(Math.floor(now()/1000)+600)
   const batch=permissionBatch(w.deposit,input.side,nonce,deadline)
+  step('journal')
   const j=await db.update(key,old=>{
    check(old?.stage!=='checking')
    return {id:randomUUID(),stage:'sign',input,nonce,deadline}

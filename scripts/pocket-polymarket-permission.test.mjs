@@ -46,7 +46,7 @@ for(const side of ['BUY','SELL']){
   assert.equal((await api.status(r.id)).state,'checking')
   state.reason='checked'
   assert.equal((await api.status(r.id)).state,'ready')
-  await assert.rejects(api.prepare(input,'valid'))
+  assert.deepEqual(await api.prepare(input,'valid'),{state:'refresh',side})
  })
  test(side+' rejects changed nonce and expired signature before relay',async()=>{
   const {api,state,input,sign}=fixture(side)

@@ -40,6 +40,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
   if(req.method!=='POST'||(!create&&req.body?.action!=='inspectMarketSigner')||
     typeof token!=='string'||!token.trim()||token.length>8000||Object.keys(req.body).length!==(inspectDeposit||login||activate||transfer||snapshot?3:2)||(login&&inspectDeposit)||
     !/^Bearer .+/.test(String(req.headers.authorization??'')))return res.sendStatus(400)
+  let permissionStep=trade&&req.body?.marketOrder?.action==='permission'?'identity':''
   const id=await d.identity(req).catch(()=>null)
   if(!id)return res.sendStatus(401)
   try{
@@ -65,6 +66,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       if(!requestValid(req.body.transfer))return res.sendStatus(400)
       if(!permitBridgeRequest(id))return res.sendStatus(429)
     }
+    if(permissionStep)permissionStep='wallet'
     const link=await d.link(id)
     requireMatch(link&&link.privyUserId===id)
     const [previous,inventory]=transfer?await Promise.all([d.read(id),d.inventory(token)]):[await d.read(id),undefined] as const
@@ -78,6 +80,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       requireMatch(previous)
       if(snapshot){
         requireMatch(prior)
+        if(permissionStep)permissionStep='deposit'
         const deposit=await (d.deposit??inspectWallet)(plan.address)
         if(!deposit.deployed)return res.json({ok:true,result:{state:'setup'}})
         const {tradingSnapshot}=await import('./polymarket-credentials.js')
@@ -96,7 +99,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
           if(command.action==='permission'||command.action==='permissionSubmit'||command.action==='permissionStatus'){
             const {permissions}=await import('./polymarket-permission.js')
             const service=permissions({...account,deposit:deposit.address},{eligible,approve:d.approve})
-            const result=command.action==='permission'?await service.prepare(command.input,proof):
+            const result=command.action==='permission'?await service.prepare(command.input,proof,step=>{permissionStep=step}):
               command.action==='permissionSubmit'?await service.submit(command.id,command.signature):await service.status(command.id)
             return res.json({ok:true,result})
           }
@@ -187,7 +190,10 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
     }
     requireMatch(uuid.test(challengeId))
     return res.json({ok:true,state:'approval',challengeId})
-  }catch{return res.status(409).json({ok:false,error:'Could not verify market setup.'})}
+   }catch{
+    if(permissionStep)console.warn('[pm-permission] prepare failed',permissionStep)
+    return res.status(409).json({ok:false,error:'Could not verify market setup.'})
+  }
 }
 
 type Deposit={address:Address;deployed:boolean}

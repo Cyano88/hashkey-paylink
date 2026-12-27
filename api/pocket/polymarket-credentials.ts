@@ -64,7 +64,7 @@ function collateralUnits(x:unknown){
  if(typeof x!=='string'||!/^\d{1,78}$/.test(x)||BigInt(x)>=1n<<256n)throw Error('Invalid collateral response')
  return BigInt(x)
 }
-export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request:typeof fetch=fetch,key=process.env.POCKET_POLYMARKET_CREDENTIAL_KEY_V1??'',order?:{wallet:Address;input:CheckOrder;capacity?:boolean},depthRead=checkDepth,marketRead=capacityMarket){
+export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request:typeof fetch=fetch,key=process.env.POCKET_POLYMARKET_CREDENTIAL_KEY_V1??'',order?:{wallet:Address;input:CheckOrder;capacity?:boolean;permission?:boolean},depthRead=checkDepth,marketRead=capacityMarket){
  if(!supportedProtocol(protocol))throw Error('Invalid market version')
  const v=vault(w,key)
  const row=await db.read(v.index)
@@ -73,7 +73,7 @@ export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request
  const signer=createWalletClient({account:w.address,chain:polygon,transport:http()})
  const {createL2Headers}=await import('@polymarket/clob-client-v2')
  const signal=AbortSignal.timeout(5500)
- const info=order?.capacity?await marketRead(order.input,request,signal):undefined
+ const info=order&&(order.capacity||order.permission)?await marketRead(order.input,request,signal):undefined
  const depth=order&&!info?await depthRead(order.input,request):undefined
  const instrument=info??depth
  if(instrument&&protocol!=='v2')throw Error()
@@ -97,6 +97,13 @@ export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request
  if(info){
   if(info.closesAt*1000<=Date.now())throw Error('Market closed')
   const closed=restrictions.closed_only&&info.side==='BUY'
+  if(order?.permission){
+   // An allowance is independent of the live ask. Order review still checks depth and fees.
+   const required=BigInt(info.side==='BUY'?order.input.spend!:order.input.shares!)
+   const missing=info.side==='BUY'?allowance!==maxUint256:allowance<required+reserved
+   const reason=closed?'closeOnly':balance<required?'insufficient':balance<required+reserved?'reserved':missing?'approval':'checked'
+   return {state:'permission' as const,reason}
+  }
   return {state:'capacity' as const,...info,closed,units:String(closed?0n:affordableUnits(balance,reserved,info.side,BigInt(info.rate)))}
  }
  if(depth){
