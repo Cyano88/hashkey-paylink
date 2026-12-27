@@ -1,4 +1,4 @@
-import {createHmac,timingSafeEqual} from 'node:crypto'
+import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
 import type {Request} from 'express'
 
 // Network location only. Venue restrictions and account eligibility still apply.
@@ -26,7 +26,12 @@ export function marketLocation(req:Request,secret=process.env.POCKET_PM_EDGE_SEC
  if(req.method!=='POST'||path!=='/api/circle-solana-email'||!secret||secret.length<32||!auth||
    !/^\d{13}$/.test(stamp)||Math.abs(now-Number(stamp))>30000||!/^[0-9a-f]{64}$/.test(proof)||
    !/^[A-Z]{2}$/.test(country)||!/^[A-Z0-9]{0,3}$/.test(region))return 'unknown'
- const data=['pm-location-v1',req.method,path,country,region,stamp,auth].join('\n')
+ const nonce=req.get('x-pocket-pm-nonce')||''
+ if(!/^[a-f0-9]{32}$/.test(nonce)||!req.body?.marketOrder)return 'unknown'
+ const payment=req.get('x-pocket-payment-approval')||''
+ const payload=JSON.stringify(['pm-location-v2',req.method,path,nonce,auth,payment,req.body])
+ const digest=createHash('sha256').update(payload).digest('hex')
+ const data=['pm-location-v2',country,region,stamp,digest].join('\n')
  const expected=createHmac('sha256',secret).update(data).digest()
  if(!timingSafeEqual(expected,Buffer.from(proof,'hex')))return 'unknown'
  return locationDecision(country,region)
