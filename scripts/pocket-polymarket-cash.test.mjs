@@ -107,6 +107,25 @@ test('v2 positions preserve zero, missing PnL, long IDs and cursor',async()=>{
   await assert.rejects(positions(market,'current',r.next,async()=>Response.json(page)))
   await assert.rejects(positions(market,'current','',async()=>Response.json([row])))
 })
+test('transfer accounts can read positions without legacy quotes but must authenticate',async()=>{
+  const key='POCKET_POLYMARKET_TRANSFERS', quotes='POCKET_POLYMARKET_QUOTES'
+  const previous=[process.env[key],process.env[quotes]]
+  try{
+    delete process.env[quotes]
+    delete process.env[key]
+    const req={method:'GET',query:{view:'current',cursor:''}}
+    const res={setHeader(){},sendStatus:n=>n,json:x=>x}
+    const handler=createPositions({identity:async()=>''})
+    assert.equal(await handler(req,res),404)
+    process.env[key]='true'
+    assert.equal(await handler(req,res),401)
+    const read=createPositions({identity:async()=> 'a',marketOwner:async()=>owner,
+      deriveMarketWallet:async()=>market,positions:async()=>({items:[],next:null})})
+    assert.deepEqual(await read(req,res),{ok:true,items:[],next:null})
+  }finally{
+    ;[key,quotes].forEach((k,i)=>{if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i]})
+  }
+})
 test('positions bind the authenticated wallet and reject client wallet substitutions',async()=>{
   const handler=createPositions({enabled:()=>true,identity:async()=> 'a',marketOwner:async()=>owner,
     deriveMarketWallet:async()=>market,positions:async(address,view)=>{

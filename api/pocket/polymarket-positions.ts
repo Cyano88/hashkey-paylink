@@ -49,7 +49,8 @@ export async function positions(wallet:Address,view:View,cursor:string,request=f
 }
 
 export function createPositions(overrides:Partial<typeof marketIdentity & {positions:typeof positions}>={}) {
-  const d={...marketIdentity,positions,...overrides}
+  // Portfolio reads remain available while legacy bridge quotes are disabled.
+  const d={...marketIdentity,enabled:()=>marketIdentity.enabled()||process.env.POCKET_POLYMARKET_TRANSFERS==='true',positions,...overrides}
   return async(req:Request,res:Response)=>{
     res.setHeader('Cache-Control','no-store')
     if(!d.enabled())return res.sendStatus(404)
