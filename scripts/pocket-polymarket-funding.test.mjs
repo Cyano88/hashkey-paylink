@@ -192,6 +192,19 @@ test('actual viem request limits by USDC token, recipient and block, fails close
  assert.equal(calls,2)
 })
 
+test('observed credit retries matching after 15 seconds without creating a second debit',async()=>{
+ let checks=0
+ const a=setup({linked:async()=>++checks===2})
+ await a.confirm((await a.prepare()).id)
+ assert.equal((await a.status()).state,'sent')
+ assert.equal(a.ctx.store.current.observedCredit,destination)
+ a.ctx.now+=14999
+ assert.equal((await a.status()).state,'sent')
+ assert.equal(checks,1)
+ a.ctx.now++
+ assert.equal((await a.status()).state,'credited')
+ assert.equal(a.ctx.issues.length,1)
+})
 test('safe credit refreshes wallet before receipt matching finishes, without new authorization',async()=>{
  let finish
  const blocked=new Promise(resolve=>{finish=resolve})

@@ -113,8 +113,9 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   return db.current!
  }
  async function review(user:string,a:Account,amount:string){
-  check(units(amount)&&BigInt(amount)>=BigInt(Math.ceil(await d.minimum()*1e6)))
-  check(BigInt(await d.balance(a.market))>=BigInt(amount))
+  check(units(amount))
+  const [minimum,available]=await Promise.all([d.minimum(),d.balance(a.market)])
+  check(BigInt(amount)>=BigInt(Math.ceil(minimum*1e6))&&BigInt(available)>=BigInt(amount))
   const q=await d.quote(bridgeRequest('withdraw',amount,a))
   check(units(q.estToTokenBaseUnit)&&typeof q.quoteId==='string'&&q.quoteId.trim())
   const result=await d.update(user,s=>{
@@ -144,7 +145,8 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   const body=JSON.stringify({type:'WALLET',from:a.owner,to:factory,nonce:j.nonce,signature,
    depositWalletParams:{depositWallet:a.market,deadline:j.deadline,calls:data.message.calls}})
   if(Number(j.deadline)*1000<=d.now()+5000)return view(await update(user,j,{state:'failed',failure:'deadline'}))
-  check(await d.nonce(a.owner)===j.nonce&&BigInt(await d.balance(a.market))>=BigInt(j.amount))
+  const [nonce,available]=await Promise.all([d.nonce(a.owner),d.balance(a.market)])
+  check(nonce===j.nonce&&BigInt(available)>=BigInt(j.amount))
   const send=await d.prepare(body)
   if(Number(j.deadline)*1000<=d.now()+5000)return view(await update(user,j,{state:'failed',failure:'deadline'}))
   const reserved=await update(user,j,{state:'submitting'})

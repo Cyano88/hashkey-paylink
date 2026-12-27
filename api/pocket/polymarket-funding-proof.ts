@@ -25,9 +25,11 @@ export async function confirmedReceipt(leg:'source'|'credit',tx:Hex){
   const url=source?process.env.PRIVATE_RPC_URL:process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL
   if(!url?.startsWith('https://')||!hash(tx))throw Error('Funding verification unavailable')
   const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:4500})})
-  if(await rpc.getChainId()!==(source?8453:137))throw Error('Unexpected network')
-  const receipt=await rpc.getTransactionReceipt({hash:tx})
-  const head=await rpc.getBlock({blockTag:marketBlockTag(source?8453:137)})
+  const expected=source?8453:137
+  const [chain,receipt,head]=await Promise.all([
+    rpc.getChainId(),rpc.getTransactionReceipt({hash:tx}),rpc.getBlock({blockTag:marketBlockTag(expected)})
+  ])
+  if(chain!==expected)throw Error('Unexpected network')
   if(head.number===null||head.number<receipt.blockNumber)return
   const block=await rpc.getBlock({blockNumber:receipt.blockNumber})
   if(!same(block.hash,receipt.blockHash))return

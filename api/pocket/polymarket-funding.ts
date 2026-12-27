@@ -55,9 +55,10 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     return s.current!
   }
   async function prepare(user:string,amount:string){
-    check(validAmount(amount)&&BigInt(amount)>=BigInt(Math.ceil(await d.baseMinimum()*1e6)))
-    const {wallet,walletId}=await account(user)
-    const prior=await d.read(user)
+    check(validAmount(amount))
+    // Only independent reads overlap. Keep deposit creation behind balance and pending checks.
+    const [minimum,{wallet,walletId},prior]=await Promise.all([d.baseMinimum(),account(user),d.read(user)])
+    check(BigInt(amount)>=BigInt(Math.ceil(minimum*1e6)))
     const active=prior?.current
     if(active&&['issuing','approval','sent'].includes(active.state))return view(active)
     check(await d.balance(wallet)>=BigInt(amount))
@@ -110,11 +111,11 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     check(r?.id===id)
     if(r.state!=='review'){const {challengeId:_,...result}=view(r);return result}
     check(userToken&&proof&&r.expires>d.now())
-    const {wallet,walletId}=await account(user)
+    const [{wallet,walletId},owner]=await Promise.all([account(user),d.marketOwner(user)])
     check(wallet===r.wallet&&walletId===r.walletId)
-    const owner=await d.marketOwner(user)
-    check(await d.deriveMarketWallet(owner)===r.market)
-    check(await d.balance(wallet)>=BigInt(r.amount)&&await d.approve(proof,user))
+    const [market,balance]=await Promise.all([d.deriveMarketWallet(owner),d.balance(wallet)])
+    check(market===r.market&&balance>=BigInt(r.amount)&&r.expires>d.now())
+    check(await d.approve(proof,user))
     let reserved=false
     try{
       const result=await d.create({chain:'base',userToken,walletId,walletAddress:wallet,callData:fundingBatch(r),
@@ -138,7 +139,7 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     const state=r.state
     const s=await d.update(user,s=>{
       check(s.current?.id===r!.id&&s.current.state===state&&(s.current.checkAfter??0)<=d.now())
-      return {...s,current:{...s.current,checkAfter:d.now()+(state==='sent'?(s.current.observedCredit?60000:15000):4000)}}
+      return {...s,current:{...s.current,checkAfter:d.now()+(state==='sent'?15000:4000)}}
     })
     r=s.current!
     if(state!=='sent'){
@@ -172,7 +173,7 @@ export function createFunding(overrides:Partial<typeof defaults>={}){
     if(wrap&&(Math.abs(proof.time-wrap.time)>180000||!verifiedWrap(proof.receipt,destination,r,wrap.units)))return view(r)
     // A safe transfer into this wallet is a refresh signal only. Never add its amount to the balance.
     const evidence={source:r.source,block:BigInt(r.sourceBlock),time:r.sourceTime,destinationTime:proof.time}
-    if(!r.observedCredit)r=await change(user,r,{observedCredit:destination,checkAfter:d.now()+60000})
+    if(!r.observedCredit)r=await change(user,r,{observedCredit:destination,checkAfter:d.now()+15000})
     onCredit?.()
     if(r.observedCredit!==destination||!matchedHistory(page,r,s.history,wrap?.bridgeId??destination,!!wrap)||
        !await d.linked(r,evidence,s.history))return view(r)
