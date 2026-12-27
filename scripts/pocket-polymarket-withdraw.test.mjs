@@ -236,9 +236,11 @@ for(const split of [false,true])test('Base delivery is distinct from settlement,
  assert.equal(result.state,'sent')
  assert.deepEqual(result.delivery,{sourceHash:source,txHash:destination,creditedUnits:'1997900',at:120000})
  assert.equal(c.db.current.credited,undefined)
+ assert.equal(c.db.current.observed.creditedUnits,'1997900')
  await assert.rejects(d.review(user,a,amount))
  c.time+=20000;c.behind=false
  assert.equal((await d.status(user,a,id)).state,'credited')
+ assert.equal(c.db.current.observed,undefined)
  assert.equal(c.calls,1)
 })
 

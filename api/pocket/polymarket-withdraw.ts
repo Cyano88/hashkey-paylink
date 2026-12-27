@@ -11,7 +11,7 @@ import {consumePocketPaymentApproval} from './payment-security.js'
 
 type Account={owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{reads?:number;bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
+type Job=Account&{observed?:{at:number;txHash:Hex;creditedUnits:string};reads?:number;bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
@@ -112,7 +112,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
    check(s.current?.id===j.id&&s.current.state===j.state&&s.current.after===j.after)
    return {...s,current:{...s.current,...patch}}
   })
-  if(patch.state==='credited'&&db.current&&d.update===deps.update){
+  if((patch.state==='credited'||patch.observed)&&db.current&&d.update===deps.update){
    const saved=db.current
    void import('./polymarket-activity.js').then(m=>m.notifyMarketCredit(user,'withdraw',saved)).catch(()=>{})
   }
@@ -203,12 +203,15 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
   const credited=credit&&verifyMovement(credit.receipt,dest,path,'credit')
   if(!credit||!credited||credit.time<proof.time||(pair&&Math.abs(credit.time-pair.time)>90000)||!await d.linked(path,{source,time:proof.time,block:proof.receipt.blockNumber,destinationTime:credit.time},past))return view(debit)
   if(credit.provisional){
-   // Display the actual wallet credit. Only the safe path below can write the
-   // final journal entry, unlock another withdrawal or send the notification.
+   // Store only a matched delivery. Keep the send lock and final ledger state
+   // unchanged. Push & Activity use this same transaction ID through settlement.
+   if(!debit.observed||debit.observed.txHash!==dest||debit.observed.creditedUnits!==credited||debit.observed.at!==credit.time){
+    await update(user,debit,{observed:{at:credit.time,txHash:dest,creditedUnits:credited}})
+   }
    if(d.update===deps.update)followMarketDelivery(id,()=>status(user,a,id))
    return {...view(debit),delivery:{at:credit.time,creditedUnits:credited,sourceHash:source,txHash:dest}}
   }
-  return view(await update(user,debit,{...split,state:'credited',creditedAt:credit.time,destination:dest,credited}))
+  return view(await update(user,debit,{...split,observed:undefined,state:'credited',creditedAt:credit.time,destination:dest,credited}))
  }
  async function pending(user:string,a:Account){
   const j=(await d.read(user))?.current

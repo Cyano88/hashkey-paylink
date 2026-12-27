@@ -20,7 +20,7 @@ test('one verified row per movement, unrelated same amount and other networks st
   assert.equal(new URL(notice.path,'https://pocket.hashpaylink.com').searchParams.get('receipt'),row.eventId)
   assert.ok(!JSON.stringify(row).includes(target))
  }
- assert.match(marketNotice(events.rows[0]).body,/2.099999 pUSD/)
+ assert.match(marketNotice(events.rows[0]).body,/2\.10 pUSD/)
  assert.match(marketNotice(events.rows[1]).body,/2.00 USDC/)
 })
 test('no success on failed, partial, pending or unverified rows',()=>{
@@ -75,4 +75,26 @@ test('immediate settlement alerts use the worker ID, timestamp and payload only 
   assert.equal(marketNotice(row).occurredAt,job.creditedAt)
  }
  assert.equal(calls.length,0)
+})
+
+test('observed withdrawal and final settlement share a single push identity and exact receipt',async()=>{
+ const job={...withdrawal,state:'sent',destination:undefined,credited:undefined,creditedAt:undefined,amount:'3302953',
+  observed:{at:now-1000,txHash:hash(4),creditedUnits:'3302383'}}
+ const final={...job,state:'credited',observed:undefined,creditedAt:now-1000,destination:hash(4),credited:'3302383'}
+ const early=marketEvents(undefined,{current:job})
+ const [row]=early.rows
+ assert.equal(row.paycrestStatus,'processing')
+ assert.equal(row.marketTransfer.confirming,true)
+ assert.equal(row.marketTransfer.creditedUnits,'3302383')
+ assert.equal(mergeMarketEvents([credit],early).length,1)
+ assert.equal(marketNotice(row).body,'3.30 USDC received on Base.')
+ const calls=[]
+ const send=async(...args)=>{calls.push(args);return true}
+ for(const j of [job,final])assert.equal(await notifyMarketCredit('u','withdraw',j,send),true)
+ assert.deepEqual(calls[0],calls[1])
+ for(const bad of [undefined,{...job.observed,at:now-601000},{...job.observed,txHash:'bad'},{...job.observed,creditedUnits:'0'}]){
+  assert.equal(await notifyMarketCredit('u','withdraw',{...job,observed:bad},send),false)
+ }
+ assert.equal(calls.length,2)
+ assert.equal(marketEvents(undefined,{current:final}).rows[0].paycrestStatus,'confirmed')
 })

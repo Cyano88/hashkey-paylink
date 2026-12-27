@@ -2,7 +2,7 @@ import {tradeKey,tradeRow,tradeNotice,rowTrade,type MarketTrade} from './polymar
 import {readDurableJson} from '../render-durable-store.js'
 import type {PocketActivityRow} from '../../src/pocket/lib/pocketSchemas.js'
 
-type Job={state:string;amount:string;credited?:string;source?:string;destination?:string;wallet?:string;base?:string;market:string;target?:string;sourceTime?:number;expires:number;creditedAt?:number}
+type Job={observed?:{at:number;txHash:string;creditedUnits:string};state:string;amount:string;credited?:string;source?:string;destination?:string;wallet?:string;base?:string;market:string;target?:string;sourceTime?:number;expires:number;creditedAt?:number}
 type Journal={current?:Job;history?:Job[]}
 const valid=(s?:string):s is string=>!!s&&/^0x[\da-f]{64}$/i.test(s)&&!/^0x0+$/i.test(s)
 const address=(s?:string):s is string=>!!s&&/^0x[\da-f]{40}$/i.test(s)
@@ -16,8 +16,15 @@ export function marketEvents(funding?:Journal,withdrawal?:Journal){
  const hashes=new Set<string>()
  for(const [direction,store] of [['fund',funding],['withdraw',withdrawal]] as const){
   const fund=direction==='fund'
-  for(const j of [store?.current,...(store?.history??[])]){
-   if(!j||j.state!=='credited'||!valid(j.source)||!valid(j.destination)||!units(j.amount)||!units(j.credited))continue
+  for(const job of [store?.current,...(store?.history??[])]){
+   if(!job)continue
+   // A sent intent alone is never a receipt. Only a recent verified Base
+   // observation can be displayed while waiting for the safe head.
+   const seen=!fund&&job===store?.current&&job.state==='sent'?job.observed:undefined
+   if(seen&&(!Number.isSafeInteger(seen.at)||seen.at>Date.now()||Date.now()-seen.at>=600000))continue
+   if(!seen&&job.state!=='credited')continue
+   const j=seen?{...job,destination:seen.txHash,credited:seen.creditedUnits,creditedAt:seen.at}:job
+   if(!valid(j.source)||!valid(j.destination)||!units(j.amount)||!units(j.credited))continue
    const wallet=fund?j.wallet:j.base
    if(!address(wallet)||!address(j.market))continue
    const hash=(fund?j.source:j.destination).toLowerCase()
@@ -27,9 +34,9 @@ export function marketEvents(funding?:Journal,withdrawal?:Journal){
    const eventId='polymarket:'+direction+':'+hash
    const label=fund?'Polymarket funded':'Polymarket withdrawal'
    rows.push({eventId,ts,chain:'base',txHash:hash,assetSymbol:'USDC',amount:decimal(fund?j.amount:j.credited),
-    source:fund?'wallet-withdrawal':'wallet-deposit',direction:fund?'out':'in',paycrestStatus:'confirmed',settlementType:'wallet_transfer',
+    source:fund?'wallet-withdrawal':'wallet-deposit',direction:fund?'out':'in',paycrestStatus:seen?'processing':'confirmed',settlementType:'wallet_transfer',
     payer:fund?wallet:j.market,recipient:fund?j.market:wallet,activityLabel:label,memo:label,
-    marketTransfer:{direction,amountUnits:j.amount,creditedUnits:j.credited,sourceHash:j.source,txHash:j.destination,at:ts}
+    marketTransfer:{...(seen&&{confirming:true}),direction,amountUnits:j.amount,creditedUnits:j.credited,sourceHash:j.source,txHash:j.destination,at:ts}
    } as PocketActivityRow)
   }
  }
@@ -56,12 +63,13 @@ export function marketNotice(row:PocketActivityRow){
  if(trade)return tradeNotice(trade)
  const transfer=(row as PocketActivityRow&{marketTransfer?:{creditedUnits:string;direction:string}}).marketTransfer
  if(!transfer||!units(transfer.creditedUnits))return
- const fund=transfer.direction==='fund',[whole,fraction='']=decimal(transfer.creditedUnits).split('.')
- const amount=whole+'.'+fraction.padEnd(2,'0')
+ const fund=transfer.direction==='fund'
+ const cents=(BigInt(transfer.creditedUnits)+5000n)/10000n
+ const amount=BigInt(transfer.creditedUnits)<10000n?'<0.01':String(cents/100n)+'.'+String(cents%100n).padStart(2,'0')
  return {occurredAt:row.ts,title:fund?'Polymarket funded':'Withdrawal received',body:fund?amount+' pUSD added to your Polymarket balance.':amount+' USDC received on Base.',
   path:'/activity?receipt='+encodeURIComponent(row.eventId),tag:'pocket-'+row.eventId}
 }
-// Called only after the credited journal write commits. The worker uses the
+// Called after a matched observation or final credit is persisted. The worker uses the
 // identical event ID and durable delivery claim if this attempt fails.
 export async function notifyMarketCredit(owner:string,direction:'fund'|'withdraw',job:Job,send?:typeof import('./push-devices.js').sendPocketPush){
  const single={current:job}
