@@ -100,3 +100,41 @@ test('Trading snapshot uses only signed GETs for deposit collateral and close-on
  response={balance:'-1',allowances:{}}
  await assert.rejects(read())
 })
+test('BUY and SELL account reads keep secrets server-only and query the correct V2 asset and spender',async()=>{
+ const f=await fixture()
+ assert.equal(await f.run(),'saved')
+ const wallet='0x'+'3'.repeat(40)
+ const spender='0xe3333700ca9d93003f00f0f71f8515005f6c00aa'
+ let side='SELL',balance='5000000',approval=balance,closed=true,expires=Date.now()+60000
+ const requests=[]
+ const request=async(url,o)=>{
+  assert.equal(o.method,'GET')
+  assert.equal(o.headers.POLY_API_KEY,'fixture-key')
+  assert.equal(o.redirect,'error')
+  const u=new URL(url)
+  assert.equal(u.origin,'https://clob.polymarket.com')
+  requests.push(u.pathname)
+  if(u.pathname==='/auth/ban-status/closed-only')return Response.json({closed_only:closed})
+  if(u.pathname==='/data/orders')return Response.json({data:[],next_cursor:'LTE='})
+  assert.equal(u.pathname,'/balance-allowance')
+  assert.equal(u.searchParams.get('asset_type'),side==='BUY'?'COLLATERAL':'CONDITIONAL-V2')
+  assert.equal(u.searchParams.get('token_id'),side==='BUY'?null:'12')
+  assert.equal(u.searchParams.get('signature_type'),'3')
+  return Response.json({balance,allowances:{[spender]:approval},secret:'never-return'})
+ }
+ const read=()=>tradingSnapshot(f.owner,'v2',f.db,request,f.key,{wallet,input:{side}},async()=>({side,asset:'12',required:'5000000',expires}))
+ const result=await read()
+ assert.equal(result.reason,'checked')
+ assert.doesNotMatch(JSON.stringify(result),/fixture-key|never-return/)
+ assert.equal(requests.length,3)
+ approval='0'
+ assert.equal((await read()).reason,'approval')
+ balance='0'
+ assert.equal((await read()).reason,'insufficient')
+ side='BUY'
+ assert.equal((await read()).reason,'closeOnly')
+ closed=false
+ assert.equal((await read()).reason,'insufficient')
+ expires=0
+ await assert.rejects(read(),/expired/)
+})

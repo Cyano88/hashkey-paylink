@@ -62,7 +62,7 @@ export async function loadBoard(read=fetch,clock=Date.now){
   return markets.filter(({i})=>i.closesAt*1000>now).map(({i,m,up,down,target})=>{
     const yesAsk=ask(byId.get(up),m.conditionId,now),noAsk=ask(byId.get(down),m.conditionId,now)
     const paused=m.acceptingOrders!==true||(!yesAsk&&!noAsk)
-    return {...i,paused,yesAsk:paused?null:yesAsk,noAsk:paused?null:noAsk,
+    return {...i,up,down,paused,yesAsk:paused?null:yesAsk,noAsk:paused?null:noAsk,
       target,title:m.question,rules:m.description,minimumShares:m.orderMinSize,conditionId:m.conditionId}
   })
 }
@@ -83,6 +83,12 @@ export function boardReader(load=loadBoard,clock=Date.now){
   }
 }
 const board=boardReader()
+export async function resolveOutcome(ticker:string,outcome:'Up'|'Down'){
+  const row=(await board()).find(x=>x.ticker===ticker)
+  if(!row||row.paused||row.closesAt*1000<=Date.now()||!['Up','Down'].includes(outcome))throw Error('Market closed')
+  return {condition:row.conditionId,asset:outcome==='Up'?row.up:row.down,other:outcome==='Up'?row.down:row.up,
+    closesAt:row.closesAt,minimum:row.minimumShares}
+}
 export async function marketView(query:Record<string,unknown>,get=board){
   if(Object.keys(query).some(k=>!['view','series','contract'].includes(k)))throw Object.assign(Error(),{status:400})
   if(query.view==='markets'){

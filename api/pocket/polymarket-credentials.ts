@@ -3,6 +3,7 @@ import {createWalletClient,getAddress,http,recoverTypedDataAddress,type Address}
 import {polygon} from 'viem/chains'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 
+import {checkDepth,reservations,type CheckOrder} from './polymarket-order-check.js'
 type Owner={id:string;walletId:string;address:Address}
 type Cred={apiKey:string;secret:string;passphrase:string}
 type RecordV1={sealed:string}|{attempt:string;until:number}
@@ -62,7 +63,7 @@ function collateralUnits(x:unknown){
  if(typeof x!=='string'||!/^\d{1,78}$/.test(x)||BigInt(x)>=1n<<256n)throw Error('Invalid collateral response')
  return BigInt(x)
 }
-export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request:typeof fetch=fetch,key=process.env.POCKET_POLYMARKET_CREDENTIAL_KEY_V1??''){
+export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request:typeof fetch=fetch,key=process.env.POCKET_POLYMARKET_CREDENTIAL_KEY_V1??'',order?:{wallet:Address;input:CheckOrder},depthRead=checkDepth){
  if(!supportedProtocol(protocol))throw Error('Invalid market version')
  const v=vault(w,key)
  const row=await db.read(v.index)
@@ -71,21 +72,32 @@ export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request
  const signer=createWalletClient({account:w.address,chain:polygon,transport:http()})
  const {createL2Headers}=await import('@polymarket/clob-client-v2')
  const signal=AbortSignal.timeout(5500)
- async function read(path:'/balance-allowance'|'/auth/ban-status/closed-only'){
+ const depth=order?await depthRead(order.input,request):undefined
+ if(depth&&protocol!=='v2')throw Error()
+ async function read(path:'/balance-allowance'|'/auth/ban-status/closed-only'|'/data/orders',cursor?:string){
   const signed=await createL2Headers(signer,{key:data.apiKey,secret:data.secret,passphrase:data.passphrase},{method:'GET',requestPath:path})
   if(getAddress(signed.POLY_ADDRESS)!==getAddress(w.address))throw Error()
-  const query=path==='/balance-allowance'?'?asset_type=COLLATERAL&signature_type=3':''
+  const query=path==='/data/orders'?'?next_cursor='+encodeURIComponent(cursor!):path!=='/balance-allowance'?'':depth?.side==='SELL'
+    ?'?asset_type=CONDITIONAL-V2&signature_type=3&token_id='+depth.asset:'?asset_type=COLLATERAL&signature_type=3'
   const response=await request(host+path+query,{method:'GET',signal,credentials:'omit',redirect:'error',cache:'no-store',
    headers:Object.fromEntries(Object.entries(signed).map(([k,val])=>[k,String(val)]))})
   if(!response.ok)throw Error('Exchange check unavailable')
   return response.json()
  }
- const [cash,restrictions]=await Promise.all([read('/balance-allowance'),read('/auth/ban-status/closed-only')])
+ const [cash,restrictions,reserved]=await Promise.all([read('/balance-allowance'),read('/auth/ban-status/closed-only'),
+   depth&&order?reservations(order.wallet,depth.asset,depth.side,cursor=>read('/data/orders',cursor)):0n])
  if(typeof restrictions?.closed_only!=='boolean'||!cash?.allowances||typeof cash.allowances!=='object'||Array.isArray(cash.allowances))throw Error()
  const matching=Object.entries(cash.allowances).filter(([address])=>address.toLowerCase()===exchanges[protocol])
  if(matching.length>1)throw Error()
  const balance=collateralUnits(cash.balance)
  const allowance=matching.length?collateralUnits(matching[0][1]):0n
+ if(depth){
+  if(Date.now()>=depth.expires)throw Error('Price expired')
+  const required=BigInt(depth.required)
+  const reason=restrictions.closed_only&&depth.side==='BUY'?'closeOnly':balance<required?'insufficient':
+    balance<required+reserved?'reserved':allowance<required+reserved?'approval':'checked'
+  return {state:'review' as const,reason,depth,reservedUnits:String(reserved)}
+ }
  // This is not spendable balance. Open orders and fees must be checked at review.
  return {state:'checked' as const,protocol,balanceUnits:balance.toString(),approvedUnits:(allowance<balance?allowance:balance).toString(),closedOnly:restrictions.closed_only}
 }

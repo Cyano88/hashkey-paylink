@@ -28,7 +28,8 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
   res.setHeader('Cache-Control','no-store')
   const inspectDeposit=req.body?.action==='inspectMarketSigner'&&(req.body?.includeDeposit===true||req.body?.includeDeposit==='withLogin')
   const login=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'login')
-  const snapshot=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'tradingSnapshot')
+  const review=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'orderCheck')
+  const snapshot=review||req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'tradingSnapshot')
   const transfer=req.body?.action==='inspectMarketSigner'&&Object.hasOwn(req.body,'transfer')
   const create=req.body?.action==='prepareMarketSigner'
   const activate=create&&req.body.activateDeposit===true
@@ -41,7 +42,10 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
   try{
     if(snapshot){
       const {supportedProtocol}=await import('./polymarket-credentials.js')
-      if(!supportedProtocol(req.body.tradingSnapshot))return res.sendStatus(400)
+      if(review){
+        const {validCheck}=await import('./polymarket-order-check.js')
+        if(!validCheck(req.body.orderCheck))return res.sendStatus(400)
+      }else if(!supportedProtocol(req.body.tradingSnapshot))return res.sendStatus(400)
       const {permitBridgeRequest}=await import('./polymarket-transfer.js')
       if(!permitBridgeRequest('market-read:'+id))return res.sendStatus(429)
     }
@@ -66,7 +70,9 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
         const deposit=await (d.deposit??inspectWallet)(plan.address)
         if(!deposit.deployed)return res.json({ok:true,result:{state:'setup'}})
         const {tradingSnapshot}=await import('./polymarket-credentials.js')
-        const result=await (d.snapshot??tradingSnapshot)({id,walletId:plan.walletId,address:plan.address},req.body.tradingSnapshot)
+        const account={id,walletId:plan.walletId,address:plan.address}
+        const read=d.snapshot??tradingSnapshot
+        const result=review?await read(account,'v2',undefined,undefined,undefined,{wallet:deposit.address,input:req.body.orderCheck}):await read(account,req.body.tradingSnapshot)
         return res.json({ok:true,result})
       }
       if(!prior)await d.save(id,current=>{
