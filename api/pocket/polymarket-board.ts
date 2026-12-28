@@ -83,12 +83,32 @@ export function boardReader(load=loadBoard,clock=Date.now){
   }
 }
 const board=boardReader()
-export async function resolveOutcome(ticker:string,outcome:'Up'|'Down'){
-  const row=(await board()).find(x=>x.ticker===ticker)
-  if(!row||row.paused||row.closesAt*1000<=Date.now()||!['Up','Down'].includes(outcome))throw Error('Market closed')
-  return {condition:row.conditionId,asset:outcome==='Up'?row.up:row.down,other:outcome==='Up'?row.down:row.up,
-    closesAt:row.closesAt,minimum:row.minimumShares}
+// Resolve only this round. Never depend on other markets' books to submit.
+// An order still requires fresh CLOB metadata and depth in checkDepth.
+export function orderResolver(read=fetch,clock=Date.now){
+ const cache=new Map<string,{until:number;task:Promise<NonNullable<ReturnType<typeof parse>>>}>()
+ return async(ticker:string,outcome:'Up'|'Down')=>{
+  const now=clock(),i=intervals(now).find(x=>x.ticker===ticker)
+  if(!i||!['Up','Down'].includes(outcome))throw Error('Market closed')
+  for(const [k,v] of cache)if(v.until<=now)cache.delete(k)
+  let entry=cache.get(ticker)
+  if(!entry){
+   const task=list<Market>('https://gamma-api.polymarket.com/markets?slug='+i.slug,{cache:'no-store'},read).then(rows=>{
+    const parsed=rows.length===1&&parse(rows[0],i)
+    if(!parsed||parsed.m.acceptingOrders!==true)throw Error('Market closed')
+    return parsed
+   })
+   entry={task,until:Math.min(i.closesAt*1000,now+3000)}
+   cache.set(ticker,entry)
+   void task.catch(()=>{if(cache.get(ticker)===entry)cache.delete(ticker)})
+  }
+  const {m,up,down}=await entry.task
+  if(clock()>=i.closesAt*1000)throw Error('Market closed')
+  return {condition:m.conditionId,asset:outcome==='Up'?up:down,other:outcome==='Up'?down:up,
+   closesAt:i.closesAt,minimum:m.orderMinSize}
+ }
 }
+export const resolveOutcome=orderResolver()
 export async function marketView(query:Record<string,unknown>,get=board){
   if(Object.keys(query).some(k=>!['view','series','contract'].includes(k)))throw Object.assign(Error(),{status:400})
   if(query.view==='markets'){

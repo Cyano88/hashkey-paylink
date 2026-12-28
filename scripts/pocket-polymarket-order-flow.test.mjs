@@ -184,6 +184,7 @@ for(const side of ['BUY','SELL']){
    services.review=()=>review(side,{},now,buy?{asks:[{price:move===1?'0.53':'0.54',size:'50'}]}:{bids:[{price:move===1?'0.50':'0.49',size:'50'}]})
    const result=await api.submit(id,sig)
    assert.equal(result.state,move===1?'checking':'expired')
+   if(move===2)assert.equal(result.reason,'price')
    assert.equal(posts.length,move===1?1:0)
   }
  })

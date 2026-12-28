@@ -1,3 +1,4 @@
+import {resolveOutcome} from './polymarket-board.js'
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto'
 import {createWalletClient,getAddress,http,maxUint256,recoverTypedDataAddress,type Address} from 'viem'
 import {polygon} from 'viem/chains'
@@ -74,8 +75,12 @@ export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request
  const {createL2Headers}=await import('@polymarket/clob-client-v2')
  const signal=AbortSignal.timeout(5500)
  const info=order&&(order.capacity||order.permission)?await marketRead(order.input,request,signal):undefined
- const depth=order&&!info?await depthRead(order.input,request):undefined
- const instrument=info??depth
+ // Resolve the verified outcome once, then read live depth, restrictions,
+ // balance and outstanding reservations concurrently for the same instrument.
+ const input=order&&!info?order.input:undefined
+ const resolved=input&&depthRead===checkDepth?await resolveOutcome(input.ticker,input.outcome):undefined
+ const preview=input&&!resolved?await depthRead(input,request):undefined
+ const instrument=info??preview??(input&&resolved?{asset:resolved.asset,side:input.side}:undefined)
  if(instrument&&protocol!=='v2')throw Error()
  async function read(path:'/balance-allowance'|'/auth/ban-status/closed-only'|'/data/orders',cursor?:string){
   const signed=await createL2Headers(signer,{key:data.apiKey,secret:data.secret,passphrase:data.passphrase},{method:'GET',requestPath:path})
@@ -87,7 +92,9 @@ export async function tradingSnapshot(w:Owner,protocol:Protocol,db=store,request
   if(!response.ok)throw Error('Exchange check unavailable')
   return response.json()
  }
- const [cash,restrictions,reserved]=await Promise.all([read('/balance-allowance'),read('/auth/ban-status/closed-only'),
+ const [depth,cash,restrictions,reserved]=await Promise.all([
+   input&&resolved?depthRead(input,request,async()=>resolved):preview,
+   read('/balance-allowance'),read('/auth/ban-status/closed-only'),
    instrument&&order?reservations(order.wallet,instrument.asset,instrument.side,cursor=>read('/data/orders',cursor)):0n])
  if(typeof restrictions?.closed_only!=='boolean'||!cash?.allowances||typeof cash.allowances!=='object'||Array.isArray(cash.allowances))throw Error()
  const matching=Object.entries(cash.allowances).filter(([address])=>address.toLowerCase()===exchanges[protocol])

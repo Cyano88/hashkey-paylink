@@ -84,9 +84,11 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       if(!permitBridgeRequest(id))return res.sendStatus(429)
     }
     if(permissionStep)permissionStep='wallet'
-    const link=await d.link(id)
+    // These independent reads share the same authenticated identity. Validate
+    // the link and matching wallet before using any of the returned data.
+    const parallel=trade||transfer
+    const [link,previous,inventory]=await Promise.all([d.link(id),d.read(id),parallel?d.inventory(token):undefined])
     requireMatch(link&&link.privyUserId===id)
-    const [previous,inventory]=transfer?await Promise.all([d.read(id),d.inventory(token)]):[await d.read(id),undefined] as const
     requireMatch(!previous||previous.baseId===link.circleWalletId)
     if(snapshot&&!previous?.walletId)return res.json({ok:true,result:{state:'setup'}})
     const wallets=inventory??await d.inventory(token)
@@ -230,7 +232,6 @@ async function inspectWallet(owner:Address):Promise<Deposit>{
   const chain=rpc?{...polygon,rpcUrls:{default:{http:[rpc]}}}:polygon
   const transport=http(undefined,{timeout:3000,retryCount:0})
   const client=createPublicClient({chain,transport})
-  if(await client.getChainId()!==137)throw Error()
   const wallet=createWalletClient({account:owner,chain,transport})
   const relay=new RelayClient('https://relayer-v2.polymarket.com',137,wallet,undefined,undefined,{chain})
   let timer:ReturnType<typeof setTimeout>|undefined
@@ -238,7 +239,8 @@ async function inspectWallet(owner:Address):Promise<Deposit>{
     const address=getAddress(await Promise.race([relay.deriveDepositWalletAddress(),
       new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error()),5000)})]))
     if(address===owner||address===zeroAddress)throw Error()
-    const code=await client.getCode({address})
+    const [chainId,code]=await Promise.all([client.getChainId(),client.getCode({address})])
+    if(chainId!==137)throw Error()
     return {address,deployed:!!code&&code!=='0x'}
   }finally{clearTimeout(timer)}
 }

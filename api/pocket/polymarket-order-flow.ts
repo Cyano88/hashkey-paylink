@@ -37,7 +37,7 @@ export function boundedDepth(d:Review['depth']){
  return {...d,quotedLimit:d.limit,limit:String(limit),shares:buy?String(output):d.shares,takerAmount:String(output),minimumReceived:String(output-fee)}
 }
 type Account={id:string;walletId:string;address:Address;deposit:Address}
-type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired'}
+type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired';reason?:'price'|'verification'|'timeout'}
 type Row={device?:true;bounded?:boolean;matched?:Extract<Result,{fills:unknown}>;attempt?:string;input:CheckOrder;packed:string;status:Status}
 type Journal={pending:(scope:string)=>Promise<string[]>;read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
 const queue=(scope:string)=>'pocket:pm-pending:1:'+scope
@@ -133,12 +133,15 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   if(!!row.device!==!!s.device||clock()>=env.expires)return advance(id,['signing'],{state:'expired'})
   requireOrder(await s.eligible(row.input.side)===true)
   let fresh:Review,body:Awaited<ReturnType<typeof signedOrder>>
+  let reason:'price'|'verification'='verification'
   try{
    fresh=await s.review(row.input)
+   if(fresh.reason==='checked'&&fresh.depth.asset===String(env.typed.message.contents.tokenId)&&
+      (row.input.side==='BUY'?BigInt(fresh.depth.limit)>BigInt(env.limit):BigInt(fresh.depth.limit)<BigInt(env.limit)))reason='price'
    body=await signedOrder(env,signature,fresh,w.address,w.deposit,clock())
   }catch(error){
    // No exchange request was made. Never clear a concurrently claimed submission.
-   if(row.bounded)return advance(id,['signing'],{state:'expired'})
+   if(row.bounded)return advance(id,['signing'],{state:'expired',reason:clock()>=env.expires?'timeout':reason})
    throw error
   }
   const deadline=Math.min(env.expires,fresh.depth.expires)

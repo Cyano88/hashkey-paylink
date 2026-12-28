@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {intervals,loadBoard,marketView,boardReader} from '../api/pocket/polymarket-board.ts'
+import {orderResolver,intervals,loadBoard,marketView,boardReader} from '../api/pocket/polymarket-board.ts'
 const now=Date.now(),i=intervals(now)[12],conditionId='0x'+'1'.repeat(64)
 function read(overrides={},book={}){
   const row={slug:i.slug,version:'v2',active:true,closed:false,acceptingOrders:true,conditionId,
@@ -44,4 +44,18 @@ test('coalesces concurrent calls and never reuses expired interval',async()=>{
 test('public read smoke',{skip:!process.env.LIVE_POLY_READ},async()=>{
   const data=await loadBoard()
   assert.ok(data.some(m=>m.yesAsk&&m.noAsk&&m.target))
+})
+
+test('immediate orders resolve just one current market, coalesce reads and refuse stale or paused rounds',async()=>{
+ let count=0,at=now
+ const resolve=orderResolver(async url=>{
+  count++
+  assert.equal(new URL(url).searchParams.getAll('slug').join(),i.slug)
+  return read()(url)
+ },()=>at)
+ const [up,down]=await Promise.all([resolve(i.ticker,'Up'),resolve(i.ticker,'Down')])
+ assert.deepEqual([up.asset,down.asset,count],['2','1',1])
+ at=i.closesAt*1000
+ await assert.rejects(resolve(i.ticker,'Up'))
+ await assert.rejects(orderResolver(read({acceptingOrders:false}),()=>now)(i.ticker,'Up'))
 })
