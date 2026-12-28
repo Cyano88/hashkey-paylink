@@ -14,6 +14,27 @@ function label(s:unknown) {
   return s
 }
 
+// The Data API may mark both outcomes redeemable while still reporting
+// the last trade. Only a closed book with a single verified winner settles it.
+type Winner={token:string;outcome:string;other:string;otherOutcome:string}
+const winners=new Map<string,Winner>()
+async function winner(condition:string,request:typeof fetch){
+  const cached=request===fetch&&winners.get(condition)
+  if(cached)return cached
+  const res=await request('https://clob.polymarket.com/markets/'+condition,{signal:AbortSignal.timeout(3000),redirect:'error',cache:'no-store'})
+  if(!res.ok)return
+  const m=await res.json()
+  if(m.condition_id!==condition||m.closed!==true||m.accepting_orders!==false||!Array.isArray(m.tokens)||m.tokens.length!==2)return
+  const a=m.tokens.find((t:any)=>t.winner===true&&t.price===1)
+  const b=m.tokens.find((t:any)=>t.winner===false&&t.price===0)
+  if(!a||!b||a.token_id===b.token_id||a.outcome===b.outcome)return
+  const result:Winner={token:a.token_id,outcome:a.outcome,other:b.token_id,otherOutcome:b.outcome}
+  if(request===fetch){
+    if(winners.size>=512)winners.delete(winners.keys().next().value!)
+    winners.set(condition,result)
+  }
+  return result
+}
 export async function positions(wallet:Address,view:View,cursor:string,request=fetch) {
   const url=new URL('https://data-api.polymarket.com/v2/positions')
   url.searchParams.set('user',wallet)
@@ -51,6 +72,29 @@ export async function positions(wallet:Address,view:View,cursor:string,request=f
       realizedPnl:numberOrNull(row.realized_pnl),unrealizedPnl:numberOrNull(row.unrealized_pnl),
       totalPnl:numberOrNull(row.total_pnl)}
   })
+  if(view==='current'){
+    const checks=new Map<string,ReturnType<typeof winner>>()
+    await Promise.all(items.map(async(p,i)=>{
+      const slug=/^(btc|eth|sol|xrp|hype|zec)-updown-(5m|15m|1h)-(\d{10})$/.exec(data[i].slug)
+      const ended=slug&&Number(slug[3])+(slug[2]==='1h'?3600:slug[2]==='15m'?900:300)<=Date.now()/1000
+      if(p.status!=='REDEEMABLE'&&!ended&&!data[i].redeemable)return
+      p.status='AWAITING'
+      p.value=p.price=p.unrealizedPnl=p.totalPnl=null
+      if(!p.shares||p.shares<=0)return
+      if(!checks.has(p.condition))checks.set(p.condition,winner(p.condition,request).catch(()=>undefined))
+      const final=await checks.get(p.condition)
+      if(!final)return
+      const won=final.token===p.token&&final.outcome===p.outcome
+      if(!won&&(final.other!==p.token||final.otherOutcome!==p.outcome))return
+      p.status='REDEEMABLE'
+      p.price=won?1:0
+      p.value=won?p.shares:0
+      if(p.averagePrice!=null){
+        p.unrealizedPnl=p.value-p.averagePrice*p.shares
+        p.totalPnl=p.unrealizedPnl+(p.realizedPnl??0)
+      }
+    }))
+  }
   return {items,next}
 }
 

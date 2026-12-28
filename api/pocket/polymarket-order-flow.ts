@@ -243,6 +243,10 @@ export async function verifiedMarketOrders(w:Account,eligible:Services['eligible
   builderCode:()=>process.env.POLYMARKET_BUILDER_CODE?.trim(),
   async review(input){
    const result=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input})
+   if(result.state==='review'&&input.side==='SELL'){
+    if(result.reason==='insufficient')throw Error('SELL_BALANCE')
+    if(result.reason==='reserved')throw Error('SELL_RESERVED')
+   }
    requireOrder(result.state==='review'&&(result.reason==='checked'||result.reason==='approval'))
    return result
   }

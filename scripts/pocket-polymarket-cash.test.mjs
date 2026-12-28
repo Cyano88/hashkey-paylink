@@ -186,3 +186,16 @@ test('portfolio exposes SELL only for current supported open rounds',async()=>{
  assert.equal(page.items[0].closesAt,w.closesAt)
  assert.ok(page.items.slice(1).every(x=>!x.marketTicker))
 })
+
+test('expired ETH round ignores stale mark and requires a final result',async()=>{
+ const condition='0x'+'ab'.repeat(32)
+ const data=[{proxy_wallet:market,condition_id:condition,token_id:'11',title:'Ethereum',slug:'eth-updown-15m-1798458300',outcome:'Up',status:'REDEEMABLE',current_size:117.3333,current_value:0.05866665,current_price:0.0005}]
+ const lookup=async(closed)=>positions(market,'current','',async url=>Response.json(url instanceof URL?{data,pagination:{has_more:false}}:{
+  condition_id:condition,closed,accepting_orders:false,tokens:[{token_id:'11',outcome:'Up',winner:false,price:0},{token_id:'12',outcome:'Down',winner:true,price:1}]}))
+ const waiting=await lookup(false)
+ assert.equal(waiting.items[0].status,'AWAITING')
+ assert.equal(waiting.items[0].value,null)
+ assert.equal((await lookup(true)).items[0].value,0)
+ data[0].token_id='12';data[0].outcome='Down'
+ assert.equal((await lookup(true)).items[0].value,117.3333)
+})

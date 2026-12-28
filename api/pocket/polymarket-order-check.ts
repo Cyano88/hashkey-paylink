@@ -75,7 +75,8 @@ export async function checkDepth(input:CheckOrder,read=fetch,resolve=resolveOutc
  check(b?.version==='v2'&&b.market===condition&&b.asset_id===asset&&b.neg_risk===false&&m.mos===minimum&&Number(b.min_order_size)===minimum&&
   [0.1,0.01,0.005,0.0025,0.001,0.0001].includes(m.mts)&&[0.1,0.01,0.005,0.0025,0.001,0.0001].includes(Number(b.tick_size)))
  const at=Number(b.timestamp),now=clock()
- check(Number.isSafeInteger(at)&&at<=now+1000&&now-at<=5000&&now<closesAt*1000)
+ check(Number.isSafeInteger(at)&&at<=now+1000&&now<closesAt*1000)
+ if(now-at>5000)throw Error('Price expired')
  // The live book can lag a tick change. Only accept a price valid under both schedules.
  const bookStep=decimal(String(b.tick_size)),metaStep=decimal(String(m.mts))
  const shares=BigInt(input.shares??'0')
@@ -131,6 +132,7 @@ export async function checkDepth(input:CheckOrder,read=fetch,resolve=resolveOutc
   fees+=fill*rate*price*(scale-price)
   if(!remaining)break
  }
+ if(!buy&&!bids.length)throw Error('SELL_NO_BIDS')
  if(remaining)throw Error('Insufficient order book depth')
  check(limit%metaStep===0n)
  const fee=(fees+scale**3n-1n)/scale**3n

@@ -139,7 +139,18 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
           const factory=d.orders??verifiedMarketOrders
           const api=await factory({...account,deposit:deposit.address},eligible,d.approve,device)
           if(command.action==='submit')res.setHeader?.('Cache-Control','private, no-store')
-          const result=await dispatchOrder(api,command,proof)
+          const result=await dispatchOrder(api,command,proof).catch(error=>{
+            if(command.action!=='review'||command.input.side!=='SELL')throw error
+            const reason=error instanceof Error?error.message:''
+            const code=reason==='Insufficient order book depth'?'SELL_DEPTH':
+              reason==='Price expired'?'SELL_STALE':
+              ['SELL_BALANCE','SELL_RESERVED','SELL_NO_BIDS'].includes(reason)?reason:
+              reason==='Exchange check unavailable'?'SELL_EXCHANGE':'SELL_REVIEW'
+            console.warn('[pm-sell-review]',code)
+            res.status(409).json({ok:false,code})
+            return null
+          })
+          if(!result)return
           if(device&&'state' in result&&result.state==='permissionRequired'&&!d.walletPermissions){
             return res.status(403).json({ok:false,code:'TRADING_PERMISSION_UNAVAILABLE'})
           }
