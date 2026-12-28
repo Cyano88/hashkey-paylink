@@ -15,6 +15,7 @@ type Project = {
   ownerId: string
   ownerEmail: string
   removal?: unknown
+  businessPausedAt?:string
   team?: Membership[]
 }
 type Store = { projects: Record<string, Project> }
@@ -29,7 +30,7 @@ function invited(member: Membership, identity: Identity) {
 
 export function teamIndex(store: Store | undefined, identity: Identity) {
   return Object.values(store?.projects ?? {}).flatMap(project => {
-    if (project.removal) return []
+    if (project.removal || project.businessPausedAt) return []
     const owner = project.ownerId === identity.userId
     const members = (project.team ?? []).filter(member =>
       owner || member.userId === identity.userId || invited(member, identity))

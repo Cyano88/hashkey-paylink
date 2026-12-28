@@ -207,7 +207,6 @@ import developerCliAuthHandler from './api/developer-cli-auth.js'
 import developerCliKeysHandler from './api/developer-cli-keys.js'
 import { cliRequestScope } from './api/developer-cli-grants.js'
 import agenticCheckoutWalletPayHandler from './api/agentic-checkout-wallet-pay.js'
-import polymarketFundingCheckoutsHandler from './api/polymarket-funding-checkouts.js'
 import { pocketBillsCatalogHandler, pocketBillsPayHandler, pocketBillsQuoteHandler, pocketBillsVerifyHandler } from './api/pocket/bills.js'
 import { pocketBillsRefundHandler, pocketBillsUserRefundHandler } from './api/pocket/bills-refunds.js'
 import vtpassBillsWebhookHandler from './api/pocket/bills-webhook.js'
@@ -289,7 +288,6 @@ app.get('/pocket/identity-frame', (req, res) => {
 })
 
 const vtpassWebhookLimiter = rateLimit({ name: 'vtpass-webhook', windowMs: 60_000, max: 60 })
-const hashPayStreamArcWebhookLimiter = rateLimit({ name: 'hashpaystream-arc-webhook', windowMs: 60_000, max: 120 })
 
 app.post('/api/pocket/kyc/callback', rateLimit({ name: 'smile-callback', windowMs: 60_000, max: 120 }), express.json({ limit: '1536kb' }), pocketKycCallback)
 app.post('/api/paycrest-webhook', express.raw({ type: 'application/json', limit: '128kb' }), paycrestWebhookHandler)
@@ -565,7 +563,6 @@ app.get('/api/v2/checkouts',           readLimiter, hostedCheckoutsHandler)
 app.post('/api/v2/checkouts/stock-swap', strictLimiter, hostedStockCheckoutSwapHandler)
 app.post('/api/v2/checkouts',          strictLimiter, hostedCheckoutsHandler)
 app.all('/api/v2/checkouts',           strictLimiter, hostedCheckoutsHandler)
-app.all('/api/v2/funding/polymarket/checkouts', strictLimiter, polymarketFundingCheckoutsHandler)
 app.all('/api/pocket/bills/quote',     billsQuoteLimiter, billsBrowserBoundary, pocketBillsQuoteHandler)
 app.get('/api/pocket/bills/catalog',   billsQuoteLimiter, billsBrowserBoundary, pocketBillsCatalogHandler)
 app.post('/api/pocket/bills/verify',   billsQuoteLimiter, billsBrowserBoundary, pocketBillsVerifyHandler)

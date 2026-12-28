@@ -26,7 +26,7 @@ export function paymentStatus(group:PaymentGroup,checkout?:StatusCheckout,fundin
   &&!events.some(e=>e.details.txHash||e.details.paymentTransaction||e.details.bridgeTransaction||e.details.transaction||e.details.transactionHash)
  if(refunded){status='refunded';note='The provider reported a refund.'}
  else if(group.product==='funding'&&funded){status='paid';note='Account funded.'}
- else if(group.product==='checkout'&&(paid||has(['payment.paid'])||checkout?.payout?.status==='delivered')){status='paid';note=checkout?.settlement?(checkout.payout?.status==='delivered'?'Bank payout delivered.':'Payment received; bank payout '+(checkout.payout?.status??'pending')+'.'):'Payment confirmed.'}
+ else if(group.product==='checkout'&&(paid||has(['payment.paid'])||['delivered','settled'].includes(checkout?.payout?.status??''))){status='paid';note=checkout?.settlement?(['settled','delivered'].includes(checkout.payout?.status??'')?'Bank payout delivered.':'Payment received; bank payout '+(checkout.payout?.status??'pending')+'.'):'Payment confirmed.'}
  else if(expiredUnsubmitted){status='expired';note='The payment window closed before payment was submitted.'}
  else if(checkout?.payment?.status==='processing'||checkout?.payment?.status==='paid'||attempt?.status==='processing'||attempt?.status==='paid'||(group.product==='funding'&&(funding?.observation?.paymentStatus==='paid'||has(['funding.bridging','payment.paid','checkout.paid'])))) {status='processing';note=group.product==='funding'?'Payment received; account funding is in progress.':'Payment confirmation is in progress.'}
  else if(checkout){

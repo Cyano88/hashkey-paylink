@@ -44,7 +44,7 @@ export function checkoutReceipt(record:ReceiptCheckout,funding?:FundingReceiptEv
   ...(local?{merchantSettlementAmount:local.netAmountNgn,amountNgn:local.amountNgn,fiatCurrency:local.mode==='ugx'?'UGX' as const:'NGN' as const,bankSettlementStatus:payoutStatus||'processing'}:{})}
 }
 export async function fundingAwareCheckoutReceipt(record:ReceiptCheckout){
- const funding='providerFunding' in record&&record.providerFunding?await import('./polymarket-funding-checkouts.js').then(m=>m.readVerifiedFundingActivityRecords([record.providerFunding!.requestId],record.partnerId)).then(records=>records.get(record.providerFunding!.requestId)):undefined
+ const funding='providerFunding' in record&&record.providerFunding?await import('./legacy-funding-history.js').then(m=>m.readVerifiedFundingActivityRecords([record.providerFunding!.requestId],record.partnerId)).then(records=>records.get(record.providerFunding!.requestId)):undefined
  return checkoutReceipt(record,funding)
 }
 const readers={receipt:fundingAwareCheckoutReceipt,checkout:readReceiptCheckout,stockReceipt:readStockCheckoutReceipt,bscReceipt:readBscCheckoutByReceipt,registered:findRegisteredPaymentReceipt}

@@ -1,6 +1,6 @@
 import {Link} from 'react-router-dom'
 type Workspace={id:string;name:string;sections:string[];integrations:Array<{id:string;name:string;capabilities:string[];status:string}>}
-export const adminProductSections=[{id:'hosted_checkout',title:'Checkout',copy:'Apps accepting customer checkout payments.'},{id:'polymarket_funding',title:'Polymarket Funding',copy:'Apps funding customer Polymarket accounts.'},{id:'marketplace_payments',title:'Marketplace',copy:'Approved or configured marketplace apps. Payment activation is tracked separately.'}]
+export const adminProductSections=[{id:'hosted_checkout',title:'Merchant',copy:'Apps accepting customer checkout payments.'},{id:'marketplace_payments',title:'Marketplace',copy:'Approved or configured marketplace apps. Payment activation is tracked separately.'}]
 export function groupAdminProductApps(workspaces:Workspace[],approvedProjectIds:string[]=[]){
  const apps=new Map<string,{id:string;name:string;capabilities:string[];status:string;workspaceId:string;workspaceName:string}>()
  for(const workspace of workspaces.filter(w=>w.sections.includes('products')))for(const app of workspace.integrations)if(!apps.has(app.id))apps.set(app.id,{...app,workspaceId:workspace.id,workspaceName:workspace.name})

@@ -43,7 +43,7 @@ import { isAgentCheckoutNetwork, developerProductNetworks } from '../lib/develop
 import PaymentActivityPanel from '../developer/PaymentListPanel'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { CliGuide, OverviewPanel, ComingSoonProducts, type PortalSection } from '../developer/PortalPanels'
+import { CliGuide, OverviewPanel, type PortalSection } from '../developer/PortalPanels'
 import { usePrivy } from '@privy-io/react-auth'
 import { ArrowRight, Clock3, Store, X, ChevronsLeft, ChevronsRight, Menu, BookOpen, Building2, Home, ArrowLeft, LayoutDashboard, CreditCard, Code2, Settings2, Bot, Check, ChevronRight, Copy, KeyRound, Loader2, LogOut, Plus, RotateCw, UsersRound, UserRound, Webhook } from 'lucide-react'
 import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
@@ -595,7 +595,7 @@ export default function DeveloperPortalPage() {
                 <RemoveAppPanel key={active.id+':remove'} projectId={active.id} name={active.name} dirty={hasUnsavedChanges()} onBusy={setBusy} onRemoved={appRemoved}/></>}</>}
               {active && tab === 'keys' && <><button className="mb-4 min-h-11 text-sm font-medium text-blue-600 dark:text-blue-300" onClick={()=>void setTab('quickstart')}>View integration guide</button><KeysPanel onNavigate={setTab} project={active} keyNames={keyNames} setKeyNames={setKeyNames} newKey={newKey?.projectId === active.id ? newKey : null} busy={busy} onCreate={createKey} onRevoke={revokeKey} /></>}
               {active && draft?.id===active.id && tab === 'webhooks' && <WebhookPanel saving={projectSaving} draft={{ ...active, webhookUrl }} setDraft={value => setWebhookUrl(value.webhookUrl)} newSecret={newWebhookSecret?.projectId === active.id ? newWebhookSecret.value : ''} busy={busy} onSave={() => void saveProject({ ...active, webhookUrl })} onRotate={rotateWebhookSecret} savedUrl={active.webhookUrl} />}
-              {active && tab === 'quickstart' && <><QuickstartPanel project={active} /><details className="mt-8 border-t border-gray-200 pt-5 dark:border-white/10"><summary className="cursor-pointer text-sm font-medium">Command-line tools</summary><CliGuide projectId={active.id} /></details><details className="mt-6 text-sm text-gray-500"><summary className="cursor-pointer">Coming soon</summary><ComingSoonProducts/></details></>}
+              {active && tab === 'quickstart' && <><QuickstartPanel project={active} /><details className="mt-8 border-t border-gray-200 pt-5 dark:border-white/10"><summary className="cursor-pointer text-sm font-medium">Command-line tools</summary><CliGuide projectId={active.id} /></details></>}
             </>}
           {!creatingNew && tab !== 'setup' && tab !== 'products' && error && <Message tone="error">{error}</Message>}
           {tab !== 'setup' && tab !== 'products' && notice && <Message tone="success">{notice}</Message>}
@@ -704,7 +704,7 @@ function SetupPanel({ payments,onNavigate,dirty, saving, onWalletsReady, onWalle
     </div>
 
     </section>
-    <ReceiptEmailSettings value={draft.receiptEmails} onChange={receiptEmails=>setDraft({...draft,receiptEmails})} eligible={draft.checkoutMode==='human'&&draft.capabilities.some(cap=>['hosted_checkout','marketplace_payments','polymarket_funding'].includes(cap))}/>
+    <ReceiptEmailSettings value={draft.receiptEmails} onChange={receiptEmails=>setDraft({...draft,receiptEmails})} eligible={draft.checkoutMode==='human'&&draft.capabilities.some(cap=>['hosted_checkout','marketplace_payments'].includes(cap))}/>
     </div> : <div className="app-preferences">
     <section>
     {draft.checkoutMode === 'agentic' && draft.networks.some(network => !isAgentCheckoutNetwork(network)) && <div role="alert" className="mb-4 rounded-xl border border-amber-300 p-4 text-sm">Agent checkout now supports Base and Arc only. Remove unsupported routes, then save your settings. <button type="button" className="ml-2 underline" onClick={() => { const networks = draft.networks.filter(isAgentCheckoutNetwork); if (!networks.length) networks.push('base'); setDraft({ ...draft, networks, defaultNetwork: networks.includes(draft.defaultNetwork as 'base' | 'arc') ? draft.defaultNetwork : networks[0] }) }}>Remove unsupported networks</button></div>}
@@ -838,12 +838,10 @@ function WebhookPanel({ saving, draft, setDraft, newSecret, busy, onSave, onRota
 }
 
 function QuickstartPanel({ project }: { project: Project }) {
-  if(project.checkoutMode==='human' && project.capabilities.includes('hosted_checkout'))return <BuilderQuickstart returnOrigin={project.allowedOrigins[0]||project.website||'https://shop.example'} hasFunding={project.capabilities.includes('polymarket_funding')}/>
+  if(project.checkoutMode==='human' && project.capabilities.includes('hosted_checkout'))return <BuilderQuickstart returnOrigin={project.allowedOrigins[0]||project.website||'https://shop.example'}/>
   const paymentPath = project.checkoutMode
   const hasCheckout = project.capabilities.includes('hosted_checkout')
   const hasAgreements = false // General escrow is under development; no integration snippet is offered.
-  const hasFunding = project.capabilities.includes('polymarket_funding')
-  const fundingCode = `const response = await fetch("https://developer.hashpaylink.com/api/v2/funding/polymarket/checkouts", {\n  method: "POST",\n  headers: {\n    "X-API-Key": process.env.HASHPAYLINK_API_KEY,\n    "Content-Type": "application/json",\n    "Idempotency-Key": "funding_order_0001"\n  },\n  body: JSON.stringify({\n    polymarketWallet: customer.polymarketWallet,\n    amount: "10",\n    returnUrl: "${project.allowedOrigins[0] ?? project.website}/complete"\n  })\n});\nif (!response.ok) throw new Error("Funding request failed");\nconst funding = await response.json();\n// Read the funding status API; payment confirmation is not bridge completion.`
   const ngnOrderPrice=paymentPath==='human'&&(project.settlementMode==='ngn'||project.profileCountry==='NG'&&project.accountType==='business')
   const modeFields = `    checkoutMode: "${paymentPath}",${paymentPath === 'agentic' ? '\n    agenticType: "agent_treasury",\n    network: process.env.HASH_PAYLINK_NETWORK,' : ['usdc','ngn'].includes(project.settlementMode) ? '\n    paymentSelection: "stablecoins",' : ''}`
   const createCode = `const checkout = await fetch("https://app.hashpaylink.com/api/v2/checkouts", {\n  method: "POST",\n  headers: {\n    "X-API-Key": process.env.HASHPAYLINK_API_KEY,\n    "Idempotency-Key": order.id,\n    "Content-Type": "application/json"\n  },\n  body: JSON.stringify({\n    kind: "service",\n${modeFields}\n    title: "Premium plan",\n    amount: "${ngnOrderPrice?'2000.00':'10'}",${ngnOrderPrice?'\n    currency: "NGN",':''}\n    returnUrl: "${project.allowedOrigins[0] ?? project.website}/complete"\n  })\n}).then(res => res.json());`
@@ -860,7 +858,6 @@ function QuickstartPanel({ project }: { project: Project }) {
       <p className="flex items-center gap-2 text-xs font-semibold text-gray-900 dark:text-white">{paymentPath === 'agentic' ? <Bot className="h-4 w-4 text-blue-600" /> : <UserRound className="h-4 w-4 text-blue-600" />}{paymentPath === 'agentic' ? 'Agentic x402' : 'Human checkout'}</p>
       <p className="mt-2 text-sm leading-5 text-gray-500 dark:text-gray-400">{paymentPath === 'agentic' ? <>Create with <code>checkoutMode: "agentic"</code> and one enabled <code>network</code>. Open <code>checkoutUrl</code> for the authenticated Circle Agent Wallet payer flow, or give <code>agentPaymentUrl</code> to an autonomous x402 client. No human-wallet fallback is issued.</> : <>Create with <code>checkoutMode: "human"</code>, then open <code>checkoutUrl</code>. The payer chooses from this project's enabled human payment routes.</>}</p>
     </div>}
-    {hasFunding && <div className="mt-5 rounded-2xl bg-[#08090c] p-4 text-white"><div className="flex items-center justify-between gap-3"><h2 className="text-sm font-semibold">Polymarket Funding - Live only</h2><CopyButton value={fundingCode} /></div><p className="mt-3 text-sm leading-6 text-white/70">Use an eligible Polymarket wallet and an enabled Base or Arbitrum route. The API enforces the current minimum amount. No sandbox or Arc bridge is available.</p><pre className="mt-4 overflow-x-auto whitespace-pre text-xs leading-6 text-white/80">{fundingCode}</pre></div>}
     {hasAgreements && <ArcPilotStatus project={project} />}
     <div className="mt-5 rounded-2xl border border-gray-200 p-4 dark:border-white/10"><h2 className="text-sm font-semibold">Backend configuration</h2><p className="mt-2 text-sm leading-6 text-gray-500">Inject your API key from a secret manager. Never include it in browser or mobile builds.</p><code className="mt-3 block break-all text-xs">HASHPAYLINK_API_KEY=&lt;your live project key&gt;</code><p className="mt-3 text-sm text-gray-500">Configured routes: {project.networks.join(', ') || 'Complete project settings'}.</p></div>
     <Link to="/docs/api" className="mt-5 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-300">Open API reference <ChevronRight className="h-3.5 w-3.5" /></Link>

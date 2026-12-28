@@ -69,10 +69,13 @@ export async function paymentTotals(projectId:string,read:Reader=listDeveloperPa
 
 // Share concurrent reads only. Finished requests must see fresh payment status.
 const pending=new Map<string,ReturnType<typeof paymentTotals>>()
-export function readPaymentTotals(projectId:string,marketplace?:()=>Promise<MarketplaceStore|undefined>){
-  const active=pending.get(projectId)
+export function readPaymentTotals(projectId:string,marketplace?:()=>Promise<MarketplaceStore|undefined>,archive?:{throughSequence:string;paymentIds:string[]}){
+  const key=JSON.stringify([projectId,archive])
+  const active=pending.get(key)
   if(active)return active
-  const result=Promise.resolve(marketplace?.()).then(store=>paymentTotals(projectId,listDeveloperPayments,store)).finally(()=>pending.delete(projectId))
-  pending.set(projectId,result)
+  const result=Promise.resolve(marketplace?.()).then(store=>paymentTotals(projectId,
+    input=>listDeveloperPayments({...input,throughSequence:archive?.throughSequence}),
+    store&&archive?{...store,books:store.books.filter(b=>!archive.paymentIds.includes(b.plan.paymentId))}:store)).finally(()=>pending.delete(key))
+  pending.set(key,result)
   return result
 }

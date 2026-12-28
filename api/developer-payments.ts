@@ -3,10 +3,10 @@ import {isStockCheckoutId,readStockCheckout} from './hosted-stock-checkouts.js'
 import {ensureDeveloperActivitySchema} from './developer-activity-store.js'
 import {queryDurablePostgres} from './render-durable-store.js'
 import {readVerifiedCheckoutActivityRecords} from './hosted-checkouts.js'
-import {readVerifiedFundingActivityRecords} from './polymarket-funding-checkouts.js'
+import {readVerifiedFundingActivityRecords} from './legacy-funding-history.js'
 import {paymentStatus,type PaymentGroup,type StatusCheckout} from './developer-payment-status.js'
 import {paymentExecutionRepository} from './pocket/payment-execution-intents.js'
-export function paymentPageQuery(input:{projectId:string;cursor?:string;recordId?:string;limit?:number}){
+export function paymentPageQuery(input:{projectId:string;throughSequence?:string;cursor?:string;recordId?:string;limit?:number}){
  const fail=()=>{throw Object.assign(Error('Invalid payment list request.'),{status:400})}
  if(!/^dev_[a-z0-9]{8,64}$/i.test(input.projectId)||input.recordId&&!/^[a-zA-Z0-9_-]{1,100}$/.test(input.recordId))fail()
  const limit=input.limit??50;if(!Number.isInteger(limit)||limit<1||limit>100)fail()
@@ -20,9 +20,9 @@ export function paymentPageQuery(input:{projectId:string;cursor?:string;recordId
  and ($2::text is null or e.record_id=$2 or e.details->>'checkoutId'=$2)
  and not (e.product='checkout' and exists (select 1 from developer_activity_events f where f.project_id=e.project_id and f.environment=e.environment
  and ((f.product='funding' and f.details->>'checkoutId'=e.record_id) or (f.record_id=e.record_id and f.details ? 'requestId'))))
- group by e.record_id,e.product)
+ group by e.record_id,e.product${input.throughSequence&&!input.recordId?' having min(e.sequence)>$6::bigint':''})
  select * from grouped where ($3::timestamptz is null or ("createdAt","recordId")<($3::timestamptz,$4::text))
- order by "createdAt" desc,"recordId" desc limit $5`,values:[input.projectId,input.recordId||null,cursor?.time??null,cursor?.id??null,limit+1]}
+ order by "createdAt" desc,"recordId" desc limit $5`,values:[input.projectId,input.recordId||null,cursor?.time??null,cursor?.id??null,limit+1,...(input.throughSequence&&!input.recordId?[input.throughSequence]:[])]}
 }
 export async function listDeveloperPayments(input:Parameters<typeof paymentPageQuery>[0]){
  const query=paymentPageQuery(input);await ensureDeveloperActivitySchema()

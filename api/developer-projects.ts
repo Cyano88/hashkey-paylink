@@ -80,6 +80,8 @@ type DeveloperKey = {
 }
 
 type DeveloperProject = {
+  dashboardArchive?: {throughSequence:string; paymentIds:string[]; archivedAt:string}
+  businessPausedAt?:string
   team?: Membership[]
   profileCountry?: string
   builderProfileId?: string
@@ -658,11 +660,11 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
   }
   async function profilesForOwner(ownerId:string) {
     const [projects,profiles,account]=await Promise.all([dependencies.read(STORE_KEY),dependencies.read('hashpaylink:developer-business-profiles:v1'),dependencies.read('hashpaylink:developer-profiles:v1')])
-    const owned=Object.values(projects?.projects??{}).filter(p=>p.ownerId===ownerId)
+    const owned=Object.values(projects?.projects??{}).filter(p=>p.ownerId===ownerId&&!p.businessPausedAt)
     const saved=Object.values(profiles?.businessProfiles??{}).filter(p=>p.ownerId===ownerId).map(({ownerId,...profile})=>profile)
     return builderProfilesForProjects(owned,saved).map(profile=>{
       if(profile.type==='individual')return profile.fullName||!account?.profiles?.[ownerId]?.name?profile:{...profile,fullName:account.profiles[ownerId].name}
-      const apps=owned.filter(p=>!p.removal&&projectBuilderProfileId(p)===profile.id)
+      const apps=owned.filter(p=>!p.removal&&!p.businessPausedAt&&projectBuilderProfileId(p)===profile.id)
       const approved=apps.find(p=>p.businessVerification?.status==='approved'&&p.businessVerification.cipher)
       if(approved){
         try{
@@ -711,7 +713,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         if (resource === 'team-payments') {
           const projectId = clean(req.query?.projectId, 80)
           const role = teamRole(store, projectId, identity.userId)
-          const page = await listDeveloperPayments({projectId, limit:50, cursor:clean(req.query?.cursor, 512) || undefined})
+          const page = await listDeveloperPayments({projectId,throughSequence:store?.projects[projectId]?.dashboardArchive?.throughSequence, limit:50, cursor:clean(req.query?.cursor, 512) || undefined})
           if (teamRole(await dependencies.read(STORE_KEY), projectId, identity.userId) !== role) {
             return res.status(403).json({ok:false,error:'Your access changed. Refresh the page.'})
           }
@@ -739,14 +741,14 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
             if(req.query?.environment && req.query.environment!=='live')return res.status(400).json({ok:false,error:'Only live orders are counted.'})
             return res.json({ok:true,...await readPaymentTotals(project.id,project.capabilities?.includes('marketplace_payments')
               ? dependencies.marketplaceRead??(()=>readDurableJson<import('./marketplace/repository.js').MarketplaceStore>('hashpaylink:marketplace-accounting-foundation:v1'))
-              : undefined)})
+              : undefined,project.dashboardArchive)})
           }
           if(resource==='payments' && req.query?.environment && req.query.environment!=='live')return res.status(400).json({ok:false,error:'Payments are available in the live environment only.'})
           if(resource==='payments'){
             const {network,asset,status,since}=req.query??{}
             if([network,asset,status].some(v=>v!==undefined&&(typeof v!=='string'||!/^[a-z0-9_-]{1,32}$/i.test(v)))||
                (since!==undefined&&(typeof since!=='string'||!Number.isFinite(Date.parse(since)))))return res.status(400).json({ok:false,error:'Invalid payment filter.'})
-            const page=await listDeveloperPayments({projectId:project.id,cursor:req.query?.cursor?String(req.query.cursor):undefined,recordId:req.query?.recordId?String(req.query.recordId):undefined,limit:req.query?.limit?Number(req.query.limit):50})
+            const page=await listDeveloperPayments({projectId:project.id,throughSequence:project.dashboardArchive?.throughSequence,cursor:req.query?.cursor?String(req.query.cursor):undefined,recordId:req.query?.recordId?String(req.query.recordId):undefined,limit:req.query?.limit?Number(req.query.limit):50})
             // Filter after verified status resolution. Continue with the raw cursor even on sparse pages.
             const payments=page.payments.filter(p=>
               (!network||network===p.network)&&(!asset||asset===p.asset)&&(!status||status===p.status)&&
@@ -755,7 +757,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           }
           const environment = req.query?.environment
           if (environment !== 'live' && environment !== 'test') return res.status(400).json({ ok: false, error: 'Choose live or test activity.' })
-          const activity = await (dependencies.activity ?? listDeveloperActivity)({projectId:project.id,environment,cursor: req.query?.cursor ? String(req.query.cursor) : undefined,recordId:req.query?.recordId ? String(req.query.recordId) : undefined,limit:req.query?.limit ? Number(req.query.limit) : 50})
+          const activity = await (dependencies.activity ?? listDeveloperActivity)({projectId:project.id,throughSequence:project.dashboardArchive?.throughSequence,environment,cursor: req.query?.cursor ? String(req.query.cursor) : undefined,recordId:req.query?.recordId ? String(req.query.recordId) : undefined,limit:req.query?.limit ? Number(req.query.limit) : 50})
           return res.json({ok:true,...activity})
         }
         if (resource === 'admin') {
@@ -765,7 +767,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         const profiles=await profilesForOwner(identity.userId)
         const selected=req.query?.profileId
         if(selected!==undefined){if(!validBuilderProfileId(selected)||!profiles.some(p=>p.id===selected))return res.status(404).json({ok:false,error:'Profile not found for this account.'})}
-        const projects = Object.values(store?.projects ?? {}).filter(project => project.ownerId === identity.userId && project.removal?.status!=='deleted' && (selected===undefined||projectBuilderProfileId(project)===selected))
+        const projects = Object.values(store?.projects ?? {}).filter(project => project.ownerId === identity.userId && !project.businessPausedAt && project.removal?.status!=='deleted' && (selected===undefined||projectBuilderProfileId(project)===selected))
         const personal=profiles.find(p=>p.type==='individual')
         const identityCheck=await personalResult(identity.userId,projects)
         if(personal&&identityCheck?.level&&identityCheck.level!=='none'&&identityCheck.legalName)personal.fullName=identityCheck.legalName
@@ -879,7 +881,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         if (useCase && useCase.length < 20) return res.status(400).json({ ok: false, error: 'Briefly explain what customers will pay for.' })
         if (!checkoutMode) return res.status(400).json({ ok: false, error: 'Choose a valid checkout mode.' })
         if (checkoutMode !== 'human') return res.status(409).json({ ok: false, error: 'Agent payments are coming soon. Create a checkout project instead.' })
-        if (Array.isArray(req.body?.capabilities) && req.body.capabilities.some((value: unknown) => !isSelectableDeveloperProduct(clean(value, 40).toLowerCase()))) return res.status(409).json({ ok: false, error: 'Choose Accept payments, Marketplace Payments early access, or Fund Polymarket accounts.' })
+        if (Array.isArray(req.body?.capabilities) && req.body.capabilities.some((value: unknown) => !isSelectableDeveloperProduct(clean(value, 40).toLowerCase()))) return res.status(409).json({ ok: false, error: 'Choose Merchant or Marketplace.' })
         const capabilities = requestedCapabilities(req.body?.capabilities, checkoutMode)
         if (!capabilities.length) return res.status(400).json({ ok: false, error: 'Choose at least one API product.' })
         const selectedProfile=req.body?.builderProfileId===undefined?undefined:await ownedProfile(identity.userId,req.body.builderProfileId)

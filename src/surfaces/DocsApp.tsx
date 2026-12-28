@@ -4,7 +4,6 @@ import DocsLayout from '../pages/docs/DocsLayout'
 import DocsHome from '../pages/docs/DocsHome'
 import GettingStarted from '../pages/docs/GettingStarted'
 import ApiReference from '../pages/docs/ApiReference'
-import FundingDocs from '../pages/docs/FundingDocs'
 import {PocketOverview,PocketPay,PocketTransfers,PocketExchange} from '../pages/docs/PocketDocs'
 import {PocketStocks,PocketEarn,PocketEsim,PocketLocalPayments,PocketGifts,PocketCollect,PocketAccount} from '../pages/docs/PocketFeatureDocs'
 import SecurityDocs from '../pages/docs/SecurityDocs'
@@ -20,7 +19,6 @@ export default function DocsApp(){return <BrowserRouter><Routes>
   <Route index element={<DocsHome/>}/>
   <Route path="getting-started" element={<GettingStarted/>}/>
   <Route path="api" element={<ApiReference/>}/>
-  <Route path="funding" element={<FundingDocs/>}/>
   <Route path="marketplaces" element={<MarketplaceDocs/>}/>
   <Route path="pocket" element={<PocketOverview/>}/>
   <Route path="pocket/pay" element={<PocketPay/>}/>

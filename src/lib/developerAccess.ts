@@ -18,7 +18,7 @@ export function verificationComplete(project:AccessProject){
 export function productionCapabilities(project: AccessProject): ProductCapability[] {
   if (!verificationComplete(project))return []
   if (project.removal || project.operationalStatus === 'suspended' || ['rejected','changes_requested'].includes(project.businessVerification?.status ?? '') || (project.businessVerification?.reviewedAt && project.businessVerification.status !== 'approved')) return []
-  const capabilities = effectiveProductCapabilities(project).filter(c=>c!=='marketplace_payments')
+  const capabilities = effectiveProductCapabilities(project).filter(c=>c!=='marketplace_payments'&&c!=='polymarket_funding')
   const local = project.settlementMode === 'ngn' || project.settlementMode === 'ugx'
   if (local) return (project.accountType === 'individual' ? project.personalKycVerified : project.businessVerification?.status === 'approved') ? capabilities.filter(c => c === 'hosted_checkout') : []
   if (!project.businessVerification?.required || project.businessVerification.status === 'approved') return capabilities

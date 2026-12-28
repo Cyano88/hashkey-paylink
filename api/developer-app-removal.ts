@@ -19,8 +19,8 @@ export function reviewAppRemoval(project:Row,input:{checkouts:Row[];funding:Row[
   const attempts=r.paymentAttempts??[]
   if(r.payment?.status==='processing'||attempts.some((a:Row)=>a.status==='processing')){block('Wait for pending payments to finish before removing this app.');continue}
   if(r.payment?.status==='paid'){
-   if(r.settlement&&!['delivered','refunded'].includes(r.payout?.status))block('A bank payout or refund is still unresolved.')
-   if(r.payment.referenceType==='circle_gateway_transfer'&&!['delivered','refunded'].includes(r.payout?.status)&&!funding.some(f=>f.checkoutId===r.id&&f.observation?.status==='funded'))block('A payment still needs final settlement confirmation.')
+   if(r.settlement&&!['delivered','settled','refunded'].includes(r.payout?.status))block('A bank payout or refund is still unresolved.')
+   if(r.payment.referenceType==='circle_gateway_transfer'&&!['delivered','settled','refunded'].includes(r.payout?.status)&&!funding.some(f=>f.checkoutId===r.id&&f.observation?.status==='funded'))block('A payment still needs final settlement confirmation.')
    continue
   }
   if(r.agenticAttempts?.length||attempts.some((a:Row)=>a.status==='paid'))block('A payment attempt still needs confirmation.')

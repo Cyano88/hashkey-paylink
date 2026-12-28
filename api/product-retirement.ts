@@ -14,13 +14,19 @@ const retired = new Set([
 ])
 export function retiredProductPath(path: string) {
   const clean = path.toLowerCase().replace(/\/+$/, '')
-  return clean === '/api/v2/agreements' || clean.startsWith('/api/v2/agreements/')
+  return clean === '/api/v2/funding/polymarket/checkouts' || clean === '/api/v2/agreements' || clean.startsWith('/api/v2/agreements/')
     || clean === '/api/hashpaystream' || clean.startsWith('/api/hashpaystream/')
     || clean.startsWith('/api/creator-social/')
     || (clean.startsWith('/api/') && retired.has(clean.slice(5)))
 }
 export function retiredProductBoundary(req: Request, res: Response, next: NextFunction) {
-  if (!retiredProductPath(req.path)) return next()
+  // New developer sessions are offline. Existing participants and operators
+  // can still retrieve, settle and reconcile historical agreements.
+  const path = req.path.toLowerCase().replace(/\/+$/, '')
+  const newSession = req.method === 'POST' && [
+    '/api/v2/trade-agreements','/api/v2/xstocks-agreements','/api/v2/wallets/swap-sessions',
+  ].includes(path)
+  if (!newSession && !retiredProductPath(path)) return next()
   res.setHeader('Cache-Control', 'no-store')
-  return res.status(410).json({ok:false,code:'PRODUCT_UNAVAILABLE',error:'This service is unavailable. Escrow service is under development.'})
+  return res.status(410).json({ok:false,code:'PRODUCT_UNAVAILABLE',error:'This service is unavailable.'})
 }
