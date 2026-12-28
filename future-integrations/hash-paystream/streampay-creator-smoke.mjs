@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// Historical suite for reactivation only. New creator purchases are deliberately disabled.
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const args = new Map(process.argv.slice(2).map(arg => {
   const [key, ...rest] = arg.split('=')
   return [key.replace(/^--/, ''), rest.join('=') || 'true']
@@ -40,11 +41,11 @@ async function readSource(relativePath) {
 
 async function assertSourceContracts() {
   const [linkFactory, apiContent, streamGate, creatorPage, streamPayApp, appRouter, server] = await Promise.all([
-    readSource('hash paystream roll downs/streampay/src/components/creator/LinkFactory.tsx'),
-    readSource('hash paystream roll downs/streampay/api/content.ts'),
-    readSource('hash paystream roll downs/streampay/src/components/creator/StreamGate.tsx'),
-    readSource('hash paystream roll downs/streampay/src/components/creator/CreatorPage.tsx'),
-    readSource('hash paystream roll downs/streampay/src/StreamPayApp.tsx'),
+    readSource('future-integrations/hash-paystream/hash paystream roll downs/streampay/src/components/creator/LinkFactory.tsx'),
+    readSource('future-integrations/hash-paystream/hash paystream roll downs/streampay/api/content.ts'),
+    readSource('future-integrations/hash-paystream/hash paystream roll downs/streampay/src/components/creator/StreamGate.tsx'),
+    readSource('future-integrations/hash-paystream/hash paystream roll downs/streampay/src/components/creator/CreatorPage.tsx'),
+    readSource('future-integrations/hash-paystream/hash paystream roll downs/streampay/src/StreamPayApp.tsx'),
     readSource('src/App.tsx'),
     readSource('server.ts'),
   ])

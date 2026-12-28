@@ -1,7 +1,7 @@
-import { isRetiredSportsContent, RETIRED_SPORTS_MESSAGE } from '../../../src/lib/retiredSports.js'
-import { CheckpointRecoveryPending, checkpointRecoveryDeploymentBlock, createCheckpointRecoveryScan } from '../../../api/checkpoint-recovery-scan.js'
-import { readEvmRpc } from '../../../api/evm-read.js'
-import { readMainnetCheckpointFactory } from '../../../api/runtime-public-config.js'
+import { isRetiredSportsContent, RETIRED_SPORTS_MESSAGE } from '../../../../../src/lib/retiredSports.js'
+import { CheckpointRecoveryPending, checkpointRecoveryDeploymentBlock, createCheckpointRecoveryScan } from '../../../../../api/checkpoint-recovery-scan.js'
+import { readEvmRpc } from '../../../../../api/evm-read.js'
+import { readMainnetCheckpointFactory } from '../../../../../api/runtime-public-config.js'
 /**
  * /api/store-content  POST - creator uploads content/URL before sharing gate link
  * /api/get-content    GET  - viewer fetches after USDC approval is verified on Arc
@@ -18,10 +18,10 @@ import {
   type Address, type Hex,
 } from 'viem'
 import type { NextFunction } from 'express'
-import { getAgentWalletRecord, payAgentX402Service } from '../../../api/agent-wallet.js'
-import { listAgentActivity } from '../../../api/agent-activity.js'
-import { getPolyWorldcupNewsFeed, polyWorldcupArticleId } from '../../../api/poly-worldcup-news.js'
-import { getPolyStreamFeed } from '../../../api/poly-stream.js'
+import { getAgentWalletRecord, payAgentX402Service } from '../../../../../api/agent-wallet.js'
+import { listAgentActivity } from '../../../../../api/agent-activity.js'
+import { getPolyWorldcupNewsFeed, polyWorldcupArticleId } from '../../../../../api/poly-worldcup-news.js'
+import { getPolyStreamFeed } from '../../../../../api/poly-stream.js'
 
 const arcChain = defineChain({
   id:             5042,
