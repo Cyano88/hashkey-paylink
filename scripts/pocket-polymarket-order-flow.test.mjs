@@ -197,3 +197,26 @@ test('price bounds respect size, rounding, tick and legacy limits',async()=>{
   assert.ok(BigInt(limit.makerAmount)*100000000n<=BigInt(limit.takerAmount)*BigInt(depth.limit)*102n)
  }
 })
+
+for(const side of ['BUY','SELL']){
+ test(side+' closed round with missing acknowledgment stays recoverable and never reposts',async()=>{
+  const {api,id,open,sign,posts,services,order,fill,state}=await fixture(side)
+  await api.submit(id,await sign())
+  state.time+=299999
+  assert.equal((await api.status(id)).state,'checking')
+  state.time++
+  assert.equal((await api.status(id)).state,'unverified')
+  services.order=async()=>{throw Error('lookup unavailable')}
+  assert.deepEqual(await open().recover(),{items:[{id,state:'unverified'}]})
+  assert.equal(await api.receipt(id),undefined)
+  services.order=async()=>order
+  services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+  const settle=services.settle
+  services.settle=async()=>{throw Error('settlement delayed')}
+  assert.equal((await open().status(id)).state,'checking')
+  services.settle=settle
+  assert.equal((await open().status(id)).state,'confirmed')
+  assert.deepEqual(await open().recover(),{items:[]})
+  assert.equal(posts.length,1)
+ })
+}

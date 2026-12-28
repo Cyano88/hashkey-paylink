@@ -65,7 +65,7 @@ type Services={
  eligible:(side:CheckOrder['side'])=>Promise<boolean>
  approve:(token:string,owner:string)=>Promise<boolean>
  review:(input:CheckOrder)=>Promise<Review>
- post:(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number)=>Promise<'rejected'|'unfilled'|'expired'|void>
+ post:(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number,observe?:(http:number,kind:string)=>void)=>Promise<'rejected'|'unfilled'|'expired'|void>
  order:(hash:Hex)=>Promise<unknown>
  trades:(market:string,asset:string,cursor:string)=>Promise<unknown>
 }
@@ -142,19 +142,27 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
    return {...current,attempt,status:{state:'checking'}}
   })
   if(claimed.attempt!==attempt)return claimed.status
+  const started=clock()
+  let http=0,kind='transport'
   try{
-   const outcome=await s.post(body,deadline)
-   if(outcome)return advance(id,['checking'],{state:outcome})
-  }catch{console.warn('[pm-order] response uncertain, reconciling by hash')}
+   const outcome=await s.post(body,deadline,(code,category)=>{http=code;kind=category})
+   if(outcome){
+    kind=outcome
+    return advance(id,['checking'],{state:outcome})
+   }
+  }catch{/* A missing acknowledgment must never cause a second POST. */}
+  finally{console.info('[pm-order]',{attempt,http,kind,ms:clock()-started})}
   return claimed.status
  }
- async function status(id:string):Promise<Status>{
+ async function status(id:string):Promise<Status|{state:'unverified'}>{
   const row=await load(id),env=unpack(row)
   if(row.status.state!=='checking'){
    if(clock()>=env.expires&&['signing','review'].includes(row.status.state))return advance(id,['review','signing'],{state:'expired'})
    return row.status
   }
-  let result:Result
+  // A closed round cannot prove rejection. Preserve the journal and late settlement path.
+  const unresolved=()=>clock()>=env.closesAt*1000&&!row.matched?{state:'unverified' as const}:row.status
+  let result:Result|undefined
   try{
    result=row.matched??await reconcileOrder(env,await s.order(env.orderHash),cursor=>s.trades(env.condition,String(env.typed.message.contents.tokenId),cursor))
    if('fills' in result){
@@ -169,8 +177,11 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
     }
     result={...result,settlement:await s.settle(env,result.fills)}
    }
-  }catch{return row.status}
-  if(result.state==='checking')return row.status
+  }catch{
+   // Settlement RPC failure after a matched fill is still pending settlement.
+   return result&&'fills' in result?row.status:unresolved()
+  }
+  if(result.state==='checking')return unresolved()
   return advance(id,['checking'],result)
  }
  async function recover(){

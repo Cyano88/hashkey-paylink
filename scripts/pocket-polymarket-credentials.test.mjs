@@ -164,7 +164,7 @@ test('order transport signs scoped requests and never treats duplicate errors as
  assert.equal(calls.length,4)
  assert.equal(calls[0].url,'https://clob.polymarket.com/order')
  assert.equal(calls[0].init.method,'POST')
- assert.deepEqual(JSON.parse(calls[0].init.body),{...body,owner:'fixture-key'})
+ assert.deepEqual(JSON.parse(calls[0].init.body),{...body,postOnly:false,owner:'fixture-key'})
  assert.equal(calls[3].url,'https://clob.polymarket.com/data/trades?market=market&asset_id=12&next_cursor=MA%3D%3D')
  for(const {init} of calls){
   assert.equal(init.redirect,'error')
@@ -216,8 +216,13 @@ test('capacity reads only the linked wallet, with close-only and reservations en
 test('documented FOK misses are terminal, ambiguous or conflicting replies never are',async()=>{
  const {orderTransport}=await import('../api/pocket/polymarket-credentials.ts')
  const f=await fixture();await f.run()
+ const full="order couldn't be fully filled. FOK orders are fully filled or killed."
  const error='FOK orders are filled or killed'
  for(const [status,data,expected] of [
+  [400,{error:full},'unfilled'],[200,{ok:false,message:full},'unfilled'],
+  [400,{error:full,tradeIds:['match']},undefined],[400,{error:full,ok:true},undefined],
+  [400,{error:full,message:'duplicate'},undefined],[400,{error:full,status:'matched'},undefined],
+  [400,{error:full,order_id:'other'},undefined],[400,{error:full,transactionHashes:['tx']},undefined],
   [500,{error},'unfilled'],[500,{error:"order couldn't be fully filled. FOK orders are filled or killed."},'unfilled'],[400,{error:'there are no matching orders'},'unfilled'],
   [400,{error:'not enough balance / allowance'},'rejected'],
   [500,{error:'order timed out'},undefined],[400,{error:'order abc is invalid. Duplicated.'},undefined],

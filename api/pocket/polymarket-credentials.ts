@@ -183,23 +183,32 @@ export async function orderTransport(w:Owner,db=store,request:typeof fetch=fetch
    return read('/data/order/'+hash)
   },
   trades:(market:string,asset:string,cursor:string)=>read('/data/trades','?'+new URLSearchParams({market,asset_id:asset,next_cursor:cursor})),
-  async post(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number){
+  async post(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number,observe?:(http:number,kind:string)=>void){
    if(!Number.isSafeInteger(deadline)||payload.orderType!=='FOK')throw Error()
-   const res=await send('/order','',JSON.stringify({...payload,owner:data.apiKey}),deadline)
+   const res=await send('/order','',JSON.stringify({...payload,postOnly:false,owner:data.apiKey}),deadline)
    if(!res)return 'expired' as const
+   // Correlate the attempt without logging keys, signatures, wallets or raw response text.
+   observe?.(res.status,'response')
    // Only definitive validation failures can close the journal. Duplicates and timeouts require lookup.
    if(res.status===400||res.status===500||res.ok){
     const result=await res.json()
-    const message=String(result?.error||result?.errorMsg||'').trim()
-    const negative=!result?.orderID&&!result?.orderId&&result?.success!==true&&!result?.transactionsHashes?.length&&!result?.tradeIDs?.length&&!result?.status
+    const messages=[result?.error,result?.errorMsg,result?.message].filter(Boolean)
+    const message=typeof messages[0]==='string'?messages[0].trim():''
+    const conflict=messages.some(m=>typeof m!=='string'||m.trim()!==message)||/duplicat/i.test(String(result?.code??''))
+    const negative=!!result&&!conflict&&!result.orderID&&!result.orderId&&!result.order_id&&!result.id&&
+      result.success!==true&&result.ok!==true&&!result.transactionsHashes?.length&&!result.transactionHashes?.length&&
+      !result.tradeIDs?.length&&!result.tradeIds?.length&&!result.status&&!result.takingAmount&&!result.makingAmount
+    const explicitFailure=result?.success===false||result?.ok===false
+    observe?.(res.status,result?.success===true||result?.ok===true?'acknowledged':conflict?'conflict':message?'unclassified':'unknown')
     // FOK failure can be a documented HTTP 500. Unknown errors (including duplicates)
     // remain pending and are never retried as new orders.
-    if(negative&&(res.status===400||res.status===500||result?.success===false)){
-     if(message==='FOK_ORDER_NOT_FILLED_ERROR'||/^(?:order couldn't be fully filled[.] )?FOK orders are filled or killed[.!]?$/i.test(message)||/^there are no matching orders[.!]?$/i.test(message))return 'unfilled' as const
+    if(negative&&(res.status===400||res.status===500||explicitFailure)){
+     if(message==='FOK_ORDER_NOT_FILLED_ERROR'||/^(?:order couldn't be fully filled[.] )?FOK orders are (?:fully )?filled or killed[.!]?$/i.test(message)||/^there are no matching orders[.!]?$/i.test(message))return 'unfilled' as const
+     if(res.status===400&&/^the market is not yet ready to process new orders[.]?$/i.test(message))return 'rejected' as const
      if(res.status===400&&(/^(?:not enough balance \/ allowance|invalid signature)(?:$|[.: ])/i.test(message)||
        /^order (?:0x)?[a-f0-9]{64} is invalid\. (?:Price \([0-9.]+\) breaks minimum tick size rule:|Size \([0-9.]+\) lower than the minimum:)/i.test(message)))return 'rejected' as const
     }
-    if(negative&&(res.status===400||result.success===false)&&
+    if(negative&&(res.status===400||explicitFailure)&&
        ['INVALID_ORDER_NOT_ENOUGH_BALANCE','INVALID_ORDER_MIN_SIZE','INVALID_ORDER_MIN_TICK_SIZE'].includes(result.errorMsg??result.error))return 'rejected' as const
    }
   }
