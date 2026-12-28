@@ -140,8 +140,11 @@ for(const side of ['BUY','SELL'])test(side+' split settlement produces one stabl
  assert.equal(row.eventId,'polymarket:order:'+order.id)
  const events=marketEvents()
  events.rows.push(row)
- assert.deepEqual(mergeMarketEvents([row],events),[row])
+ assert.deepEqual(mergeMarketEvents([row],events),[])
+ assert.deepEqual(mergeMarketEvents([],events),[])
+ assert.deepEqual(events.rows,[row])
  const notice=marketNotice(row)
+ assert.equal(notice.path,"/services/predictions/portfolio?tab=activity")
  assert.match(notice.body,/6 shares/)
  assert.equal(notice.tag,marketNotice(tradeRow(await api.receipt(id))).tag)
  const common={kind:side.toLowerCase(),outcome:'Up',asset:token,condition,hash:fill.transaction_hash}

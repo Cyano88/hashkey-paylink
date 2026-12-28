@@ -54,5 +54,5 @@ export function rowTrade(row:PocketActivityRow){
 export function tradeNotice(t:MarketTrade){
  const title=t.partial?'Prediction partially filled':t.kind==='buy'?'Prediction placed':'Position sold'
  return {title,occurredAt:t.at,body:t.title+' / '+t.outcome+' / '+t.shares+(t.shares==='1'?' share':' shares'),
-  path:'/activity?receipt='+encodeURIComponent(t.id),tag:'pocket-'+t.id}
+  path:'/services/predictions/portfolio?tab=activity',tag:'pocket-'+t.id}
 }

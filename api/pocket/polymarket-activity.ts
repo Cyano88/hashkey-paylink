@@ -54,9 +54,12 @@ function walletRow(row:PocketActivityRow){
  return row.chain==='base'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&['wallet-withdrawal','wallet-deposit','wallet-transfer'].includes(row.source??'')
 }
 export function mergeMarketEvents(rows:PocketActivityRow[],events:Events){
- if(!events.rows.length)return rows
- const ids=new Set(events.rows.map(row=>row.eventId))
- return [...events.rows,...rows.filter(row=>!ids.has(row.eventId)&&(!walletRow(row)||!events.hashes.has(row.txHash?.toLowerCase())))].sort((a,b)=>b.ts-a.ts)
+ // Main Activity shows wallet movements only. Trades belong in Predict.
+ const transfers=events.rows.filter(row=>!rowTrade(row))
+ rows=rows.filter(row=>!rowTrade(row))
+ if(!transfers.length)return rows
+ const ids=new Set(transfers.map(row=>row.eventId))
+ return [...transfers,...rows.filter(row=>!ids.has(row.eventId)&&(!walletRow(row)||!events.hashes.has(row.txHash?.toLowerCase())))].sort((a,b)=>b.ts-a.ts)
 }
 export function marketNotice(row:PocketActivityRow){
  const trade=rowTrade(row)
