@@ -54,7 +54,7 @@ test('reject wrong input units, insufficient depth, stale reviews and unsupporte
  assert.throws(()=>orderEnvelope(r,wallet.address,deposit,now+5000))
  assert.throws(()=>orderEnvelope({...r,depth:{...r.depth,limit:'510000'}},wallet.address,deposit,now))
  assert.equal(validCheck({ticker,outcome:'Up',side:'SELL',spend:'10000000'}),false)
- await assert.rejects(review('BUY',{spend:'1000000'}))
+ assert.equal((await review('BUY',{spend:'1000000'})).depth.makerAmount,'1000000')
  await assert.rejects(review('BUY',{spend:'26010000'}))
  await assert.rejects(review('BUY',{spend:'10000001'}))
 })
@@ -75,4 +75,25 @@ for(const side of ['BUY','SELL'])test(side+' delayed Circle response requires fr
  for(const patch of [{asset:'99'},{condition:'wrong'},{rate:'1'},{bookStep:'1'},{makerAmount:'1'}])
    await assert.rejects(sign({...updated,depth:{...updated.depth,...patch}}))
  assert.deepEqual(await sign(updated),await sign(better))
+})
+
+test('V2 immediate small orders preserve maker, precision, fee and FOK policy',async()=>{
+ const {boundedDepth}=await import('../api/pocket/polymarket-order-flow.ts')
+ for(const [side,input] of [['BUY',{spend:'1000000'}],['SELL',{shares:'20000'}],['SELL',{shares:'10000'}]]){
+  const r=await review(side,input)
+  r.depth=boundedDepth(r.depth)
+  const env=orderEnvelope(r,wallet.address,deposit,now)
+  const {domain,types:{Order,TypedDataSign},message}=env.circleData
+  const sig=await wallet.signTypedData(domain,{Order,TypedDataSign},message)
+  const payload=await signedOrder(env,sig,r,wallet.address,deposit,now+250)
+  assert.equal(payload.orderType,'FOK')
+  assert.equal(String(payload.order.makerAmount),input.spend??input.shares)
+  assert.ok(BigInt(r.depth.minimumReceived)>0n)
+  assert.ok(BigInt(r.depth.shares)<5000000n)
+  assert.ok(BigInt(r.depth.estimatedFee)>0n)
+ }
+ await assert.rejects(review('BUY',{spend:'990000'}))
+ await assert.rejects(review('SELL',{shares:'9999'}))
+ await assert.rejects(review('SELL',{shares:'10000'},now,{bids:[]}))
+ await assert.rejects(review('BUY',{spend:'1000000'},now,{asks:[{price:'0.80',size:'1'}]}))
 })

@@ -80,7 +80,10 @@ export async function checkDepth(input:CheckOrder,read=fetch,resolve=resolveOutc
  const bookStep=decimal(String(b.tick_size)),metaStep=decimal(String(m.mts))
  const shares=BigInt(input.shares??'0')
  const minimumUnits=decimal(String(minimum))
- check(minimumUnits>0n&&(input.spend!==undefined||shares>=minimumUnits))
+ // V2 immediate taker orders can execute below the advertised book size.
+ // Keep that size for legacy share-buy previews. validCheck requires at least
+ // one dollar for spend buys and whole hundredths of a share for sells.
+ check(minimumUnits>0n&&(input.side==='SELL'||input.spend!==undefined||shares>=minimumUnits))
  function levels(rows:unknown,asc:boolean){
   check(Array.isArray(rows))
   const seen=new Set<bigint>()
@@ -112,12 +115,12 @@ export async function checkDepth(input:CheckOrder,read=fetch,resolve=resolveOutc
   const precision=(step:bigint)=>step===100000n?1000n:step===10000n?100n:step===5000n||step===1000n?10n:1n
   const increment=precision(metaStep)>precision(bookStep)?precision(metaStep):precision(bookStep)
   const floorShares=spend*scale/limit/increment*increment
-  check(floorShares>=minimumUnits&&spend*scale<floorShares*(limit+100n))
+  check(floorShares>=scale&&spend*scale<floorShares*(limit+100n))
   const fee=(fees+scale**3n-1n)/scale**3n
   // Upper bound in pUSD even if the matching price improves. No builder fee.
   const reserve=(spend*rate+scale-1n)/scale
   return {asset,condition,closesAt,rate:String(rate),bookStep:String(bookStep),metaStep:String(metaStep),side:input.side,shares:String(floorShares),limit:String(limit),
-   minimumUnits:String(minimumUnits),makerAmount:input.spend,takerAmount:String(floorShares),expectedShares:String(expected),
+   minimumUnits:String(floorShares<minimumUnits?scale:minimumUnits),makerAmount:input.spend,takerAmount:String(floorShares),expectedShares:String(expected),
    estimatedFee:String(fee),estimatedValue:String(spend+fee),required:String(spend+reserve),
    expires:Math.min(at+5000,closesAt*1000)}
  }

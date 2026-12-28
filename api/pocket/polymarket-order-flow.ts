@@ -23,7 +23,7 @@ export function boundedDepth(d:Review['depth']){
   if(p<=0n||p>=scale||p%meta)continue
   if(buy){
    const qty=maker*scale/p/increment*increment
-   // Rounding must not breach the relative cap or the venue share minimum.
+   // Rounding must not breach the relative cap or the protected share floor.
    if(qty<BigInt(d.minimumUnits!)||maker*scale*100n>qty*price*102n||maker*scale>=qty*(p+100n))continue
    output=qty
   }else{
