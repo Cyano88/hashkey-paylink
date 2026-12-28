@@ -175,3 +175,14 @@ test('Positions retry a gateway outage once with the same deadline, never retry 
   assert.equal(count,status===504?2:1)
  }
 })
+
+test('portfolio exposes SELL only for current supported open rounds',async()=>{
+ const {intervals}=await import('../api/pocket/polymarket-board.ts')
+ const w=intervals(Date.now()).find(x=>x.asset==='BTC'&&x.minutes===5)
+ const row={proxy_wallet:market,condition_id:'0x'+'ab'.repeat(32),token_id:'8'.repeat(70),title:'BTC',outcome:'Up',status:'OPEN',current_size:6.05,slug:w.slug}
+ const data=[row,{...row,status:'REDEEMABLE'},{...row,redeemable:true},{...row,slug:'btc-updown-5m-1'},{...row,current_size:0}]
+ const page=await positions(market,'current','',async()=>Response.json({data,pagination:{has_more:false}}))
+ assert.equal(page.items[0].marketTicker,w.ticker)
+ assert.equal(page.items[0].closesAt,w.closesAt)
+ assert.ok(page.items.slice(1).every(x=>!x.marketTicker))
+})

@@ -1,3 +1,4 @@
+import {intervals} from './polymarket-board.js'
 import type { Request, Response } from 'express'
 import type { Address } from 'viem'
 import { marketIdentity } from './polymarket-cash.js'
@@ -34,12 +35,17 @@ export async function positions(wallet:Address,view:View,cursor:string,request=f
   const next=pagination.has_more?pagination.next_cursor:null
   if(pagination.has_more&&(typeof next!=='string'||!next||next===cursor||next.length>4096))
     throw Error('Invalid positions cursor')
+  const windows=intervals(Date.now())
   const items=data.map(row=>{
     if(typeof row?.proxy_wallet!=='string'||row.proxy_wallet.toLowerCase()!==wallet.toLowerCase()||
       typeof row.token_id!=='string'||!/^\d{1,78}$/.test(row.token_id)||
       typeof row.condition_id!=='string'||!/^0x[a-f0-9]{64}$/i.test(row.condition_id)||
       (view==='closed')!==(row.status==='CLOSED'))throw Error('Unexpected position')
-    return {token:row.token_id,condition:row.condition_id,title:label(row.title),outcome:label(row.outcome),
+    const live=view==='current'&&row.status==='OPEN'&&!row.redeemable&&row.current_size>0&&
+      (row.outcome==='Up'||row.outcome==='Down')&&windows.find(w=>w.slug===row.slug)
+    // This only identifies a candidate. Review binds the venue condition and
+    // outcome token again and checks actual shares, liquidity and permissions.
+    return {...(live?{marketTicker:live.ticker,closesAt:live.closesAt}:{}),token:row.token_id,condition:row.condition_id,title:label(row.title),outcome:label(row.outcome),
       status:label(row.status),shares:numberOrNull(row.current_size),value:numberOrNull(row.current_value),
       price:numberOrNull(row.current_price),averagePrice:numberOrNull(row.avg_price),
       realizedPnl:numberOrNull(row.realized_pnl),unrealizedPnl:numberOrNull(row.unrealized_pnl),

@@ -1,4 +1,4 @@
-import {erc20Abi,erc1155Abi,parseAbi,parseEventLogs,type Hex,type TransactionReceipt} from 'viem'
+import {createPublicClient,http,erc20Abi,erc1155Abi,parseAbi,parseEventLogs,type Hex,type TransactionReceipt} from 'viem'
 import {cash} from './polymarket-cash.js'
 import {exchanges} from './polymarket-credentials.js'
 import {confirmedReceipt} from './polymarket-funding-proof.js'
@@ -86,4 +86,62 @@ export async function verifySettlement(env:Envelope,fills:Fills,proof=polygonPro
  check(buy?net<=BigInt(env.required)&&gross<=c.makerAmount&&shares*c.makerAmount>=gross*c.takerAmount:
    shares<=c.makerAmount&&gross*c.makerAmount>=shares*c.takerAmount)
  return {grossUnits:String(gross),feeUnits:String(fee),netUnits:String(net)}
+}
+
+// A price-improved FOK can round to a fractional micro-dollar on the order feed.
+// Only accept an entire signed maker amount with independently verified settlement.
+export async function recoverFullFill(env:Envelope,hash:Hex,quantity:bigint,proof=polygonProof){
+ const c=env.typed.message.contents,buy=c.side===0
+ if(quantity<=0n||(buy?quantity<c.takerAmount:quantity!==c.makerAmount))return
+ const provisional={id:env.orderHash,transaction:hash,shares:String(quantity),price:'0'}
+ const settlement=await verifySettlement(env,[provisional],proof)
+ const gross=BigInt(settlement.grossUnits)
+ if(buy&&gross!==c.makerAmount)return
+ const price=String(gross*1000000n/quantity)
+ return {state:'confirmed' as const,settlement,fills:[{...provisional,price}]}
+}
+
+async function findSettlement(env:Envelope){
+ const url=process.env.POLYMARKET_RPC_URL?.trim()||process.env.POLYGON_RPC_URL?.trim()
+ if(!url?.startsWith('https://'))return
+ const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:3000})})
+ const c=env.typed.message.contents
+ const start=c.timestamp/1000n
+ const head=await rpc.getBlock({blockTag:'finalized'})
+ if(head.number===null||head.timestamp<start)return
+ // Locate a small window around signing, including after an app restart. The time
+ // estimate only narrows the search. Never use time or balance changes as proof.
+ let end=head.number
+ if(head.timestamp-start>135n){
+  let center=head.number-(head.timestamp-start-60n)*2n/3n
+  for(let i=0;i<3;i++){
+   if(center<0n||center>head.number)return
+   const block=await rpc.getBlock({blockNumber:center})
+   const error=start+60n-block.timestamp
+   if(error>=-10n&&error<=10n)break
+   center+=error*2n/3n
+  }
+  if(center+49n<head.number)end=center+49n
+ }
+ if(end<99n)return
+ const logs=await rpc.getLogs({address:exchange as Hex,event:abi[1],strict:true,
+  args:{hash:env.orderHash,maker:c.maker},fromBlock:end-99n,toBlock:end})
+ if(logs.length!==1||logs[0].removed)return
+ const {args,transactionHash}=logs[0]
+ if(args.hash!==env.orderHash||args.asset!==c.tokenId||args.side!==c.side||args.makerAmount!==c.makerAmount)return
+ return recoverFullFill(env,transactionHash,c.side===0?args.takerAmount:args.makerAmount)
+}
+
+const searches=new Map<Hex,{until:number;task:ReturnType<typeof findSettlement>}>()
+export function recoverSettlement(env:Envelope){
+ const now=Date.now(),cached=searches.get(env.orderHash)
+ if(cached&&cached.until>now)return cached.task
+ for(const [key,value] of searches)if(value.until<=now)searches.delete(key)
+ if(searches.size>=128)return Promise.resolve(undefined)
+ const entry={until:Infinity,task:findSettlement(env).catch(()=>undefined)}
+ searches.set(env.orderHash,entry)
+ void entry.task.then(result=>{
+  entry.until=Date.now()+(result||now>env.expires+120000?60000:3000)
+ })
+ return entry.task
 }

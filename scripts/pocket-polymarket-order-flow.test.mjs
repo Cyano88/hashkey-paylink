@@ -372,3 +372,23 @@ for(const side of ['BUY','SELL']){
   assert.equal(posts.length,0)
  })
 }
+
+test('an expired market with a lost venue response recovers the exact fill once without a second submission',async()=>{
+ const {api,services,state,id,sign,posts,open}=await fixture()
+ await api.submit(id,await sign())
+ services.order=async()=>{throw Error('Order status unavailable')}
+ state.time+=600000
+ assert.equal((await api.status(id)).state,'unverified')
+ let reads=0
+ services.recoverFill=async env=>{
+  reads++
+  return {state:'confirmed',fills:[{id:env.orderHash,shares:'20000000',price:'500000',transaction:'0x'+'a'.repeat(64)}],
+    settlement:{grossUnits:'10000000',feeUnits:'10000',netUnits:'10010000'}}
+ }
+ const reopened=open()
+ await reopened.recover()
+ assert.equal((await reopened.status(id)).state,'confirmed')
+ assert.equal((await reopened.receipt(id)).net,'10.01')
+ assert.equal(reads,1)
+ assert.equal(posts.length,1)
+})

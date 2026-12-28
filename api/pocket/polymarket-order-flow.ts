@@ -1,4 +1,4 @@
-import {verifySettlement} from './polymarket-settlement.js'
+import {recoverSettlement,verifySettlement} from './polymarket-settlement.js'
 import {saveTrade,tradeReceipt} from './polymarket-trade-receipt.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {getAddress,type Address,type Hex} from 'viem'
@@ -63,6 +63,7 @@ const durable=(owner:string):Journal=>({
 type Services={
  device?:boolean
  builderCode?:()=>string|undefined
+ recoverFill?:typeof recoverSettlement
  settle:typeof verifySettlement
  eligible:(side:CheckOrder['side'])=>Promise<boolean>
  approve:(token:string,owner:string)=>Promise<boolean>
@@ -174,6 +175,15 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   }
   // A closed round cannot prove rejection. Preserve the journal and late settlement path.
   const unresolved=()=>clock()>=env.closesAt*1000&&!row.matched?{state:'unverified' as const}:row.status
+  // A lost venue response must never trigger another POST. Reuse the same atomic
+  // receipt writer as normal settlement and only recover orders claimed for submit.
+  async function resolveMissing(){
+   if(row.attempt&&s.recoverFill){
+    const verified=await s.recoverFill(env).catch(()=>undefined)
+    if(verified)return advance(id,['checking'],verified)
+   }
+   return unresolved()
+  }
   let result:Result|undefined
   try{
    result=row.matched??await reconcileOrder(env,await s.order(env.orderHash),cursor=>s.trades(env.condition,String(env.typed.message.contents.tokenId),cursor))
@@ -191,9 +201,9 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
    }
   }catch{
    // Settlement RPC failure after a matched fill is still pending settlement.
-   return result&&'fills' in result?row.status:unresolved()
+   return result&&'fills' in result?row.status:resolveMissing()
   }
-  if(result.state==='checking')return unresolved()
+  if(result.state==='checking')return resolveMissing()
   return advance(id,['checking'],result)
  }
  async function recover(){
@@ -222,7 +232,7 @@ export async function verifiedMarketOrders(w:Account,eligible:Services['eligible
  return marketOrders(w,{
   // A device journal receives read access only; the server cannot fall back to POST.
   order:transport.order,trades:transport.trades,...(!device&&{post:transport.post}),
-  eligible,approve,settle:verifySettlement,device,
+  eligible,approve,settle:verifySettlement,recoverFill:recoverSettlement,device,
   builderCode:()=>process.env.POLYMARKET_BUILDER_CODE?.trim(),
   async review(input){
    const result=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input})

@@ -53,3 +53,20 @@ test('public ExchangeV3 Polygon trades match fees and final pUSD movements',{ski
   assert.deepEqual(settlementLeg(receipt,tx,...args),expected)
  }
 })
+
+import {recoverFullFill} from '../api/pocket/polymarket-settlement.ts'
+for(const buy of [true,false])test('recover '+(buy?'buy':'sell')+' only from a complete matching finalized exchange receipt',async()=>{
+ const {env,receipt}=fixture(buy)
+ const proof=async()=>({receipt})
+ const result=await recoverFullFill(env,hash,10000000n,proof)
+ assert.equal(result.state,'confirmed')
+ assert.equal(result.fills[0].shares,'10000000')
+ assert.equal(result.settlement.netUnits,buy?'5100000':'4900000')
+ assert.equal(await recoverFullFill(env,hash,9000000n,proof),undefined)
+ await assert.rejects(recoverFullFill(env,hash,10000000n,async()=>undefined))
+ await assert.rejects(recoverFullFill({...env,orderHash:zeroHash},hash,10000000n,proof))
+ if(buy){
+  env.typed.message.contents.makerAmount+=1n
+  assert.equal(await recoverFullFill(env,hash,10000000n,proof),undefined)
+ }
+})
