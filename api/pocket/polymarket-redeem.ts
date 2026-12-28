@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {createPublicClient,http,parseAbi,encodeFunctionData,getAddress,maxUint256,recoverTypedDataAddress,parseEventLogs,erc20Abi,type Hex,type Address} from 'viem'
 import {mutateDurableJson,readDurableJson} from '../render-durable-store.js'
 import {permissionBatch} from './polymarket-permission.js'
-import {depositRelay,RelayRefused,expiredUnused} from './polymarket-withdraw.js'
+import {depositRelay,RelayRefused,expiredUnused,walletDeadlineSeconds} from './polymarket-withdraw.js'
 import {positions} from './polymarket-positions.js'
 import {cash} from './polymarket-cash.js'
 export const positionManager=getAddress('0x006F54F7f9A22e0000CC2AB60031000000ae9fEF')
@@ -96,7 +96,7 @@ export function redemption(w:{address:Address;deposit:Address;id:string},approve
    rpc.readContract({address:positionManager,abi,functionName:'balanceOf',args:[w.deposit,BigInt(token)]}),
    rpc.readContract({address:positionManager,abi,functionName:'isApprovedForAll',args:[w.deposit,redemptionRouter]}),
    depositRelay.nonce(w.address)])
-  const deadline=String(Math.floor(Date.now()/1000)+180),units=String(amount)
+  const deadline=String(Math.floor(Date.now()/1000)+walletDeadlineSeconds),units=String(amount)
   redemptionBatch(w.deposit,token,units,nonce,deadline,approved)
   return view(await mutateDurableJson<Job>(key,prev=>{
    check(prev?.state!=='checking'&&prev?.id===old?.id)

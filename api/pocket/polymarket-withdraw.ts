@@ -19,7 +19,7 @@ const factory='0x00000000000Fb5C9ADea0298D729A0CB3823Cc07'
 function check(v:unknown):asserts v{if(!v)throw Error('Check withdrawal')}
 const units=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,17}$/.test(v)
 // Polymarket ts-sdk packages/client/src/actions/gasless.ts. This is independent of quote expiry.
-const walletDeadlineSeconds=600
+export const walletDeadlineSeconds=600
 export class RelayRefused extends Error {}
 class DeadlineRejected extends RelayRefused {}
 // Keep only normalized constraints. Never retain upstream text, addresses or signatures.
