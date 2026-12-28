@@ -53,7 +53,10 @@ export async function signedOrder(envelope:ReturnType<typeof orderEnvelope>,sign
  requireValid(fresh.state==='review'&&fresh.reason==='checked'&&account===getAddress(owner)&&contents.maker===getAddress(deposit))
  requireValid(d.expires>now&&d.expires<=now+6000&&d.closesAt===envelope.closesAt&&now<d.closesAt*1000)
  requireValid(d.condition===envelope.condition&&d.asset===String(contents.tokenId)&&d.makerAmount===String(contents.makerAmount))
- requireValid(d.rate===envelope.rate&&d.bookStep===envelope.bookStep&&d.metaStep===envelope.metaStep&&d.required===envelope.required)
+ // A finer sell tick near resolution can still represent the exact signed limit.
+ const compatible=(before:string,after:string)=>before===after||contents.side===1&&
+   ['10000','1000','100'].includes(after)&&BigInt(before)>BigInt(after)&&BigInt(before)%BigInt(after)===0n&&BigInt(envelope.limit)%BigInt(after)===0n
+ requireValid(d.rate===envelope.rate&&compatible(envelope.bookStep,d.bookStep)&&compatible(envelope.metaStep,d.metaStep)&&d.required===envelope.required)
  requireValid(d.side===(contents.side===0?'BUY':'SELL')&&BigInt(d.takerAmount??'0')>=contents.takerAmount)
  requireValid(contents.side===0?BigInt(d.limit)<=BigInt(envelope.limit):BigInt(d.limit)>=BigInt(envelope.limit))
  requireValid(hashTypedData({domain,types,primaryType:'Order',message:contents})===orderHash)

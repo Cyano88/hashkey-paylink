@@ -1,3 +1,5 @@
+import {readDurableJson} from '../render-durable-store.js'
+import {getAddress} from 'viem'
 import type {Request,Response} from 'express'
 import {verifiedPrivyUser} from '../privy-circle-link.js'
 import {marketIdentity} from './polymarket-cash.js'
@@ -17,10 +19,11 @@ export default async function polymarketMarkets(req:Request,res:Response){
     if(req.query.view==='activity'&&Object.keys(req.query).length===1){
       const {readMarketEvents}=await import('./polymarket-activity.js')
       const wallet=await marketIdentity.deriveMarketWallet(await marketIdentity.marketOwner(owner.userId))
-      const [{rows},trades]=await Promise.all([readMarketEvents(owner.userId),recentMarketActivity(wallet).catch(()=>null)])
+      const [{rows},trades,outcomes]=await Promise.all([readMarketEvents(owner.userId),recentMarketActivity(wallet).catch(()=>null),
+        readDurableJson('pocket:pm-outcomes:v1:'+getAddress(wallet)).catch(()=>undefined)])
       const items=rows.filter(row=>[row.payer,row.recipient].some(a=>a?.toLowerCase()===wallet.toLowerCase()))
       const posted=items.flatMap(r=>rowTrade(r)??[])
-      return res.json({provider:'polymarket',items:items.sort((a,b)=>b.ts-a.ts),trades:trades&&excludePostedTrades(trades,posted)})
+      return res.json({provider:'polymarket',outcomes,items:items.sort((a,b)=>b.ts-a.ts),trades:trades&&excludePostedTrades(trades,posted)})
     }
     return res.json(await marketView(req.query))
   }catch(e){

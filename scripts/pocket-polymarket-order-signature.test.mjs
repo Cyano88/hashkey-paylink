@@ -35,6 +35,11 @@ for(const side of ['BUY','SELL'])test(side+' round trip through JSON typed data 
  assert.equal(TypedDataEncoder.hash(domain,typed,message),env.digest)
  const sig=await wallet.signTypedData(domain,typed,message)
  const result=await signedOrder(env,sig,r,wallet.address,deposit,now+250)
+ if(side==='SELL'){
+  const finer={...r,depth:{...r.depth,bookStep:'1000',metaStep:'1000'}}
+  assert.deepEqual(await signedOrder(env,sig,finer,wallet.address,deposit,now+250),result)
+  await assert.rejects(signedOrder(env,sig,{...finer,depth:{...finer.depth,limit:'509000',takerAmount:'5090000'}},wallet.address,deposit,now+250))
+ }
  assert.equal(result.orderType,'FOK')
  assert.equal(result.order.side,side)
  const orderType=TypedDataEncoder.from({Order}).encodeType('Order')

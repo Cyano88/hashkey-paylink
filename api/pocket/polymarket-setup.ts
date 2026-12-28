@@ -59,7 +59,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       if(!permitBridgeRequest('pm-order:'+command+':'+id))return res.sendStatus(429)
       // Deployment selects the submitter. A request may assert compatibility, never switch routes.
       // Reads, cancellation and reconciliation remain available independently of new trading.
-      const relay=command==='permission'||command==='permissionSubmit'
+      const relay=command==='redeem'||command==='redeemSubmit'||command==='permission'||command==='permissionSubmit'
       const order=['capacity','review','authorize','submit'].includes(command)
       // Only device orders may use the dedicated wallet relay. It cannot post CLOB orders.
       if(!device&&(order||relay)&&await d.originBlocked?.())return res.sendStatus(403)
@@ -110,6 +110,14 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
           requireMatch(validCommand(command))
           const proof=String(req.headers['x-pocket-payment-approval']??'')
           const eligible=(side:'BUY'|'SELL')=>d.orderPolicy!(req,id,side)
+          if(command.action==='redeem'||command.action==='redeemSubmit'||command.action==='redeemStatus'){
+            if(command.action!=='redeemStatus'&&await eligible('SELL')!==true)return res.sendStatus(403)
+            const {redemption}=await import('./polymarket-redeem.js')
+            const service=redemption({...account,deposit:deposit.address},d.approve)
+            const result=command.action==='redeem'?await service.prepare(command.token,proof):
+             command.action==='redeemSubmit'?await service.submit(command.id,command.signature):await service.status(command.id)
+            return res.json({ok:true,result})
+          }
           if(command.action==='capacity'){
             if(await eligible(command.input.side)!==true)return res.sendStatus(403)
             const result=await (d.snapshot??tradingSnapshot)(account,'v2',undefined,undefined,undefined,{wallet:deposit.address,input:command.input,capacity:true})
