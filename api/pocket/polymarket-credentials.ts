@@ -199,12 +199,16 @@ export async function orderTransport(w:Owner,db=store,request:typeof fetch=fetch
     }
     const messages=[result?.error,result?.errorMsg,result?.message].filter(Boolean)
     const message=typeof messages[0]==='string'?messages[0].trim():''
-    const conflict=messages.some(m=>typeof m!=='string'||m.trim()!==message)||/duplicat/i.test(String(result?.code??''))
+    if([result?.code,...messages].some(m=>typeof m==='string'&&/duplicat/i.test(m))){
+     observe?.(res.status,'duplicate')
+     return
+    }
+    const conflict=messages.some(m=>typeof m!=='string'||m.trim()!==message)
     const negative=!!result&&!conflict&&!result.orderID&&!result.orderId&&!result.order_id&&!result.id&&
       result.success!==true&&result.ok!==true&&!result.transactionsHashes?.length&&!result.transactionHashes?.length&&
       !result.tradeIDs?.length&&!result.tradeIds?.length&&!result.status&&!result.takingAmount&&!result.makingAmount
     if(res.status===403){
-     if(!negative||!message||/duplicat|already (?:matched|accepted|posted|filled)/i.test(message)){
+     if(!negative||!message||/already (?:matched|accepted|posted|filled)/i.test(message)){
       observe?.(403,'ambiguous')
       return
      }

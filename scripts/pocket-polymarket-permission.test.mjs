@@ -1,3 +1,4 @@
+import {RelayRefused} from '../api/pocket/polymarket-withdraw.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Wallet,Interface,MaxUint256} from 'ethers'
@@ -14,9 +15,10 @@ function fixture(side){
  const policy={eligible:async()=>state.eligible,approve:async proof=>proof==='valid'}
  const relay={nonce:async()=>state.nonce,factory:'fixture',prepare:async body=>async()=>{
   state.posts++;state.body=JSON.parse(body)
+  if(state.refused)throw new RelayRefused()
   if(state.lost)throw Error('timeout')
   return {transactionID:'ref'}
- },lookup:async()=>[{transactionID:'ref',state:state.relay,transactionHash:'0x'+'1'.repeat(64)}]}
+ },lookup:async()=>state.lookupDown?Promise.reject(Error('offline')):[{transactionID:'ref',state:state.relay,transactionHash:'0x'+'1'.repeat(64)}]}
  const api=permissions(wallet,policy,db,relay,async()=>state.reason,()=>state.now,async()=>true)
  return {api,state,input,deposit,sign:({batch:b})=>signer.signTypedData(b.domain,b.types,b.message)}
 }
@@ -68,3 +70,54 @@ for(const side of ['BUY','SELL']){
   assert.equal((await api.status(r.id)).state,'failed')
  })
 }
+
+test('confirmed earlier BUY is reconciled before SELL after restart without replay',async()=>{
+ const {api,state,input,sign}=fixture('BUY')
+ const r=await api.prepare(input,'valid')
+ await api.submit(r.id,await sign(r))
+ const sell={ticker:input.ticker,side:'SELL',outcome:'Up',shares:'10000000'}
+ await assert.rejects(api.prepare(sell,'valid'))
+ state.relay='STATE_CONFIRMED'
+ const next=await api.prepare(sell,'valid')
+ assert.equal(next.state,'sign')
+ assert.equal(next.side,'SELL')
+ assert.notEqual(next.id,r.id)
+ assert.equal(state.posts,1)
+})
+test('relay denial is terminal while a lost acknowledgement remains protected',async()=>{
+ const {api,state,input,sign}=fixture('SELL')
+ const r=await api.prepare(input,'valid')
+ state.refused=true
+ assert.equal((await api.submit(r.id,await sign(r))).state,'failed')
+ state.refused=false
+ const next=await api.prepare(input,'valid')
+ state.lost=true
+ await api.submit(next.id,await sign(next))
+ await assert.rejects(api.prepare(input,'valid'))
+ assert.equal(state.posts,2)
+ state.now+=601000
+ assert.equal((await api.prepare(input,'valid')).state,'sign')
+})
+test('lookup outage does not suppress an independent allowance check',async()=>{
+ const {api,state,input,sign}=fixture('BUY')
+ const r=await api.prepare(input,'valid')
+ await api.submit(r.id,await sign(r))
+ state.lookupDown=true
+ assert.equal((await api.status(r.id)).state,'checking')
+ state.reason='checked'
+ assert.equal((await api.status(r.id)).state,'ready')
+})
+
+test('a blocked or lost submission before reservation cannot leave a spinner or relay late',async()=>{
+ const {api,state,input,sign}=fixture('SELL')
+ const r=await api.prepare(input,'valid'),sig=await sign(r)
+ state.eligible=false
+ await assert.rejects(api.submit(r.id,sig))
+ assert.equal((await api.status(r.id)).state,'failed')
+ state.eligible=true
+ assert.equal((await api.submit(r.id,sig)).state,'failed')
+ const next=await api.prepare(input,'valid')
+ assert.equal((await api.status(r.id)).state,'refresh')
+ assert.equal((await api.submit(next.id,await sign(next))).state,'checking')
+ assert.equal(state.posts,1)
+})

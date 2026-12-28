@@ -243,3 +243,84 @@ test('edge denial ends only a refused POST, never a failed status lookup',async(
  assert.equal(await api.post({orderType:'FOK',order:{}},Date.now()+5000),'rejected')
  await assert.rejects(api.order('0x'+'1'.repeat(64)),/status unavailable/)
 })
+
+// In-memory feasibility check only. No device handoff or network request.
+test('a direct CLOB request needs reusable user fields even when the HMAC secret stays on the server',async()=>{
+ const {orderTransport}=await import('../api/pocket/polymarket-credentials.ts')
+ const f=await fixture()
+ await f.run()
+ const captured=[]
+ const transport=await orderTransport(f.owner,f.db,async(url,init)=>{
+  captured.push({url,headers:new Headers(init.headers),body:init.body})
+  throw new Error('offline simulator')
+ },f.key)
+ for(const side of ['BUY','SELL']){
+  await assert.rejects(transport.post({orderType:'FOK',order:{side},deferExec:false},Date.now()+5000),/offline simulator/)
+ }
+ assert.equal(captured.length,2)
+ for(const {url,headers,body} of captured){
+  assert.equal(url,'https://clob.polymarket.com/order')
+  assert.equal(headers.get('poly_api_key'),'fixture-key')
+  assert.equal(headers.get('poly_passphrase'),'fixture-pass')
+  assert.equal(JSON.parse(body).owner,'fixture-key')
+  assert.ok(headers.get('poly_signature'))
+  assert.ok(!JSON.stringify([Object.fromEntries(headers),body]).includes('ZmFrZQ=='))
+  assert.equal(headers.has('authorization'),false)
+ }
+ assert.notEqual(captured[0].headers.get('poly_signature'),captured[1].headers.get('poly_signature'))
+})
+
+// Offline boundary model only. No HTTP endpoint exports these fields.
+// The mock receiver checks request binding with the SDK and throwaway fixture credentials.
+for(const side of ['BUY','SELL'])test(side+' device handoff: only the exact approved order can be authenticated',async()=>{
+ const {orderTransport}=await import('../api/pocket/polymarket-credentials.ts')
+ const {createL2Headers}=await import('@polymarket/clob-client-v2')
+ const {createWalletClient,http}=await import('viem')
+ const {polygon}=await import('viem/chains')
+ const f=await fixture()
+ await f.run()
+ const signer=createWalletClient({account:f.owner.address,chain:polygon,transport:http()})
+ const fixtureCreds={key:'fixture-key',secret:'ZmFrZQ==',passphrase:'fixture-pass'}
+ const approved={orderType:'FOK',deferExec:false,order:{side,tokenId:'42',maker:'0x'+'3'.repeat(40),
+   makerAmount:'1000000',takerAmount:'2000000',builder:'0x'+'1'.repeat(64)}}
+ let packet
+ const api=await orderTransport(f.owner,f.db,async(url,init)=>{
+  packet={url,method:init.method,headers:init.headers,body:init.body}
+  return Response.json({success:true})
+ },f.key)
+ await api.post(approved,Date.now()+5000)
+ assert.ok(packet)
+ assert.ok(!JSON.stringify(packet).includes(fixtureCreds.secret))
+ const headers=packet.headers
+ const receiver=async p=>{
+  if(p.url!=='https://clob.polymarket.com/order'||p.method!=='POST'||p.headers.POLY_ADDRESS!==f.owner.address)return false
+  const reference=await createL2Headers(signer,fixtureCreds,{method:p.method,requestPath:'/order',body:p.body},Number(p.headers.POLY_TIMESTAMP))
+  return Object.entries(reference).every(([name,value])=>p.headers[name]===String(value))
+ }
+ assert.equal(await receiver(packet),true)
+ for(const changes of [{makerAmount:'2000000'},{tokenId:'43'},{maker:'0x'+'5'.repeat(40)},
+    {builder:'0x'+'2'.repeat(64)},{side:side==='BUY'?'SELL':'BUY'}]){
+  const altered=JSON.parse(packet.body)
+  Object.assign(altered.order,changes)
+  assert.equal(await receiver({...packet,body:JSON.stringify(altered)}),false)
+ }
+ assert.equal(await receiver({...packet,body:packet.body+' '}),false)
+ assert.equal(await receiver({...packet,headers:{...headers,POLY_ADDRESS:'0x'+'9'.repeat(40)}}),false)
+ assert.equal(await receiver({...packet,url:'https://example.invalid/order'}),false)
+ // Identical bytes still authenticate. Request authentication alone is NOT a one-use guarantee.
+ assert.equal(await receiver(packet),true)
+})
+
+test('duplicate exchange replies require reconciliation even alongside a rejection code',async()=>{
+ const {orderTransport}=await import('../api/pocket/polymarket-credentials.ts')
+ const f=await fixture()
+ await f.run()
+ for(const data of [{error:'order 0x'+'a'.repeat(64)+' is invalid. Duplicated.'},
+   {error:'invalid signature. duplicate order'}, {error:'INVALID_ORDER_MIN_SIZE',code:'INVALID_ORDER_DUPLICATED'}]){
+  const api=await orderTransport(f.owner,f.db,async()=>Response.json(data,{status:400}),f.key)
+  let reason
+  const result=await api.post({orderType:'FOK',order:{}},Date.now()+5000,(_http,kind)=>{reason=kind})
+  assert.equal(result,undefined)
+  assert.equal(reason,'duplicate')
+ }
+})

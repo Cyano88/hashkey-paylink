@@ -19,7 +19,7 @@ async function review(side,changes={},at=now,levels={}){
 }
 import {marketOrders} from '../api/pocket/polymarket-order-flow.ts'
 const account={id:'alice',walletId:'abc',address:wallet.address,deposit}
-async function fixture(side='BUY',tolerance){
+async function fixture(side='BUY',tolerance,builderCode,device){
  const rows=new Map(),posts=[]
  const input={ticker,side,outcome:'Up',...(side==='BUY'?{spend:'10000000'}:{shares:'10000000'})}
  const db={pending:async scope=>[...rows].filter(([k,row])=>k.startsWith('pocket:pm-order:1:'+scope+':')&&row.status.state==='checking').map(([k])=>k.split(':').pop()),read:async k=>structuredClone(rows.get(k)),update:async(k,f)=>{
@@ -28,14 +28,14 @@ async function fixture(side='BUY',tolerance){
   return value
  }}
  const state={time:now}
- const services={settle:async(_,fills)=>{
+ const services={device,builderCode,settle:async(_,fills)=>{
   const gross=fills.reduce((sum,f)=>sum+BigInt(f.price)*BigInt(f.shares),0n)/1000000n
   return {grossUnits:String(gross),feeUnits:'10000',netUnits:String(gross+(side==='BUY'?10000n:-10000n))}
  },eligible:async()=>true,approve:async(t,id)=>t==='valid'&&id==='alice',review:()=>review(side),
   post:async body=>{posts.push(body);throw Error('response lost')},
   order:async()=>null,trades:async()=>null}
  const open=(w=account)=>marketOrders(w,services,db,()=>state.time)
- const api=open(),{id,depth}=await api.review(input,tolerance)
+ const api=open(),{id,depth}=await api.review(input,tolerance,true,device)
  async function sign(){
   const {domain,types:{Order,TypedDataSign},message}=await api.authorize(id,'valid')
   return wallet.signTypedData(domain,{Order,TypedDataSign},message)
@@ -231,3 +231,144 @@ for(const side of ['BUY','SELL'])test(side+' explicit refusal survives restart a
  assert.equal((await open().status(id)).state,'rejected')
  assert.equal(calls,1)
 })
+
+for(const side of ['BUY','SELL'])test(side+' attribution binds review, signature and submission across config rotation',async()=>{
+ let code='0x'+'a'.repeat(64)
+ const {id,open,sign,services}=await fixture(side,200,()=>code)
+ const expected=code
+ code='0x'+'b'.repeat(64)
+ let sent
+ services.post=async body=>{sent=body.order.builder}
+ await open().submit(id,await sign())
+ assert.equal(sent,expected)
+ for(const invalid of [undefined,'0x123','0x'+'0'.repeat(64)])await assert.rejects(fixture(side,200,()=>invalid))
+})
+
+// Model a phone receiving an authorized order and losing connectivity on either side of the send.
+// No real device, credentials or CLOB connection. A client report must never settle a trade.
+for(const side of ['BUY','SELL'])for(const delivered of [false,true]){
+ test(side+' phone disconnect '+(delivered?'after':'before')+' simulated venue submission never triggers replay',async()=>{
+  const {id,sign,open,services,state,order,fill}=await fixture(side,undefined,()=>'0x'+'1'.repeat(64))
+  let handoffs=0,requests=0
+  services.post=async()=>{
+   handoffs++
+   if(delivered)requests++
+   throw Error('device offline')
+  }
+  const signature=await sign()
+  assert.equal((await open().submit(id,signature)).state,'checking')
+  assert.equal((await open().submit(id,signature)).state,'checking')
+  assert.equal((await open().status(id)).state,'checking')
+  state.time+=600000
+  assert.equal((await open().status(id)).state,'unverified')
+  if(delivered){
+   services.order=async hash=>hash===order.id?order:null
+   services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+   assert.equal((await open().status(id)).state,'confirmed')
+  }
+  await open().submit(id,signature)
+  assert.equal(handoffs,1)
+  assert.equal(requests,Number(delivered))
+ })
+}
+
+for(const side of ['BUY','SELL']){
+ test(side+' recovery wins before the atomic claim and prevents a delayed request from posting',async()=>{
+  const {id,open,sign,services,posts}=await fixture(side)
+  const sig=await sign()
+  let resume,entered
+  const started=new Promise(resolve=>{entered=resolve})
+  const gate=new Promise(resolve=>{resume=resolve})
+  const read=services.review
+  services.review=async input=>{entered();await gate;return read(input)}
+  const delayed=open().submit(id,sig)
+  await started
+  assert.equal((await open().status(id)).state,'signing')
+  const cancellation=await open().cancel(id)
+  resume()
+  assert.equal(cancellation.state,'cancelled')
+  assert.equal((await delayed).state,'cancelled')
+  assert.equal((await open().submit(id,sig)).state,'cancelled')
+  assert.equal(posts.length,0)
+ })
+ test(side+' recovery loses to a concurrent claim and cannot erase a fill',async()=>{
+  const {id,open,sign,services,order,fill,posts}=await fixture(side)
+  const sig=await sign()
+  assert.equal((await open().status(id)).state,'signing')
+  await open().submit(id,sig)
+  assert.equal((await open().cancel(id)).state,'checking')
+  services.order=async()=>order
+  services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+  assert.equal((await open().status(id)).state,'confirmed')
+  assert.equal((await open().cancel(id)).state,'confirmed')
+  assert.equal(posts.length,1)
+ })
+}
+
+for(const side of ['BUY','SELL']){
+ test(side+' late refusal cannot erase persisted fills awaiting settlement',async()=>{
+  const {id,open,sign,services,order,fill}=await fixture(side)
+  let release,entered
+  const sent=new Promise(resolve=>{entered=resolve})
+  const reply=new Promise(resolve=>{release=resolve})
+  const settle=services.settle
+  services.post=async()=>{entered();return reply}
+  services.order=async()=>order
+  services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+  services.settle=async()=>{throw Error('delayed finality')}
+  const posting=open().submit(id,await sign())
+  await sent
+  const status=await open().status(id)
+  release('rejected')
+  const result=await posting
+  assert.equal(status.state,'checking')
+  assert.equal(result.state,'checking')
+  services.order=async()=>{throw Error('lookup unavailable')}
+  services.settle=settle
+  assert.equal((await open().status(id)).state,'confirmed')
+ })
+ test(side+' duplicate response and missing lookup preserve the original order for late recovery',async()=>{
+  const {id,open,sign,services,order,fill}=await fixture(side)
+  let posts=0
+  services.post=async(_body,_deadline,observe)=>{posts++;observe(400,'duplicate')}
+  services.order=async()=>{throw Error('Order status unavailable.')}
+  const signature=await sign()
+  assert.equal((await open().submit(id,signature)).state,'checking')
+  assert.equal((await open().status(id)).state,'checking')
+  assert.equal((await open().submit(id,signature)).state,'checking')
+  services.order=async hash=>hash===order.id?order:null
+  services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+  assert.equal((await open().status(id)).state,'confirmed')
+  assert.equal(posts,1)
+ })
+}
+
+for(const side of ['BUY','SELL']){
+ test(side+' hands off once after verified signature and never sends a second server order',async()=>{
+  const {id,open,sign,services,order,fill,posts,rows}=await fixture(side,200,()=>'0x'+'1'.repeat(64),true)
+  const signature=await sign()
+  const replies=await Promise.all(Array.from({length:6},()=>open().submit(id,signature)))
+  const permits=replies.filter(r=>r.state==='handoff')
+  assert.equal(permits.length,1)
+  assert.deepEqual(Object.keys(permits[0]).sort(),['deadline','orderHash','state'])
+  assert.equal(permits[0].orderHash,order.id)
+  assert.ok(permits[0].deadline>now&&permits[0].deadline<=now+6000)
+  assert.equal(posts.length,0)
+  assert.ok(!JSON.stringify([...rows.values()]).includes(signature))
+  assert.equal((await open().submit(id,signature)).state,'checking')
+  assert.equal((await open().cancel(id)).state,'checking')
+  services.order=async()=>order
+  services.trades=async()=>({data:[fill],next_cursor:'LTE='})
+  assert.equal((await open().status(id)).state,'confirmed')
+ })
+ test(side+' device route change fails closed and never falls back to a backend POST',async()=>{
+  const {id,open,sign,services,posts}=await fixture(side,200,()=>'0x'+'1'.repeat(64),true)
+  const signature=await sign()
+  services.eligible=async()=>false
+  await assert.rejects(open().submit(id,signature))
+  services.eligible=async()=>true
+  services.device=false
+  assert.equal((await open().submit(id,signature)).state,'expired')
+  assert.equal(posts.length,0)
+ })
+}

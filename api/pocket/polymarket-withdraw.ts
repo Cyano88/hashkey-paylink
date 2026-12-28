@@ -20,7 +20,8 @@ function check(v:unknown):asserts v{if(!v)throw Error('Check withdrawal')}
 const units=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,17}$/.test(v)
 // Polymarket ts-sdk packages/client/src/actions/gasless.ts. This is independent of quote expiry.
 const walletDeadlineSeconds=600
-class DeadlineRejected extends Error {}
+export class RelayRefused extends Error {}
+class DeadlineRejected extends RelayRefused {}
 // Keep only normalized constraints. Never retain upstream text, addresses or signatures.
 export function deadlineDetail(message:string){
  const limit=message.match(/\b(\d{1,5})\s*(seconds?|minutes?|secs?|mins?|s|m)\b/i)
@@ -38,6 +39,7 @@ async function json(url:string,opts:RequestInit={}){
   const reason=['signature','nonce','deadline','expired','quota','rate limit','unauthorized','invalid payload','insufficient','revert','restricted'].find(k=>message.toLowerCase().includes(k))??'unknown'
   const detail=reason==='deadline'?deadlineDetail(message):undefined
   console.warn('market-withdraw-rejected',{status:res.status,reason,detail})
+  if(res.status===401||res.status===403)throw new RelayRefused()
   if(res.status===400&&reason==='deadline')throw new DeadlineRejected()
  }
  check(res.ok)

@@ -1,6 +1,6 @@
 // This checks the service egress only. The signed user-location policy still applies.
 export function createOriginCheck(request:typeof fetch=fetch,clock=Date.now){
- let expires=0,blocked=false,pending:Promise<boolean>|undefined
+ let expires=0,blocked=true,pending:Promise<boolean>|undefined
  async function refresh(){
   let http=0,country='unknown',decision='unknown'
   try{
@@ -16,7 +16,9 @@ export function createOriginCheck(request:typeof fetch=fetch,clock=Date.now){
      decision=blocked?'blocked':'allowed'
     }
    }
-  }catch{/* A failed probe cannot clear an existing denial. */}
+  }catch{/* No raw provider errors in logs. */}
+  // A timeout or malformed response must not grant access or extend an expired allow.
+  if(decision==='unknown')blocked=true
   expires=clock()+(decision==='unknown'?30000:300000)
   console.info('[pm-origin]',decision,'country='+country,'http='+http)
   return blocked

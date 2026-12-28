@@ -653,6 +653,12 @@ export default async function handler(req: Request, res: Response) {
       const key=(id:string)=>'pocket:polymarket:signer-setup:v1:'+id
       return marketSetupRequest(req,res,{
         ...(process.env.POCKET_PM_ORDERS==='enabled'&&{
+          deviceOrders:process.env.POCKET_PM_DEVICE_ORDERS==='enabled',
+          ...(process.env.POCKET_PM_DEVICE_ORDERS==='enabled'&&
+            process.env.POLYMARKET_BUILDER_API_KEY?.trim()&&process.env.POLYMARKET_BUILDER_SECRET?.trim()&&
+            process.env.POLYMARKET_BUILDER_PASSPHRASE?.trim()&&{
+              walletPermissions:(await import('./pocket/polymarket-permission.js')).permissions
+            }),
           originBlocked:async()=>(await import('./pocket/polymarket-origin.js')).originBlocked(),
           orderPolicy:async(request:typeof req,_owner:string,side:'BUY'|'SELL')=>{
             const {marketLocation,permitted}=await import('./pocket/polymarket-location.js')

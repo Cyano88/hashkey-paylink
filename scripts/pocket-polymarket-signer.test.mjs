@@ -222,6 +222,11 @@ test('origin refusal precedes authorization and preserves read and recovery acce
  f.d.originBlocked=async()=>true
  const call=marketOrder=>f.call(false,'valid',{marketOrder})
  assert.equal(await call({action:'authorize',id}),403)
+ for(const side of ['BUY','SELL']){
+  const input={ticker:'PMBTC5M-1798366200',outcome:'Up',side,...(side==='BUY'?{spend:'10000000'}:{shares:'10000000'})}
+  assert.equal(await call({action:'review',input,attributed:true,device:true,toleranceBps:200}),403)
+ }
+ assert.equal(await call({action:'submit',id,signature:'0x'+'1'.repeat(130)}),403)
  for(const action of ['status','cancel','permissionStatus','recover']){
   assert.deepEqual(await call(action==='recover'?{action}:{action,id}),{ok:true,result:{state:'setup'}})
  }
@@ -244,4 +249,110 @@ test('origin probe coalesces callers, retains denial on timeout and recovers',as
  now+=30001
  assert.equal(await probe(),false)
  assert.equal(calls,3)
+})
+
+test('unknown origin at startup and after an expired allow cannot authorize trading',async()=>{
+ const {createOriginCheck}=await import('../api/pocket/polymarket-origin.ts')
+ let time=0
+ const replies=[null,{blocked:false},{blocked:'false'},{blocked:false}]
+ const check=createOriginCheck(async()=>{
+  const data=replies.shift()
+  if(!data)throw Error('timeout')
+  return Response.json(data)
+ },()=>time)
+ assert.equal(await check(),true)
+ time+=30001
+ assert.equal(await check(),false)
+ time+=300001
+ assert.equal(await check(),true)
+ time+=30001
+ assert.equal(await check(),false)
+})
+
+test('device mode uses only the eligible device for order submission and refuses permissions without a wallet relay',async()=>{
+ const f=fixture(),id='12345678-1234-4321-8123-123456789abc'
+ f.d.read=async()=>({baseId:base.id,attempt:0,...prior})
+ f.wallets.push(signer)
+ f.d.deposit=async()=>({address:'0x'+'3'.repeat(40),deployed:true})
+ f.d.originBlocked=async()=>true
+ let allowed=false,needsRelay=false,created=0
+ f.d.orderPolicy=async()=>allowed
+ f.d.orders=async(w,eligible,approve,device)=>{
+  assert.equal(device,true)
+  created++
+  return {review:async(input,bps,attr,requested)=>{
+   assert.equal(await eligible(input.side),true)
+   assert.equal(requested,true)
+   return {state:needsRelay?'permissionRequired':'review'}
+  }}
+ }
+ const call=marketOrder=>f.call(false,'valid',{marketOrder})
+ const input={ticker:'PMBTC5M-1798366200',outcome:'Up',side:'BUY',spend:'10000000'}
+ const review={action:'review',input,device:true,attributed:true,toleranceBps:200}
+ assert.equal(await call(review),403)
+ f.d.deviceOrders=true
+ assert.equal(await call(review),403)
+ assert.equal(await call({action:'capacity',input}),403)
+ assert.equal(created,0)
+ allowed=true
+ assert.equal(await call({action:'review',input}),403)
+ assert.deepEqual(await call(review),{ok:true,result:{state:'review'}})
+ needsRelay=true
+ assert.equal(await call(review),403)
+ assert.equal(await call({action:'permission',input}),403)
+ assert.equal(await call({action:'permissionSubmit',id,signature:'0x'+'1'.repeat(130)}),403)
+ assert.equal(created,2)
+})
+
+test('first SELL uses only the fixed wallet permission, rechecks eligibility and requires separate order review',async()=>{
+ const {Wallet,Interface}=await import('ethers')
+ const {permissions}=await import('../api/pocket/polymarket-permission.ts')
+ const f=fixture(),owner=Wallet.createRandom(),deposit=Wallet.createRandom().address
+ f.wallets.push({...signer,address:owner.address})
+ f.d.read=async()=>({baseId:base.id,attempt:0,walletId:signer.id,address:owner.address})
+ f.d.deposit=async()=>({address:deposit,deployed:true})
+ f.d.originBlocked=async()=>true
+ f.d.deviceOrders=true
+ let eligible=false,approved=false,row,posts=0,attempts=0
+ f.d.orderPolicy=async(req,user,side)=>eligible&&user==='u'&&side==='SELL'
+ const db={read:async()=>row,update:async(k,fn)=>row=fn(row)}
+ const relay={nonce:async()=>'3',factory:'fixture',prepare:async body=>async()=>{
+  const batch=JSON.parse(body)
+  assert.equal(batch.type,'WALLET')
+  assert.equal(batch.depositWalletParams.depositWallet,deposit)
+  const calls=batch.depositWalletParams.calls
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].value,'0')
+  assert.equal(calls[0].target.toLowerCase(),'0x006f54f7f9a22e0000cc2ab60031000000ae9fef')
+  const abi=new Interface(['function setApprovalForAll(address,bool)'])
+  const [exchange,allowed]=abi.decodeFunctionData('setApprovalForAll',calls[0].data)
+  assert.equal(exchange.toLowerCase(),'0xe3333700ca9d93003f00f0f71f8515005f6c00aa')
+  assert.equal(allowed,true)
+  posts++
+  return {transactionID:'fixture'}
+ },lookup:async()=>[]}
+ f.d.walletPermissions=(w,p)=>permissions(w,p,db,relay,async()=>approved?'checked':'approval')
+ f.d.orders=async()=>({review:async()=>{attempts++;return {state:approved?'review':'permissionRequired',side:'SELL'}}})
+ const call=marketOrder=>f.call(false,'valid',{marketOrder})
+ const input={ticker:'PMBTC5M-1798366200',outcome:'Up',side:'SELL',shares:'10000000'}
+ const review={action:'review',input,device:true,attributed:true,toleranceBps:200}
+ assert.equal(await call({action:'permission',input}),403)
+ eligible=true
+ assert.equal((await call(review)).result.state,'permissionRequired')
+ const {result:r}=await call({action:'permission',input})
+ const b=r.batch
+ const signature=await owner.signTypedData(b.domain,b.types,b.message)
+ const send={action:'permissionSubmit',id:r.id,signature}
+ eligible=false
+ assert.equal(await call(send),403)
+ assert.equal(posts,0)
+ eligible=true
+ assert.equal((await call(send)).result.state,'checking')
+ assert.equal((await call(send)).result.state,'checking')
+ assert.equal(posts,1)
+ assert.equal(attempts,1)
+ approved=true
+ assert.equal((await call({action:'permissionStatus',id:r.id})).result.state,'ready')
+ assert.equal((await call(review)).result.state,'review')
+ assert.equal(posts,1)
 })

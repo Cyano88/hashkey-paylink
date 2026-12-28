@@ -18,7 +18,8 @@ const orderType='Order('+types.Order.map(x=>x.type+' '+x.name).join(',')+')'
 function requireValid(ok:unknown):asserts ok{if(!ok)throw Error('Review this order again.')}
 
 // Construct only from a server-owned review, never a caller-provided typed-data object.
-export function orderEnvelope(review:Review,owner:Address,deposit:Address,now=Date.now()){
+export function orderEnvelope(review:Review,owner:Address,deposit:Address,now=Date.now(),builder:Hex=zeroHash){
+ requireValid(/^0x[0-9a-f]{64}$/i.test(builder))
  const wallet=getAddress(deposit),account=getAddress(owner)
  const d=review.depth
  requireValid(wallet!==zeroAddress&&account!==zeroAddress&&account!==wallet&&review.state==='review'&&review.reason==='checked')
@@ -31,7 +32,7 @@ export function orderEnvelope(review:Review,owner:Address,deposit:Address,now=Da
  requireValid(buy?makerAmount>=1000000n&&d.shares===d.takerAmount&&makerAmount*1000000n>=takerAmount*limit&&
     makerAmount*1000000n<takerAmount*(limit+100n):d.shares===d.makerAmount&&makerAmount*limit===takerAmount*1000000n)
  const contents={salt:BigInt(randomBytes(6).readUIntBE(0,6)),maker:wallet,signer:wallet,tokenId:BigInt(d.asset),makerAmount,takerAmount,
-   side:buy?0:1,signatureType:3,timestamp:BigInt(now),metadata:zeroHash,builder:zeroHash}
+   side:buy?0:1,signatureType:3,timestamp:BigInt(now),metadata:zeroHash,builder}
  const typed={domain,types,primaryType:'TypedDataSign' as const,message:{contents,name:'DepositWallet',version:'1',chainId:137n,verifyingContract:wallet,salt:zeroHash}}
  const digest=hashTypedData(typed)
  const orderHash=hashTypedData({domain,types,primaryType:'Order',message:contents})

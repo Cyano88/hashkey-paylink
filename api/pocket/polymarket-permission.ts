@@ -3,7 +3,7 @@ import {getAddress,maxUint256,encodeFunctionData,erc20Abi,parseAbi,recoverTypedD
 import {mutateDurableJson,readDurableJson} from '../render-durable-store.js'
 import {tradingSnapshot,exchanges} from './polymarket-credentials.js'
 import {cash} from './polymarket-cash.js'
-import {depositRelay,expiredUnused} from './polymarket-withdraw.js'
+import {depositRelay,expiredUnused,RelayRefused} from './polymarket-withdraw.js'
 import {validCheck,type CheckOrder} from './polymarket-order-check.js'
 
 type Wallet={id:string;address:Address;walletId:string;deposit:Address}
@@ -47,6 +47,13 @@ export function permissions(w:Wallet,policy:Policy,db=durable,relay=depositRelay
  async function prepare(input:CheckOrder,proof:string,step:(s:string)=>void=()=>{}){
   step('eligibility')
   check(validCheck(input)&&(input.side==='SELL'||input.spend)&&await policy.eligible(input.side)===true)
+  // One wallet journal covers both sides and survives market changes and app restarts.
+  const previous=await db.read(key)
+  if(previous?.stage==='checking'){
+   step('reconcile')
+   const result=await status(previous.id)
+   check(result.state!=='checking')
+  }
   step('allowance')
   const reason=await review(w,input)
   if(reason==='checked')return {state:'refresh' as const,side:input.side}
@@ -58,7 +65,7 @@ export function permissions(w:Wallet,policy:Policy,db=durable,relay=depositRelay
   const batch=permissionBatch(w.deposit,input.side,nonce,deadline)
   step('journal')
   const j=await db.update(key,old=>{
-   check(old?.stage!=='checking')
+   check(old?.id===previous?.id&&old?.stage!=='checking')
    return {id:randomUUID(),stage:'sign',input,nonce,deadline}
   })
   return {...view(j),batch}
@@ -79,14 +86,22 @@ export function permissions(w:Wallet,policy:Policy,db=durable,relay=depositRelay
    const relayId=(await send()).transactionID
    check(typeof relayId==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(relayId))
    return view(await change(pending,{relayId}))
-  }catch{return view(pending)}
+  }catch(error){
+   if(error instanceof RelayRefused)return view(await change(pending,{stage:'failed'}))
+   return view(pending)
+  }
  }
  async function status(id:string){
-  const j=await load(id)
+  // Recovery runs after a submission attempt. A newer journal must remain untouched.
+  const j=await db.read(key)
+  if(!j||j.id!==id)return {id,state:'refresh' as const}
+  // If the request never reached the relay reservation, retire its signature atomically.
+  // A late submit must win sign -> checking before sending or stop without relaying.
+  if(j.stage==='sign')return view(await change(j,{stage:'failed'}))
   if(j.stage!=='checking')return view(j)
   let confirmed=false
   if(j.relayId){
-   const rows=await relay.lookup(j.relayId)
+   const rows=await relay.lookup(j.relayId).catch(()=>undefined)
    const row=Array.isArray(rows)&&rows.find(x=>x.transactionID===j.relayId)
    confirmed=row?.state==='STATE_CONFIRMED'&&/^0x[0-9a-f]{64}$/i.test(row.transactionHash)
    if(row&&['STATE_FAILED','STATE_INVALID'].includes(row.state))return view(await change(j,{stage:'failed'}))

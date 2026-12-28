@@ -38,7 +38,7 @@ export function boundedDepth(d:Review['depth']){
 }
 type Account={id:string;walletId:string;address:Address;deposit:Address}
 type Status=Result|{state:'rejected'|'review'|'signing'|'cancelled'|'expired'}
-type Row={bounded?:boolean;matched?:Extract<Result,{fills:unknown}>;attempt?:string;input:CheckOrder;packed:string;status:Status}
+type Row={device?:true;bounded?:boolean;matched?:Extract<Result,{fills:unknown}>;attempt?:string;input:CheckOrder;packed:string;status:Status}
 type Journal={pending:(scope:string)=>Promise<string[]>;read:(key:string)=>Promise<Row|undefined>;update:(key:string,f:(row:Row|undefined)=>Row)=>Promise<Row>}
 const queue=(scope:string)=>'pocket:pm-pending:1:'+scope
 const durable=(owner:string):Journal=>({
@@ -61,11 +61,13 @@ const durable=(owner:string):Journal=>({
  })
 })
 type Services={
+ device?:boolean
+ builderCode?:()=>string|undefined
  settle:typeof verifySettlement
  eligible:(side:CheckOrder['side'])=>Promise<boolean>
  approve:(token:string,owner:string)=>Promise<boolean>
  review:(input:CheckOrder)=>Promise<Review>
- post:(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number,observe?:(http:number,kind:string)=>void)=>Promise<'rejected'|'unfilled'|'expired'|void>
+ post?:(payload:Awaited<ReturnType<typeof signedOrder>>,deadline:number,observe?:(http:number,kind:string)=>void)=>Promise<'rejected'|'unfilled'|'expired'|void>
  order:(hash:Hex)=>Promise<unknown>
  trades:(market:string,asset:string,cursor:string)=>Promise<unknown>
 }
@@ -90,26 +92,32 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
  async function advance(id:string,from:Status['state'][],status:Status){
   return (await db.update(key(id),row=>{
    requireOrder(row)
+   // Once a fill is journaled, only a verified settlement may consume it.
+   // A delayed POST reply or an older lookup can race this transaction.
+   if(row.matched&&(!('fills' in status)||!status.settlement))return row
    return from.includes(row.status.state)?{...row,status,matched:undefined}:row
   })).status
  }
- async function review(input:CheckOrder,toleranceBps?:200){
+ async function review(input:CheckOrder,toleranceBps?:200,attributed?:true,device?:true){
+  requireOrder(!!device===!!s.device)
+  const builder=s.builderCode?.()
+  if(s.builderCode)requireOrder(attributed===true&&builder&&/^0x[0-9a-f]{64}$/i.test(builder)&&!/^0x0+$/.test(builder))
   requireOrder(validCheck(input)&&(input.side==='SELL'||!!input.spend))
   requireOrder(await s.eligible(input.side)===true)
   const checked=await s.review(input)
   if(checked.reason==='approval')return {state:'permissionRequired' as const,side:input.side}
   const depth=toleranceBps===200&&checked.reason==='checked'?boundedDepth(checked.depth):checked.depth
-  const env=orderEnvelope({...checked,depth},w.address,w.deposit,clock())
+  const env=orderEnvelope({...checked,depth},w.address,w.deposit,clock(),builder as Hex|undefined)
   const c=env.typed.message.contents
   requireOrder(checked.depth.side===input.side&&String(c.makerAmount)===(input.spend??input.shares))
   const packed=JSON.stringify(env,(_,v)=>typeof v==='bigint'?{$units:String(v)}:v)
   const id=randomUUID()
-  await db.update(key(id),old=>{requireOrder(!old);return {input,packed,bounded:toleranceBps===200,status:{state:'review'}}})
-  return {state:'review' as const,id,depth,expires:env.expires}
+  await db.update(key(id),old=>{requireOrder(!old);return {input,packed,...(device&&{device}),bounded:toleranceBps===200,status:{state:'review'}}})
+  return {state:'review' as const,id,depth,...(device&&{device}),builder:c.builder,expires:env.expires}
  }
  async function authorize(id:string,token:string){
   const row=await load(id),env=unpack(row)
-  requireOrder(row.status.state==='review'&&clock()<env.expires&&await s.eligible(row.input.side)===true)
+  requireOrder(!!row.device===!!s.device&&row.status.state==='review'&&clock()<env.expires&&await s.eligible(row.input.side)===true)
   requireOrder(await s.approve(token,w.id)===true)
   await db.update(key(id),current=>{
    requireOrder(current?.status.state==='review'&&clock()<env.expires)
@@ -117,11 +125,11 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   })
   return env.circleData
  }
- async function submit(id:string,signature:Hex):Promise<Status>{
+ async function submit(id:string,signature:Hex):Promise<Status|{state:'handoff';deadline:number;orderHash:Hex}>{
   const row=await load(id)
   if(row.status.state!=='signing')return row.status
   const env=unpack(row)
-  if(clock()>=env.expires)return advance(id,['signing'],{state:'expired'})
+  if(!!row.device!==!!s.device||clock()>=env.expires)return advance(id,['signing'],{state:'expired'})
   requireOrder(await s.eligible(row.input.side)===true)
   let fresh:Review,body:Awaited<ReturnType<typeof signedOrder>>
   try{
@@ -142,9 +150,13 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
    return {...current,attempt,status:{state:'checking'}}
   })
   if(claimed.attempt!==attempt)return claimed.status
+  // Only the winner of the atomic claim may deliver the authorization. No server
+  // order POST, reusable credentials or arbitrary URLs cross this boundary.
+  if(row.device)return {state:'handoff',deadline,orderHash:env.orderHash}
   const started=clock()
   let http=0,kind='transport'
   try{
+   requireOrder(s.post)
    const outcome=await s.post(body,deadline,(code,category)=>{http=code;kind=category})
    if(outcome){
     if(http!==403)kind=outcome
@@ -204,11 +216,14 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
 
 // Build only after the setup handler re-verifies the linked Circle signer and deployed deposit wallet.
 // No default eligibility decision. The caller must implement the venue's end-user policy.
-export async function verifiedMarketOrders(w:Account,eligible:Services['eligible'],approve:Services['approve']){
+export async function verifiedMarketOrders(w:Account,eligible:Services['eligible'],approve:Services['approve'],device=false){
  const {orderTransport,tradingSnapshot}=await import('./polymarket-credentials.js')
  const transport=await orderTransport(w)
  return marketOrders(w,{
-  ...transport,eligible,approve,settle:verifySettlement,
+  // A device journal receives read access only; the server cannot fall back to POST.
+  order:transport.order,trades:transport.trades,...(!device&&{post:transport.post}),
+  eligible,approve,settle:verifySettlement,device,
+  builderCode:()=>process.env.POLYMARKET_BUILDER_CODE?.trim(),
   async review(input){
    const result=await tradingSnapshot(w,'v2',undefined,undefined,undefined,{wallet:w.deposit,input})
    requireOrder(result.state==='review'&&(result.reason==='checked'||result.reason==='approval'))
