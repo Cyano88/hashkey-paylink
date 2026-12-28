@@ -220,3 +220,14 @@ for(const side of ['BUY','SELL']){
   assert.equal(posts.length,1)
  })
 }
+
+for(const side of ['BUY','SELL'])test(side+' explicit refusal survives restart and never posts twice',async()=>{
+ const {id,open,sign,services}=await fixture(side)
+ let calls=0
+ services.post=async()=>{calls++;return 'rejected'}
+ const sig=await sign()
+ assert.equal((await open().submit(id,sig)).state,'rejected')
+ assert.equal((await open().submit(id,sig)).state,'rejected')
+ assert.equal((await open().status(id)).state,'rejected')
+ assert.equal(calls,1)
+})

@@ -9,6 +9,7 @@ type Inventory=Parameters<Plan>[2]
 type Body=NonNullable<ReturnType<Plan>['request']>
 export type Setup={baseId:string;challengeId?:string;attempt:number;walletId?:string;address?:string}
 type IO={
+  originBlocked?:()=>Promise<boolean>
   orderPolicy?:(req:Request,owner:string,side:'BUY'|'SELL')=>Promise<boolean>
   orders?:typeof import('./polymarket-order-flow.js').verifiedMarketOrders
   snapshot?:typeof import('./polymarket-credentials.js').tradingSnapshot
@@ -52,6 +53,8 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       if((command==='authorize'||command==='permission')&&!req.headers['x-pocket-payment-approval'])return res.sendStatus(403)
       const {permitBridgeRequest}=await import('./polymarket-transfer.js')
       if(!permitBridgeRequest('pm-order:'+command+':'+id))return res.sendStatus(429)
+      // Keep lookup, cancellation and reconciliation available for previously signed orders.
+      if(['capacity','review','authorize','permission','permissionSubmit','submit'].includes(command)&&await d.originBlocked?.())return res.sendStatus(403)
     }else if(snapshot){
       const {supportedProtocol}=await import('./polymarket-credentials.js')
       if(review){

@@ -147,7 +147,7 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   try{
    const outcome=await s.post(body,deadline,(code,category)=>{http=code;kind=category})
    if(outcome){
-    kind=outcome
+    if(http!==403)kind=outcome
     return advance(id,['checking'],{state:outcome})
    }
   }catch{/* A missing acknowledgment must never cause a second POST. */}

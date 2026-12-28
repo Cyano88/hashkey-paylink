@@ -679,6 +679,9 @@ app.get('*', (_req, res) => {
 // ── Listen ───────────────────────────────────────────────────────────────────
 const PORT = Number(process.env.PORT) || 3000
 app.listen(PORT, () => {
+  if(process.env.POCKET_PM_ORDERS==='enabled'){
+    void import('./api/pocket/polymarket-origin.js').then(m=>m.originBlocked()).catch(()=>console.warn('[pm-origin] unavailable'))
+  }
   console.log(`HashKey PayLink running on port ${PORT}`)
 })
 

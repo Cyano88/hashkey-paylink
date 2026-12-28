@@ -219,6 +219,9 @@ test('documented FOK misses are terminal, ambiguous or conflicting replies never
  const full="order couldn't be fully filled. FOK orders are fully filled or killed."
  const error='FOK orders are filled or killed'
  for(const [status,data,expected] of [
+  [403,{error:'Trading restricted in your region'},'rejected'],[403,{error:'Forbidden',success:true},undefined],
+  [403,{error:'duplicate order'},undefined],[403,{error:'Forbidden',orderID:'accepted'},undefined],
+  [403,{error:'Forbidden',status:'matched'},undefined],[429,{error:'rate limit'},undefined],
   [400,{error:full},'unfilled'],[200,{ok:false,message:full},'unfilled'],
   [400,{error:full,tradeIds:['match']},undefined],[400,{error:full,ok:true},undefined],
   [400,{error:full,message:'duplicate'},undefined],[400,{error:full,status:'matched'},undefined],
@@ -231,4 +234,12 @@ test('documented FOK misses are terminal, ambiguous or conflicting replies never
   const api=await orderTransport(f.owner,f.db,async()=>Response.json(data,{status}),f.key)
   assert.equal(await api.post({orderType:'FOK',order:{}},Date.now()+5000),expected)
  }
+})
+
+test('edge denial ends only a refused POST, never a failed status lookup',async()=>{
+ const {orderTransport}=await import('../api/pocket/polymarket-credentials.ts')
+ const f=await fixture();await f.run()
+ const api=await orderTransport(f.owner,f.db,async()=>new Response('<html>Forbidden</html>',{status:403}),f.key)
+ assert.equal(await api.post({orderType:'FOK',order:{}},Date.now()+5000),'rejected')
+ await assert.rejects(api.order('0x'+'1'.repeat(64)),/status unavailable/)
 })

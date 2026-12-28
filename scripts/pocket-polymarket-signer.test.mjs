@@ -215,3 +215,33 @@ test('order commands fail closed and only use the linked deployed wallet',async(
  }
  assert.deepEqual(await call(auth,'valid'),{ok:true,result:{state:'sign',id,salt:'1',timestamp:'123'}})
 })
+
+test('origin refusal precedes authorization and preserves read and recovery access',async()=>{
+ const f=fixture(),id='12345678-1234-4321-8123-123456789abc'
+ f.d.orderPolicy=async()=>true
+ f.d.originBlocked=async()=>true
+ const call=marketOrder=>f.call(false,'valid',{marketOrder})
+ assert.equal(await call({action:'authorize',id}),403)
+ for(const action of ['status','cancel','permissionStatus','recover']){
+  assert.deepEqual(await call(action==='recover'?{action}:{action,id}),{ok:true,result:{state:'setup'}})
+ }
+})
+test('origin probe coalesces callers, retains denial on timeout and recovers',async()=>{
+ const {createOriginCheck}=await import('../api/pocket/polymarket-origin.ts')
+ let now=0,calls=0
+ const probe=createOriginCheck(async(url,init)=>{
+  assert.equal(url,'https://polymarket.com/api/geoblock')
+  assert.equal(init.credentials,'omit')
+  assert.equal(init.headers,undefined)
+  if(++calls===2)throw Error()
+  return Response.json({blocked:calls===1})
+ },()=>now)
+ assert.deepEqual(await Promise.all([probe(),probe()]),[true,true])
+ assert.equal(await probe(),true)
+ assert.equal(calls,1)
+ now+=300001
+ assert.equal(await probe(),true)
+ now+=30001
+ assert.equal(await probe(),false)
+ assert.equal(calls,3)
+})

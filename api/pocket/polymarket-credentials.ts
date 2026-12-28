@@ -190,14 +190,27 @@ export async function orderTransport(w:Owner,db=store,request:typeof fetch=fetch
    // Correlate the attempt without logging keys, signatures, wallets or raw response text.
    observe?.(res.status,'response')
    // Only definitive validation failures can close the journal. Duplicates and timeouts require lookup.
-   if(res.status===400||res.status===500||res.ok){
-    const result=await res.json()
+   if(res.status===400||res.status===403||res.status===500||res.ok){
+    const raw=await res.text()
+    let result
+    try{result=JSON.parse(raw)}catch{
+     if(res.status!==403||!/^\s*(?:<!doctype html|<html|forbidden\s*$|$)/i.test(raw))return
+     result={error:'Forbidden'}
+    }
     const messages=[result?.error,result?.errorMsg,result?.message].filter(Boolean)
     const message=typeof messages[0]==='string'?messages[0].trim():''
     const conflict=messages.some(m=>typeof m!=='string'||m.trim()!==message)||/duplicat/i.test(String(result?.code??''))
     const negative=!!result&&!conflict&&!result.orderID&&!result.orderId&&!result.order_id&&!result.id&&
       result.success!==true&&result.ok!==true&&!result.transactionsHashes?.length&&!result.transactionHashes?.length&&
       !result.tradeIDs?.length&&!result.tradeIds?.length&&!result.status&&!result.takingAmount&&!result.makingAmount
+    if(res.status===403){
+     if(!negative||!message||/duplicat|already (?:matched|accepted|posted|filled)/i.test(message)){
+      observe?.(403,'ambiguous')
+      return
+     }
+     observe?.(403,/geoblock|restricted (?:region|country)|region.*restricted/i.test(message)?'region-denied':'forbidden')
+     return 'rejected' as const
+    }
     const explicitFailure=result?.success===false||result?.ok===false
     observe?.(res.status,result?.success===true||result?.ok===true?'acknowledged':conflict?'conflict':message?'unclassified':'unknown')
     // FOK failure can be a documented HTTP 500. Unknown errors (including duplicates)
