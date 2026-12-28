@@ -30,14 +30,14 @@ export function redemptionProof(logs:import('viem').Log[],wallet:Address,token:b
     e.args.value>0n&&e.args.value<=units)
  if(paid.length===1)return paid[0].args.value
 }
-type Job={id:string;token:string;units:string;nonce:string;deadline:string;approved:boolean;state:'sign'|'checking'|'failed'|'confirmed';relayId?:string}
+type Job={id:string;token:string;units:string;nonce:string;deadline:string;approved:boolean;state:'sign'|'checking'|'failed'|'confirmed';relayId?:string;receipt?:{creditedUnits:string;hash:Hex;at:number}}
 function check(ok:unknown):asserts ok{if(!ok)throw Error('Redemption unavailable')}
 export function redemption(w:{address:Address;deposit:Address;id:string},approve:(proof:string,id:string)=>Promise<boolean>){
  const url=process.env.POLYMARKET_RPC_URL||process.env.POLYGON_RPC_URL
  check(url?.startsWith('https://'))
  const rpc=createPublicClient({transport:http(url,{retryCount:0,timeout:6000})})
  const key='pocket:pm-redeem:v1:'+getAddress(w.deposit)
- const view=(j:Job)=>({id:j.id,state:j.state,token:j.token,units:j.units,approved:j.approved,deadline:j.deadline,nonce:j.nonce})
+ const view=(j:Job)=>({id:j.id,state:j.state,token:j.token,units:j.units,approved:j.approved,deadline:j.deadline,nonce:j.nonce,...(j.state==='confirmed'&&j.receipt&&{receipt:j.receipt})})
  async function load(id:string){
   const j=await readDurableJson<Job>(key)
   check(j&&j.id===id)
@@ -65,7 +65,7 @@ export function redemption(w:{address:Address;deposit:Address;id:string},approve
      const record={token:j.token,shares:Number(j.units)/1e6,usd:Number(credit)/1e6}
      await mutateDurableJson<typeof record[]>('pocket:pm-outcomes:v1:'+getAddress(w.deposit),prev=>
        [record,...(prev??[]).filter(x=>x.token!==record.token)].slice(0,250))
-     return view(await update(j,{state:'confirmed'}))
+     return view(await update(j,{state:'confirmed',receipt:{creditedUnits:String(credit),hash:receipt.transactionHash,at:Date.now()}}))
     }
    }
   }
