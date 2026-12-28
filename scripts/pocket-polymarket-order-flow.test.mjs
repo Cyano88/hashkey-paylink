@@ -396,3 +396,32 @@ test('an expired market with a lost venue response recovers the exact fill once 
  assert.equal(reads,1)
  assert.equal(posts.length,1)
 })
+
+for(const side of ['BUY','SELL']){
+ test(side+' bounded device trade requires exact signature without a separate Pocket proof',async()=>{
+  const {api,id,services,posts}=await fixture(side,200,undefined,true)
+  services.approve=async()=>{throw Error('unexpected prompt')}
+  const {domain,types:{Order,TypedDataSign},message}=await api.authorize(id,'')
+  await assert.rejects(api.authorize(id,''))
+  const signature=await wallet.signTypedData(domain,{Order,TypedDataSign},message)
+  const result=await api.submit(id,signature)
+  assert.equal(result.state,'handoff')
+  assert.equal(posts.length,0)
+  assert.notEqual((await api.submit(id,signature)).state,'handoff')
+ })
+ test(side+' no proof never permits legacy, unsigned, foreign or denied orders',async()=>{
+  for(const [tolerance,device] of [[200,false],[undefined,true]]){
+   const {api,id}=await fixture(side,tolerance,undefined,device)
+   await assert.rejects(api.authorize(id,''))
+  }
+  const {api,id,services,posts}=await fixture(side,200,undefined,true)
+  services.eligible=async()=>false
+  await assert.rejects(api.authorize(id,''))
+  services.eligible=async()=>true
+  await assert.rejects(api.authorize(id,'invalid'))
+  const {domain,types:{Order,TypedDataSign},message}=await api.authorize(id,'')
+  const wrong=await Wallet.createRandom().signTypedData(domain,{Order,TypedDataSign},message)
+  assert.equal((await api.submit(id,wrong)).state,'expired')
+  assert.equal(posts.length,0)
+ })
+}

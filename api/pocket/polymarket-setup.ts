@@ -54,7 +54,7 @@ export async function marketSetupRequest(req:Request,res:Response,d:IO){
       if(!validCommand(req.body.marketOrder))return res.sendStatus(400)
       if(!d.orderPolicy)return res.sendStatus(403)
       const command=req.body.marketOrder.action
-      if((command==='authorize'||command==='permission')&&!req.headers['x-pocket-payment-approval'])return res.sendStatus(403)
+      if(((command==='authorize'&&!device)||command==='permission')&&!req.headers['x-pocket-payment-approval'])return res.sendStatus(403)
       const {permitBridgeRequest}=await import('./polymarket-transfer.js')
       if(!permitBridgeRequest('pm-order:'+command+':'+id))return res.sendStatus(429)
       // Deployment selects the submitter. A request may assert compatibility, never switch routes.

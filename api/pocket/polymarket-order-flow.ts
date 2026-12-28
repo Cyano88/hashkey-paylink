@@ -114,12 +114,16 @@ export function marketOrders(w:Account,s:Services,db=durable(w.id),clock=Date.no
   const packed=JSON.stringify(env,(_,v)=>typeof v==='bigint'?{$units:String(v)}:v)
   const id=randomUUID()
   await db.update(key(id),old=>{requireOrder(!old);return {input,packed,...(device&&{device}),bounded:toleranceBps===200,status:{state:'review'}}})
-  return {state:'review' as const,id,depth,...(device&&{device}),builder:c.builder,expires:env.expires}
+  return {state:'review' as const,id,depth,...(device&&{device}),...(device&&toleranceBps===200&&{circleOnly:true as const}),builder:c.builder,expires:env.expires}
  }
  async function authorize(id:string,token:string){
   const row=await load(id),env=unpack(row)
   requireOrder(!!row.device===!!s.device&&row.status.state==='review'&&clock()<env.expires&&await s.eligible(row.input.side)===true)
-  requireOrder(await s.approve(token,w.id)===true)
+  // A device quote with a signed output floor can go straight to Circle.
+  // This step only releases signing parameters. Submit verifies the signature
+  // against the stored order and linked signer before a single-use handoff.
+  if(token==='')requireOrder(row.device===true&&row.bounded===true&&s.device===true)
+  else requireOrder(await s.approve(token,w.id)===true)
   await db.update(key(id),current=>{
    requireOrder(current?.status.state==='review'&&clock()<env.expires)
    return {...current,status:{state:'signing'}}
