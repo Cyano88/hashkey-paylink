@@ -1,3 +1,6 @@
+import {earningsByAsset,earningsHistory,sellerScopes} from './earnings.js'
+import type {SellerIdentityStore} from './seller-identity.js'
+import {marketplaceReceiptNames} from './receipt-branding.js'
 import {sellerBankPresentation} from './seller-bank-presentation.js'
 import {readDurableJson} from '../render-durable-store.js'
 import type {MarketplaceStore} from './repository.js'
@@ -10,6 +13,36 @@ import {marketplaceFields} from './application.js'
 export function createMarketplaceSellerRouter(){
  const router=Router()
  const bankDetails=(scope:{projectId:string;sellerId:string})=>sellerBankPresentation(scope,{read:()=>readDurableJson<MarketplaceStore>('hashpaylink:marketplace-accounting-foundation:v1'),decrypt:b=>marketplaceBankVerifier().decrypt(b),institutions:()=>listPaycrestInstitutions('NGN')})
+ const authenticate=async(req:Parameters<typeof verifiedPrivyUser>[0],res:import('express').Response)=>{
+  try{return await verifiedPrivyUser(req)}
+  catch(e){const status=(e as {status?:number})?.status
+   res.sendStatus(status===401||status===403?status:503)
+   return null
+  }
+ }
+ const links=async()=>(await readDurableJson<SellerIdentityStore>('hashpaylink:marketplace-seller-identities:v1'))?.links??[]
+ const ledger=()=>readDurableJson<MarketplaceStore>('hashpaylink:marketplace-accounting-foundation:v1')
+ router.get('/earnings',async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store')
+  if(process.env.MARKETPLACE_INSTRUCTIONS_ENABLED!=='true')return res.sendStatus(503)
+  if(Object.keys(req.query).some(k=>k!=='earningsHistory'||req.query[k]!=='1'))return res.sendStatus(400)
+  const user=await authenticate(req,res)
+  if(!user)return
+  try{
+   const scopes=async()=>sellerScopes(user.userId,await links())
+   const accounts=await scopes()
+   if(!accounts.length)return res.json({ok:true,accounts:[]})
+   const [store,names]=await Promise.all([ledger(),marketplaceReceiptNames()])
+   if(!store)throw Error('Missing accounting store.')
+   const result=accounts.map(({projectId,sellerId})=>({
+    projectId,sellerId,name:Object.hasOwn(names,projectId)?names[projectId]:'Marketplace',
+    ...(req.query.earningsHistory==='1'?{earningEntries:earningsHistory(store.books,projectId,{role:'seller',sellerId})}:{}),
+    balances:earningsByAsset(store.books,projectId,{role:'seller',sellerId})
+   }))
+   if(JSON.stringify(accounts)!==JSON.stringify(await scopes()))return res.sendStatus(403)
+   return res.json({ok:true,accounts:result})
+  }catch{return res.status(503).json({ok:false,error:'Earnings are temporarily unavailable.'})}
+ })
  router.post('/session',async(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer')
   if(process.env.MARKETPLACE_INSTRUCTIONS_ENABLED!=='true')return res.status(503).json({ok:false,error:'Marketplace seller verification is not active.'})

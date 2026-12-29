@@ -52,7 +52,8 @@ export async function listDeveloperPayments(input:Parameters<typeof paymentPageQ
  const payments=rows.map(row=>{const record=funding.get(row.recordId),checkoutId=row.product==='checkout'?row.recordId:record?.checkoutId??row.events.find(e=>e.details.checkoutId)?.details.checkoutId;const combined=row.product==='funding'?{...row,events:[...row.events,...linked.rows.filter(e=>e.id===checkoutId).map(e=>({event:String(e.event),occurredAt:new Date(e.occurredAt).toISOString(),details:e.details as Record<string,string>}))].sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))}:row;const checkout=checkoutId?checkouts.get(checkoutId):undefined
   const route=checkout as (StatusCheckout & {network?:string;paymentOptions?:unknown[];payment?:{network?:string}})|undefined
   const network=route?.payment?.network || (!route?.paymentOptions?.length || route.paymentOptions.length===1 ? route?.network : undefined)
-  const payment={...paymentStatus(combined,checkout,record),network}
+  const confirmedAt=(checkout?.payment as {confirmedAt?:string}|undefined)?.confirmedAt
+  const payment={...paymentStatus(combined,checkout,record),network,...(row.product==='checkout'&&confirmedAt&&Number.isFinite(Date.parse(confirmedAt))?{confirmedAt}:{})}
   if(row.product==='checkout' && (isStockCheckoutId(row.recordId)||isBscCheckoutId(row.recordId))){
     const verified=checkout as (StatusCheckout & {notionalUsd?:string;asset?:string})|undefined
     return {...payment,asset:verified?.asset||payment.asset,checkoutUsd:verified?.notionalUsd??null}
