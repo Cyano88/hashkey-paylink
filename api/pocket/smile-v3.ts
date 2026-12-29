@@ -21,8 +21,18 @@ export async function smileV3Token(config:SmileConfig, binding?:{product:string;
   form.set('user_id',binding.enrolledUser)
   form.set('use_enrolled_image','true')
  }
- if(binding){form.set('product',binding.product);form.set('partner_params',JSON.stringify({internal_reference:binding.reference}));form.set('payload',JSON.stringify({country:binding.country,...binding.idType?{id_type:binding.idType}:{},...(binding.nin?{id_number:binding.nin}:{}),callback_url:binding.callbackUrl}))}
- const response=await fetch(host(config)+'/v3/token',{method:'POST',headers:{'SmileID-API-Key':config.apiKey,'SmileID-Partner-ID':config.partnerId,Accept:'application/json'},body:form,signal:AbortSignal.timeout(15000)})
+ if(binding){
+  form.set('product',binding.product)
+  form.set('partner_params',JSON.stringify({internal_reference:binding.reference}))
+  // The server-only enrolled flow sends identity fields once, on the job.
+  // Hosted onboarding still binds them at token creation.
+  const payload=binding.enrolledUser ? {callback_url:binding.callbackUrl} : {
+   country:binding.country,...binding.idType?{id_type:binding.idType}:{},
+   ...(binding.nin?{id_number:binding.nin}:{}),callback_url:binding.callbackUrl
+  }
+  form.set('payload',JSON.stringify(payload))
+ }
+ const response=await fetch(host(config)+'/v3/token',{method:'POST',redirect:'error',headers:{'SmileID-API-Key':config.apiKey,'SmileID-Partner-ID':config.partnerId,Accept:'application/json'},body:form,signal:AbortSignal.timeout(15000)})
  const data=await json(response);if(typeof data.token!=='string'||!data.token)throw v3Failure('Invalid verification session.');return data.token as string
 }
 export async function smileV3Status(config:SmileConfig,jobId:string){
@@ -80,9 +90,13 @@ export function smileIdentityMatchKey(config:SmileConfig){
 export async function submitEnrolledNin(config:SmileConfig,input:{
  reference:string;callbackUrl:string;user:string;nin:string;first:string;last:string;email:string;at:number
 }){
- const token=await smileV3Token(config,{country:'NG',idType:'NIN_V2',product:'biometric_kyc',
-  reference:input.reference,callbackUrl:input.callbackUrl,enrolledUser:input.user,nin:input.nin})
+ const binding={country:'NG',idType:'NIN_V2',product:'biometric_kyc',
+  reference:input.reference,callbackUrl:input.callbackUrl,enrolledUser:input.user,nin:input.nin}
+ const token=await smileV3Token(config,binding)
  const form=new FormData()
+ form.set('country',binding.country)
+ form.set('id_type',binding.idType)
+ form.set('id_number',binding.nin)
  form.set('consent',JSON.stringify({granted:true,granted_at:new Date(input.at).toISOString(),
   notice_language:'EN',notice_privacy_policy_url:'https://app.hashpaylink.com/docs/privacy'}))
  form.set('user_details',JSON.stringify({given_names:input.first,last_name:input.last,email:input.email}))

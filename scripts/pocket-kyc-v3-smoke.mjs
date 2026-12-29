@@ -215,13 +215,31 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
   assert.equal(await setup(),'consent')
  }
  const id='job_'+String(++sequence).padStart(26,'0')
- globalThis.fetch=async(url,init)=>url.endsWith('/v3/biometric_kyc')?Response.json({status:'accepted',user_id:original.providerUserId,job_id:id},{status:202}):originalFetch(url,init)
+ let submissions=0
+ globalThis.fetch=async(url,init)=>{
+  if(!url.endsWith('/v3/biometric_kyc'))return originalFetch(url,init)
+  submissions++
+  assert.equal(url,'https://api.smileidentity.com/v3/biometric_kyc')
+  assert.equal(init.redirect,'error')
+  assert.equal(init.method,'POST')
+  const wire=new Request(url,init)
+  const fields=await wire.formData()
+  assert.deepEqual([...fields.keys()].sort(),['consent','country','id_number','id_type','user_details'])
+  assert.equal(fields.get('country'),'NG')
+  assert.equal(fields.get('id_type'),'NIN_V2')
+  assert.equal(fields.get('id_number'),naira.number)
+  assert.equal(JSON.parse(fields.get('consent')).granted,true)
+  assert.ok(JSON.parse(fields.get('user_details')).email)
+  assert.ok(wire.headers.get('SmileID-Token'))
+  return Response.json({status:'accepted',user_id:original.providerUserId,job_id:id},{status:202})
+ }
  assert.equal((await request(owner,input)).body.state,'pending')
+ assert.equal((await request(owner,{action:'deposit-identity-status'})).body.state,'pending')
+ assert.equal(submissions,1)
  const form=state.calls.filter(c=>c.url.endsWith('/v3/token')).at(-1).init.body
  assert.equal(form.get('product'),'biometric_kyc')
- assert.equal(tokenPayload().country,'NG')
- assert.equal(tokenPayload().id_type,'NIN_V2')
- assert.equal(tokenPayload().id_number,naira.number)
+ assert.deepEqual(Object.keys(tokenPayload()),['callback_url'])
+ assert.equal(new URL(tokenPayload().callback_url).searchParams.get('deposit'),'1')
  assert.equal(form.get('user_id'),original.providerUserId)
  assert.equal(form.get('use_enrolled_image'),'true')
  assert.equal(form.get('allow_new_enroll'),null)
@@ -254,6 +272,7 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
    const retry=job(start.body.jobId).bankAttempt.id
    assert.notEqual(retry,previous)
    assert.equal((await request(owner,input)).body.state,'pending')
+   assert.equal(submissions,2)
    assert.equal((await deliver(ev)).code,409)
    assert.equal(job(start.body.jobId).bankAttempt.id,retry)
    assert.ok(job(start.body.jobId).bankAttempt.check)
