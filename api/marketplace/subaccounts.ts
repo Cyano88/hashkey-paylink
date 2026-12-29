@@ -39,7 +39,7 @@ export function createSubaccounts(d=defaults){
  function view(s:Store,a:Subaccount){
   const l=link(s,a)
   const status=l?l.revokedAt?'Inactive':'Connected':a.closed?'Closed':a.expires<=d.now()?'Expired':'Pending'
-  return {projectId:a.projectId,projectName:a.market,sellerId:a.sellerId,name:a.name,commissionBps:a.commissionBps,settlement:a.settlement,status}
+  return {createdAt:a.expires-7*86400000,projectId:a.projectId,projectName:a.market,sellerId:a.sellerId,name:a.name,commissionBps:a.commissionBps,settlement:a.settlement,status}
  }
  async function project(id:string,owner?:string){
   const p=(await d.projects())[id]
@@ -71,6 +71,25 @@ export function createSubaccounts(d=defaults){
   })
   return view(store,store.subaccounts!.find(r=>r.projectId===id&&r.target===a.target)!)
  }
+ async function invitations(user:VerifiedLinkUser){
+   if(!user.userId||!user.emailVerifiedAt||!user.email)return []
+   const email=user.email
+   const s=await d.read()
+   if(!s?.subaccounts)return []
+   const digests=new Map<string,string>(),now=d.now()
+   const rows=s.subaccounts.filter(a=>{
+    if(a.closed||a.expires<=now)return false
+    const digest=digests.get(a.projectId)??target(a.projectId,email)
+    digests.set(a.projectId,digest)
+    return a.target===digest&&!link(s,a)
+   })
+   if(!rows.length)return []
+   const projects=await d.projects()
+   return rows.filter(a=>{
+    const p=projects[a.projectId]
+    return active(p,a.projectId)&&p.ownerId===a.issuer&&p.name===a.market
+   }).map(a=>view(s,a))
+  }
  async function mobile(user:VerifiedLinkUser,body:unknown){
   if(!user.userId||!body||typeof body!=='object'||Array.isArray(body))return deny()
   const {action,projectId,sellerId,...v}=body as Record<string,unknown>
@@ -86,17 +105,7 @@ export function createSubaccounts(d=defaults){
   if(!user.email||!user.emailVerifiedAt)return action==='invitations'?[]:deny()
   const email=user.email
   const matches=(a:Subaccount)=>a.target===target(a.projectId,email)&&!a.closed&&a.expires>d.now()
-  if(action==='invitations'){
-   const s=await d.read()
-   if(!s?.subaccounts)return []
-   const rows=s.subaccounts.filter(a=>matches(a)&&!link(s,a))
-   if(!rows.length)return []
-   const projects=await d.projects()
-   return rows.filter(a=>{
-    const p=projects[a.projectId]
-    return active(p,a.projectId)&&p.ownerId===a.issuer&&p.name===a.market
-   }).map(a=>view(s,a))
-  }
+  if(action==='invitations')return invitations(user)
   if(typeof sellerId!=='string'||action!=='accept'&&action!=='decline'||action==='accept'&&v.consent!==true)return invalid()
   const a=(await d.read())?.subaccounts?.find(x=>x.sellerId===sellerId)
   if(!a||a.target!==target(a.projectId,email)||(await project(a.projectId,a.issuer)).name!==a.market)return deny()
@@ -147,6 +156,6 @@ export function createSubaccounts(d=defaults){
    if(fee!==gross*BigInt(a.commissionBps)/10000n)invalid()
   }
  }
- return {create,mobile,validate,destination}
+ return {create,mobile,validate,destination,invitations}
 }
 export const subaccounts=createSubaccounts()

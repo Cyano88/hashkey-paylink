@@ -1,3 +1,4 @@
+import {createPocketNotificationsHandler} from '../api/pocket/notifications.ts'
 import assert from 'node:assert/strict'
 import {createSubaccounts} from '../api/marketplace/subaccounts.ts'
 import {createMarketplaceSellerIdentity} from '../api/marketplace/seller-identity.ts'
@@ -15,6 +16,19 @@ assert(!JSON.stringify(s).includes('@'))
 await assert.rejects(m(owner,{...body,commissionBps:0}))
 assert.deepEqual(await m(owner,{action:'list',projectId:p.id}),[a])
 assert.deepEqual(await m(seller,{action:'invitations'}),[a])
+const sellerReads={}
+const handler=createPocketNotificationsHandler({verifyUser:async r=>r.user,read:async()=>({items:[],sellerReads}),markRead:async(_,ids)=>ids.forEach(id=>sellerReads[id]=now),invitations:service.invitations})
+async function inbox(user=seller,ids){
+ const res={setHeader(){},status(n){throw Error(String(n))},json(body){return body}}
+ return handler({user,method:ids?'POST':'GET',body:{action:'mark-read',ids}},res)
+}
+const notice=await inbox()
+assert.equal(notice.unreadCount,1)
+assert.equal(notice.notices[0].invitation.sellerId,sellerId)
+assert.equal((await inbox({...seller,email:'someone@example.com'})).notices.length,0)
+assert.equal((await inbox({...seller,emailVerifiedAt:undefined})).notices.length,0)
+assert.equal((await inbox(seller,[notice.notices[0].eventId])).unreadCount,0)
+assert.equal((await inbox()).notices.length,1)
 assert.equal(s.links.length,0)
 const consent={action:'accept',sellerId,consent:true}
 for(const u of [owner,{...seller,emailVerifiedAt:undefined},{...seller,email:'seller+1@shop.org'}])await assert.rejects(m(u,consent))
@@ -31,6 +45,7 @@ p.operationalStatus='active'
 await m(seller,consent)
 await m(seller,consent)
 assert.equal(s.links.length,1)
+assert.equal((await inbox()).notices.length,0)
 assert.equal(s.links[0].owner,'s')
 await assert.rejects(m({...seller,userId:'other'},consent))
 assert.deepEqual(await m(seller,{action:'invitations'}),[])
@@ -50,4 +65,5 @@ const renewed=await m(owner,b)
 assert.notEqual(second.sellerId,renewed.sellerId)
 await m(other,{action:'decline',sellerId:renewed.sellerId})
 await assert.rejects(m(other,{...consent,sellerId:renewed.sellerId}))
-console.log('Seller subaccounts passed')
+assert.equal((await inbox(other)).notices.length,0)
+console.log('Seller subaccounts and scoped inbox passed')
