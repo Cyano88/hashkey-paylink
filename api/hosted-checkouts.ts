@@ -102,6 +102,7 @@ type HostedCheckoutSettlement = {
 }
 export type CheckoutRecord = {
   cashPayer?:CheckoutCashPayer
+  marketplaceCashOnly?:true
   feePayer?:'merchant'|'payer'
   pricing?:CheckoutPricing
   environment?: 'live'
@@ -324,6 +325,7 @@ function canonical(record: Omit<CheckoutRecord, 'integrity'>) {
     record.requestHash,
   ]
   if(record.cashPayer)fields.push(['cashPayer',record.cashPayer.owner,record.cashPayer.address])
+  if(record.marketplaceCashOnly)fields.push(['marketplaceCashOnly',true])
   if(record.feePayer)fields.push(['feePayer',record.feePayer])
   if(record.pricing)fields.push(['pricing',checkoutPricingFields(record.pricing)])
   if(record.asset !== undefined) fields.push(['asset',record.asset])
@@ -499,7 +501,19 @@ export function hostedCheckoutPaymentOption(record: Pick<CheckoutRecord, 'networ
   return hostedCheckoutPaymentOptions(record).find(option => option.network === network) ?? null
 }
 
-export async function markHostedCheckoutPaid(input: {
+export async function markHostedCheckoutPaid(input:Parameters<typeof recordPayment>[0],dependencies:Dependencies=defaults){
+ return recordPayment(input,dependencies)
+}
+
+export async function settleGatewayCheckout(id:string){
+ const {deliveredGatewayPayment}=await import('./marketplace/gateway-journal.js')
+ const {binding,...payment}=await deliveredGatewayPayment(id)
+ const units=BigInt(binding.amountUnits)
+ const amount=String(units/1000000n)+'.'+String(units%1000000n).padStart(6,'0')
+ return recordPayment({id,...payment,amount,network:'base',referenceType:'evm_tx_hash'},defaults,binding)
+}
+
+async function recordPayment(input: {
   payerFees?:PayerCheckoutFeeEvidence
   fees?:MerchantPaymentFees
   id: string
@@ -509,7 +523,7 @@ export async function markHostedCheckoutPaid(input: {
   confirmedAt: string
   network?: string
   referenceType?: 'evm_tx_hash' | 'circle_gateway_transfer' | 'solana_signature'
-}, dependencies: Dependencies = defaults) {
+}, dependencies: Dependencies, verified?:{projectId:string;checkoutIntegrity:string;holdingAddress:string}) {
   const id = clean(input.id, 80)
   if (!/^chk_[a-zA-Z0-9]{8,40}$/.test(id)) throw new Error('Invalid hosted checkout id.')
   const txHash = clean(input.txHash, 88)
@@ -535,6 +549,9 @@ export async function markHostedCheckoutPaid(input: {
     if (!record || !integrityValid(record, secret)) {
       throw new Error('Hosted checkout is invalid.')
     }
+    if(verified&&(!record.marketplaceCashOnly||verified.projectId!==record.partnerId||verified.checkoutIntegrity!==record.integrity||
+      verified.holdingAddress.toLowerCase()!==record.recipient.toLowerCase()))throw Error('Gateway settlement binding changed.')
+    if(record.marketplaceCashOnly&&!record.payment&&!verified)throw Error('Pocket Cash settlement verification required.')
     if (!record.flexible && hostedCheckoutAmountUnits(amount) !== hostedCheckoutAmountUnits(record.amount)) {
       throw new Error('Hosted checkout payment must match the exact requested amount.')
     }
@@ -600,7 +617,7 @@ export async function markHostedCheckoutPaid(input: {
     let updated: CheckoutStore = { ...safe, checkouts: { ...safe.checkouts, [id]: result } }
     if (newlyPaid) updated = enqueueWebhook(updated, record.partnerId, payment.status === 'paid' ? 'payment.confirmed' : 'payment.processing', {
       checkoutId: record.id,
-      paymentMethod:record.cashPayer?'cash_balance':'stablecoins',
+      paymentMethod:record.marketplaceCashOnly||record.cashPayer?'cash_balance':'stablecoins',
       status: payment.status,
       network: payment.network ?? record.network,
       amount: payment.amount,
@@ -735,7 +752,7 @@ export async function markHostedCheckoutNairaPayout(input: { intentId: string; s
     let updated: CheckoutStore = { ...safe, checkouts: { ...safe.checkouts, [record.id]: result } }
     if (newlyDelivered) updated = enqueueWebhook(updated, record.partnerId, 'payment.confirmed', {
       checkoutId: record.id,
-      paymentMethod:record.cashPayer?'cash_balance':'stablecoins',
+      paymentMethod:record.marketplaceCashOnly||record.cashPayer?'cash_balance':'stablecoins',
       status: 'paid',
       pricing:record.pricing,
       settlementCurrency: record.settlement ? developerSettlementCurrency(record.settlement.mode) : undefined,
@@ -746,7 +763,7 @@ export async function markHostedCheckoutNairaPayout(input: { intentId: string; s
     }, dependencies.now())
     if (newlyFailed) updated = enqueueWebhook(updated, record.partnerId, 'payment.failed', {
       checkoutId: record.id,
-      paymentMethod:record.cashPayer?'cash_balance':'stablecoins',
+      paymentMethod:record.marketplaceCashOnly||record.cashPayer?'cash_balance':'stablecoins',
       status: 'failed',
       pricing:record.pricing,
       settlementCurrency: record.settlement ? developerSettlementCurrency(record.settlement.mode) : undefined,
@@ -1071,7 +1088,7 @@ export function createHostedCheckoutsHandler(overrides: Partial<Dependencies> = 
         return res.json({
           ok: true,
           checkoutId: record.id,
-      paymentMethod:record.cashPayer?'cash_balance':'stablecoins',
+      paymentMethod:record.marketplaceCashOnly||record.cashPayer?'cash_balance':'stablecoins',
           checkoutMode: hostedCheckoutMode(record),
           agenticType: record.agenticType,
           paymentAttempt: hostedCheckoutPaymentAttempt(record),
@@ -1097,7 +1114,8 @@ export function createHostedCheckoutsHandler(overrides: Partial<Dependencies> = 
         ok: true,
           checkout: {
             id: record.id,
-            paymentMethod:record.cashPayer?'cash_balance':'stablecoins',
+            paymentMethod:record.marketplaceCashOnly||record.cashPayer?'cash_balance':'stablecoins',
+            marketplaceCashOnly:record.marketplaceCashOnly,
             feePayer:record.feePayer,
             checkoutMode: hostedCheckoutMode(record),
             agenticType: record.agenticType,
@@ -1359,7 +1377,7 @@ export function createHostedCheckoutsHandler(overrides: Partial<Dependencies> = 
       }
       return enqueueWebhook(updated, record.partnerId, 'checkout.created', {
         checkoutId: record.id,
-      paymentMethod:record.cashPayer?'cash_balance':'stablecoins',
+      paymentMethod:record.marketplaceCashOnly||record.cashPayer?'cash_balance':'stablecoins',
         status: 'pending',
         checkoutMode: hostedCheckoutMode(record),
         agenticType: record.agenticType,
@@ -1380,7 +1398,7 @@ export function createHostedCheckoutsHandler(overrides: Partial<Dependencies> = 
       ok: true,
       replayed,
       checkoutId: record.id,
-      paymentMethod:record.cashPayer?'cash_balance':'stablecoins',
+      paymentMethod:record.marketplaceCashOnly||record.cashPayer?'cash_balance':'stablecoins',
       checkoutMode: hostedCheckoutMode(record),
       amount: record.amount,
       ...(record.pricing?{pricing:record.pricing}:{}),
@@ -1408,7 +1426,7 @@ const hostedCheckoutsHandler = createHostedCheckoutsHandler()
  * metadata and a verified holding address. No public handler calls this helper.
  * A failed binding leaves a retryable private draft and publishes no webhook/link.
  */
-export async function createBoundMarketplaceHostedCheckout(input:{projectId:string;paymentId:string;amount:string;holdingAddress:string;holdingId:string;holdingRevision:string;merchantName:string;title:string;returnUrl:string;allowedOrigins:string[]},bind:(checkoutId:string)=>Promise<unknown>,overrides:Partial<Dependencies>={}){
+export async function createBoundMarketplaceHostedCheckout(input:{marketplaceCashOnly?:true;projectId:string;paymentId:string;amount:string;holdingAddress:string;holdingId:string;holdingRevision:string;merchantName:string;title:string;returnUrl:string;allowedOrigins:string[]},bind:(checkoutId:string)=>Promise<unknown>,overrides:Partial<Dependencies>={}){
  const d={...defaults,...overrides},secret=d.signingSecret()
  if(!d.hasStore()||secret.length<32)throw Error('Hosted checkout storage is unavailable.')
  for(const id of [input.projectId,input.paymentId,input.holdingId,input.holdingRevision])if(!/^[a-zA-Z0-9][a-zA-Z0-9:_.-]{1,159}$/.test(id))throw Error('Invalid Marketplace checkout reference.')
@@ -1417,7 +1435,7 @@ export async function createBoundMarketplaceHostedCheckout(input:{projectId:stri
  if(typeof input.merchantName!=='string'||input.merchantName.trim().length<2||input.merchantName.length>80||typeof input.title!=='string'||!input.title.trim()||input.title.length>100||typeof input.returnUrl!=='string'||input.returnUrl.length>300)throw Error('Invalid Marketplace checkout presentation.')
  if(input.returnUrl&&(!normalizedOrigin(input.returnUrl)||!input.allowedOrigins.includes(normalizedOrigin(input.returnUrl)!)))throw Error('Return URL origin is not allowlisted for this project.')
  const reference=createHash('sha256').update(JSON.stringify([input.projectId,input.paymentId])).digest('hex')
- const key=`marketplace:${reference}`,requestHash=createHash('sha256').update(JSON.stringify([input.projectId,input.paymentId,amount,recipient,input.holdingId,input.holdingRevision,input.merchantName,input.title,input.returnUrl,'payer-fees-v1'])).digest('hex')
+ const key=`marketplace:${reference}`,requestHash=createHash('sha256').update(JSON.stringify([input.projectId,input.paymentId,amount,recipient,input.holdingId,input.holdingRevision,input.merchantName,input.title,input.returnUrl,input.marketplaceCashOnly?'pocket-cash-v1':'payer-fees-v1'])).digest('hex')
  const now=d.now()
  const saved=await d.mutate(STORE_KEY,current=>{
   const s=current??{checkouts:{},idempotency:{}}
@@ -1427,7 +1445,7 @@ export async function createBoundMarketplaceHostedCheckout(input:{projectId:stri
   if(requested>limit||reservedCheckoutUnits(s,input.projectId,now.getTime())+requested>limit)throw checkoutCapacityError()
   const id=d.createId()
   if(!/^chk_[a-zA-Z0-9]{8,40}$/.test(id)||s.checkouts[id])throw Error('Invalid or reused hosted checkout identity.')
-  const unsigned:Omit<CheckoutRecord,'integrity'>={id,partnerId:input.projectId,kind:'usdc_request',environment:'live',merchantName:input.merchantName,title:input.title,description:'',amount,flexible:false,asset:'USDC',network:'base',recipient,paymentOptions:[{network:'base',recipient}],feePayer:'payer',checkoutMode:'human',memo:input.paymentId,returnUrl:input.returnUrl,createdAt:now.toISOString(),expiresAt:new Date(now.getTime()+15*60_000).toISOString(),requestHash}
+  const unsigned:Omit<CheckoutRecord,'integrity'>={id,partnerId:input.projectId,kind:'usdc_request',environment:'live',merchantName:input.merchantName,title:input.title,description:'',amount,flexible:false,asset:'USDC',network:'base',recipient,paymentOptions:[{network:'base',recipient}],feePayer:'payer',...(input.marketplaceCashOnly?{marketplaceCashOnly:true as const}:{}),checkoutMode:'human',memo:input.paymentId,returnUrl:input.returnUrl,createdAt:now.toISOString(),expiresAt:new Date(now.getTime()+15*60_000).toISOString(),requestHash}
   unsigned.paymentAttempts=[initialPaymentAttempt(unsigned)]
   return {...s,checkouts:{...s.checkouts,[id]:{...unsigned,integrity:sign(unsigned,secret)}},idempotency:{...s.idempotency,[key]:id}}
  })

@@ -15,6 +15,9 @@ const chain={getChainId:async()=>8453,getBlock:async input=>({number:100n,hash:b
 const payerFees={quoteId:'quote_fixture',treasuryAddress:EVM_PLATFORM_TREASURY,platformFeeUnits:'25000',networkFeeUnits:'5000',treasuryUnits:'30000',totalUnits:'10030000'}
 const deps={env,chain,storage,verifyPayerFees:async()=>({amount:'10',payerFees}),readCheckout:async()=>{reads++;return changeOnSecond&&reads>1?{...record,payment}:structuredClone(record)},circle:{verifyConfiguredWallet:async()=>{walletReads++;if(holdingFails)throw Error('Holding mismatch');return {}}}}
 const runtime=createMarketplaceCollectionRuntime(deps),repo=createMarketplaceRepository(storage)
+for(const fn of [runtime.prepareCashReview,runtime.prepareCashSigning,runtime.verifyCashApproval,runtime.reconcileCashDelivery]){
+ await assert.rejects(()=>fn('owner','invalid'),/Pocket Cash checkout is unavailable/)
+}
 await repo.create({projectId:'project_a',paymentId:'payment_a',network:'base',asset:'USDC',amount:'10',allocations:[{id:'share_a',sellerId:'seller_a',role:'seller',amount:'10',settlement:'wallet_usdc',beneficiaryId:'wallet_a'}]},'draft_a')
 const empty=structuredClone(stored)
 function reset(){stored=structuredClone(empty);record=structuredClone(original);now=10000;walletReads=0;holdingFails=false;reads=0;changeOnSecond=false}

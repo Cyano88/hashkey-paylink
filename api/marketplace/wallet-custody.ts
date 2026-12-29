@@ -23,7 +23,7 @@ const hash=/^0x[a-fA-F0-9]{64}$/
  */
 export function createMarketplaceWalletCustody(input:Dependencies){
  const d={...input,config:structuredClone(input.config),projectIds:[...input.projectIds]}
- const circle=d.circle??createCircleDeveloperTreasuryClient({config:d.config}),authorize=d.authorize??createMarketplaceExecutionAuthority()
+ const circle=d.circle??createCircleDeveloperTreasuryClient({config:d.config}),authorize=d.authorize??createMarketplaceExecutionAuthority({},'payout')
  function locate(s:MarketplaceStore|undefined,projectId:string,paymentId:string,operationId:string){
   const book=s?.books.find(b=>b.plan.projectId===projectId&&b.plan.paymentId===paymentId),reservation=book?.walletReservations?.find(r=>r.operationId===operationId)
   if(!book||!reservation)throw Error('Marketplace wallet reservation not found.')

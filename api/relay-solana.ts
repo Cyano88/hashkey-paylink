@@ -1,9 +1,9 @@
-import {solanaFeeTransfers,type FeeRouting} from '../src/lib/platformFees.js'
+import {checkoutSolanaTransfers,checkoutFeeBps,type CheckoutRouting} from '../src/lib/platformFees.js'
 import {assertMerchantFeeBinding,rememberMerchantFeeQuote} from './merchant-checkout-fees.js'
 import {assertSolanaSponsorshipRunning} from './emergency-pause.js'
 import {POCKET_USDT_ASSETS} from '../src/pocket/lib/pocketUsdtAssets.js'
 import {baseStablecoin} from '../src/lib/baseStablecoins.js'
-import { createPaymentFeeQuote, verifyPaymentFeeQuote } from './payment-fee-quotes.js'
+import { checkoutRouting, createPaymentFeeQuote, verifyPaymentFeeQuote } from './payment-fee-quotes.js'
 import { readNativeUsdcRate } from './payment-network-fees.js'
 import {solanaReimbursementUnits,checkSolanaRelayerBalance} from './pocket/solana-relayer-fees.js'
 /**
@@ -283,14 +283,15 @@ async function buildSolanaTransaction(req: Request, res: Response): Promise<void
     const { ata: toATA, created: createsRecipientAta } = await ensureATA(connection, tx, mint, toPubkey, relayer.publicKey)
 
     const isWithdraw = mode === 'withdraw'
-    const feeRaw = isWithdraw || mode === 'send' ? 0n : totalRaw * BigInt(PLATFORM_FEE_BPS) / 10_000n
     const binding = { checkoutId, purpose: mode === 'send' ? 'wallet-send' as const : 'payment' as const, asset, chain: 'solana', walletId: fromPubkey.toBase58(), walletAddress: fromPubkey.toBase58(), recipient: toPubkey.toBase58(), amountUnits: totalRaw.toString(), mode: feeMode==='net'?'net' as const:'gross' as const }
     let qrOwner:string|undefined
     let accepted:ReturnType<typeof verifyPaymentFeeQuote>|undefined
     if(!isWithdraw&&!quoteOnly){try{accepted=verifyPaymentFeeQuote(feeQuoteToken||'',binding)}catch(error){res.status(409).json({ok:false,error:(error as Error).message});return}}
-    const routing:FeeRouting=accepted??{feeRoutingVersion:2}
+    const merchant=!isWithdraw&&await assertMerchantFeeBinding(binding)
+    const routing:CheckoutRouting=accepted??checkoutRouting(binding,merchant)
+    const feeRaw=isWithdraw||mode==='send'?0n:totalRaw*BigInt(checkoutFeeBps(routing))/10000n
     // Include both fee destinations and any ATA rent in the exact network estimate.
-    const feeRows=isWithdraw?[]:solanaFeeTransfers(routing,feeRaw,1n,getSolanaTreasury(1n)!.toBase58())
+    const feeRows=isWithdraw?[]:checkoutSolanaTransfers(routing,feeRaw,1n,getSolanaTreasury(1n)!.toBase58())
     const feeAccounts:Array<{recipient:string;units:bigint;ata:PublicKey;created:boolean}>=[]
     for(const row of feeRows){const owner=new PublicKey(row.recipient);const account=owner.equals(toPubkey)?{ata:toATA,created:false}:await ensureATA(connection,tx,mint,owner,relayer.publicKey);feeAccounts.push({...row,...account})}
     const paymentInstructionIndex=tx.instructions.length
@@ -309,9 +310,8 @@ async function buildSolanaTransaction(req: Request, res: Response): Promise<void
       // lamports (1e9 SOL), rate (1e8 USDC), output USDC base units (1e6).
       gasRecoveryRaw = solanaReimbursementUnits(lamports, rate)
       await checkSolanaRelayerBalance(connection, relayer.publicKey, lamports)
-      await assertMerchantFeeBinding(binding)
       if (quoteOnly) {
-        quote = createPaymentFeeQuote(binding, gasRecoveryRaw)
+        quote = createPaymentFeeQuote(binding, gasRecoveryRaw,false,Date.now(),undefined,merchant)
         res.json({ ok: true, ...quote, includesAccountSetup: setupCount > 0 })
         return
       }
@@ -338,7 +338,7 @@ async function buildSolanaTransaction(req: Request, res: Response): Promise<void
     if (fromAmount === null || fromAmount < requiredRaw) {
       res.status(400).json({ ok: false, error: `Insufficient ${asset} to cover the amount and fees. Try a lower amount.` }); return
     }
-    const finalFees=isWithdraw?[]:solanaFeeTransfers(routing,feeRaw,gasRecoveryRaw,getSolanaTreasury(1n)!.toBase58())
+    const finalFees=isWithdraw?[]:checkoutSolanaTransfers(routing,feeRaw,gasRecoveryRaw,getSolanaTreasury(1n)!.toBase58())
     if(finalFees.length!==feeAccounts.length)throw Error('Fee transfer topology changed.')
     finalFees.forEach((row,index)=>{if(row.recipient!==feeAccounts[index].recipient)throw Error('Fee destination changed.');tx.instructions[paymentInstructionIndex+1+index]=createTransferCheckedInstruction(fromATA,mint,feeAccounts[index].ata,fromPubkey,row.units,USDC_DECIMALS)})
 

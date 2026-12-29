@@ -1,3 +1,5 @@
+import {gatewayJournal} from './gateway-journal.js'
+import {marketplaceGatewayReview} from './gateway-review.js'
 import {createMarketplaceWalletWorker} from './wallet-worker.js'
 import {createMarketplaceWebhooks} from './webhooks.js'
 import {createMarketplaceExecutionAuthority} from './authorization.js'
@@ -32,7 +34,7 @@ export function createMarketplaceWalletRuntime(input:{env:NodeJS.ProcessEnv;chai
  const key='hashpaylink:marketplace-accounting-foundation:v1'
  const storage={read:()=>readDurableJson<MarketplaceStore>(key),mutate:(fn:(s:MarketplaceStore)=>MarketplaceStore)=>mutateDurableJson<MarketplaceStore>(key,s=>{if(!s)throw Error('Marketplace ledger is unavailable.');return fn(s)}),now:Date.now}
  const verifyBacking=createMarketplaceBackingCheck({read:storage.read,chain:input.chain,holding:{id:settings.holdingId,revision:settings.holdingRevision,address:settings.config.treasuryAddress,billsAddress:settings.billsAddress}})
- const custody=createMarketplaceWalletCustody({...storage,enabled:true,config:settings.config,holdingId:settings.holdingId,holdingRevision:settings.holdingRevision,billsAddress:settings.billsAddress,projectIds:settings.projectIds,chain:input.chain,verifyBacking,verifyFees:transfer=>{if(!transfer.quote)throw Error('Live marketplace wallet payout requires an accepted fee quote.');return input.verifyFees(transfer)},authorize:createMarketplaceExecutionAuthority({env:()=>input.env})})
+ const custody=createMarketplaceWalletCustody({...storage,enabled:true,config:settings.config,holdingId:settings.holdingId,holdingRevision:settings.holdingRevision,billsAddress:settings.billsAddress,projectIds:settings.projectIds,chain:input.chain,verifyBacking,verifyFees:transfer=>{if(!transfer.quote)throw Error('Live marketplace wallet payout requires an accepted fee quote.');return input.verifyFees(transfer)},authorize:createMarketplaceExecutionAuthority({env:()=>input.env},'payout')})
  const worker=createMarketplaceWalletWorker({...storage,execution:custody,webhooks:createMarketplaceWebhooks({...storage})})
  return {...custody,async drain(projectId:string,limit=10){
   if(!settings.projectIds.includes(projectId))throw Error('Marketplace project is not enabled.')
@@ -41,7 +43,7 @@ export function createMarketplaceWalletRuntime(input:{env:NodeJS.ProcessEnv;chai
 }
 
 /** Internal collection composition. No public route, worker, wallet creation or transfer. */
-export function createMarketplaceCollectionRuntime(input:{env:NodeJS.ProcessEnv;chain:ExecutionConfig['chain'];storage?:Pick<Parameters<typeof createMarketplaceCollections>[0],'read'|'mutate'|'now'>;readCheckout?:Parameters<typeof createMarketplaceCheckoutCollections>[0]['readCheckout'];verifyPayerFees?:Parameters<typeof createMarketplaceCheckoutCollections>[0]['verifyPayerFees'];circle?:Pick<ReturnType<typeof createCircleDeveloperTreasuryClient>,'verifyConfiguredWallet'>}){
+export function createMarketplaceCollectionRuntime(input:{gatewayCheckout?:import('./checkout-collections.js').GatewayCheckoutLookup;env:NodeJS.ProcessEnv;chain:ExecutionConfig['chain'];storage?:Pick<Parameters<typeof createMarketplaceCollections>[0],'read'|'mutate'|'now'>;readCheckout?:Parameters<typeof createMarketplaceCheckoutCollections>[0]['readCheckout'];verifyPayerFees?:Parameters<typeof createMarketplaceCheckoutCollections>[0]['verifyPayerFees'];circle?:Pick<ReturnType<typeof createCircleDeveloperTreasuryClient>,'verifyConfiguredWallet'>}){
  const settings=readMarketplaceRuntimeConfig(input.env),blockers=settings.blockers.filter(b=>b!=='worker_disabled')
  if(input.env.MARKETPLACE_COLLECTIONS_ENABLED!=='true')blockers.push('collections_disabled')
  if(!input.chain||(['getChainId','getTransactionReceipt','getBlock'] as const).some(method=>typeof input.chain[method]!=='function'))blockers.push('base_rpc_client_missing')
@@ -50,9 +52,39 @@ export function createMarketplaceCollectionRuntime(input:{env:NodeJS.ProcessEnv;
  const storage=input.storage??{read:()=>readDurableJson<MarketplaceStore>(key),mutate:(fn:(s:MarketplaceStore)=>MarketplaceStore)=>mutateDurableJson<MarketplaceStore>(key,s=>fn(s??{books:[],drafts:[]})),now:Date.now}
  const circle=input.circle??createCircleDeveloperTreasuryClient({config:settings.config})
  const holding={id:settings.holdingId,revision:settings.holdingRevision,address:settings.config.treasuryAddress,billsAddress:settings.billsAddress}
- const adapter=createMarketplaceCheckoutCollections({...storage,enabled:true,projectIds:settings.projectIds,holding,readCheckout:input.readCheckout,verifyPayerFees:input.verifyPayerFees,verifyHolding:()=>circle.verifyConfiguredWallet()})
- const collections=createMarketplaceCollections({...storage,enabled:true,holding,chain:input.chain,resolveSession:adapter.resolveSession})
- return {bindCheckout:adapter.bind,observeCollection:collections.observe,syncCollection:collections.sync,verifyCollection:collections.verify,async createCheckout(projectId:string,paymentId:string,presentation:{title:string;returnUrl:string}){
+ const enabled=!input.gatewayCheckout&&input.env.POCKET_BUSINESS_REVENUE_V1==='true'&&input.env.MARKETPLACE_GATEWAY_REVIEWS==='true'
+ const lookup:import('./checkout-collections.js').GatewayCheckoutLookup=b=>journal.lookup(b)
+ const adapter=createMarketplaceCheckoutCollections({...storage,gatewayCheckout:input.gatewayCheckout??(enabled?lookup:undefined),enabled:true,projectIds:settings.projectIds,holding,readCheckout:input.readCheckout,verifyPayerFees:input.verifyPayerFees,verifyHolding:()=>circle.verifyConfiguredWallet()})
+ const collections=createMarketplaceCollections({...storage,gatewayCollections:enabled||!!input.gatewayCheckout,enabled:true,holding,chain:input.chain,resolveSession:adapter.resolveSession})
+ async function open(projectId:string,paymentId:string,checkoutId:string){
+   if(!enabled)throw Error('Pocket Cash checkout is unavailable.')
+   const projects=await readDurableJson<{projects:Record<string,{businessPausedAt?:string;operationalStatus?:string;removal?:unknown}>}>((input.env.DEVELOPER_PROJECT_STORE_KEY??'hashpaylink:developer-projects:v1').trim())
+   const app=projects?.projects[projectId]
+   if(!app||app.removal||app.businessPausedAt||app.operationalStatus!=='active')throw Error('Marketplace project is not active.')
+   return adapter.openForCash(projectId,paymentId,checkoutId)
+ }
+ const journal=gatewayJournal({prepare:marketplaceGatewayReview({enabled,open}),open,now:storage.now})
+ async function verifyCashApproval(owner:string,approval:Parameters<ReturnType<typeof import('./gateway-approval.js').businessApprovalVerifier>>[1]){
+  if(!enabled||input.gatewayCheckout)throw Error('Pocket Cash checkout is unavailable.')
+  const [{businessApprovalVerifier},{bankGatewayRuntime}]=await Promise.all([import('./gateway-approval.js'),import('../pocket/gateway-review.js')])
+  const {clients,ready}=bankGatewayRuntime()
+  if(!ready||!clients.base)throw Error('Pocket Cash is temporarily unavailable.')
+  return businessApprovalVerifier(journal,{base:clients.base,arc:clients.arc})(owner,approval)
+ }
+ async function prepareCashReview(...args:Parameters<typeof journal.review>){
+  if(!enabled)throw Error('Pocket Cash checkout is unavailable.')
+  return journal.review(...args)
+ }
+ async function prepareCashSigning(...args:Parameters<typeof journal.signing>){
+  if(!enabled)throw Error('Pocket Cash checkout is unavailable.')
+  return journal.signing(...args)
+ }
+ // Internal delivery worker only. Never accept a payer-supplied receipt.
+ async function reconcileCashDelivery(checkoutId:string,digest:string,tx:string){
+  if(!enabled)throw Error('Pocket Cash checkout is unavailable.')
+  await journal.associate(checkoutId,digest,tx,input.chain)
+ }
+ return {reservedCash:journal.reserved,openCash:open,prepareCashReview,prepareCashSigning,verifyCashApproval,reconcileCashDelivery,bindCheckout:adapter.bind,observeCollection:collections.observe,syncCollection:collections.sync,verifyCollection:collections.verify,async createCheckout(projectId:string,paymentId:string,presentation:{title:string;returnUrl:string}){
   if(!settings.projectIds.includes(projectId))throw Error('Marketplace project is not enabled.')
   const book=(await storage.read())?.books.find(b=>b.plan.projectId===projectId&&b.plan.paymentId===paymentId)
   if(!book||book.plan.network!=='base'||book.plan.asset!=='USDC')throw Error('Marketplace Base USDC payment not found.')
@@ -60,7 +92,8 @@ export function createMarketplaceCollectionRuntime(input:{env:NodeJS.ProcessEnv;
   const project=projects?.projects[projectId]
   if(!project||project.removal||project.operationalStatus!=='active')throw Error('Marketplace project is not active.')
   await circle.verifyConfiguredWallet()
-  return createBoundMarketplaceHostedCheckout({projectId,paymentId,amount:formatUnits(BigInt(book.plan.amountUnits),6),holdingAddress:holding.address,holdingId:holding.id,holdingRevision:holding.revision,merchantName:project.name,title:presentation.title,returnUrl:presentation.returnUrl,allowedOrigins:project.allowedOrigins},id=>adapter.bind(projectId,paymentId,id))
+  if(!enabled||input.env.MARKETPLACE_POCKET_CASH_CHECKOUT!=='true')throw Error('Pocket Cash checkout is unavailable.')
+  return createBoundMarketplaceHostedCheckout({marketplaceCashOnly:true,projectId,paymentId,amount:formatUnits(BigInt(book.plan.amountUnits),6),holdingAddress:holding.address,holdingId:holding.id,holdingRevision:holding.revision,merchantName:project.name,title:presentation.title,returnUrl:presentation.returnUrl,allowedOrigins:project.allowedOrigins},id=>adapter.bind(projectId,paymentId,id))
  },async resolveRefundCollection(request:Parameters<typeof collections.resolveRefundCollection>[0]){
   if(!settings.projectIds.includes(request.projectId))throw Error('Marketplace project is not enabled.')
   return collections.resolveRefundCollection(request)

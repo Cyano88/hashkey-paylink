@@ -7,9 +7,9 @@ import {POCKET_USDT_ASSETS, supportsPocketUsdt} from '../src/pocket/lib/pocketUs
 import {baseStablecoin} from '../src/lib/baseStablecoins.js'
 import { paymentBalanceError } from './payment-balance-error.js'
 import { readEvmRpc } from './evm-read.js'
-import { createPaymentFeeQuote, verifyPaymentFeeQuote, type PaymentFeeBinding } from './payment-fee-quotes.js'
+import { checkoutRouting, createPaymentFeeQuote, verifyPaymentFeeQuote, type PaymentFeeBinding } from './payment-fee-quotes.js'
 import { readNativeUsdcRate, nativeFeeToUsdcUnits } from './payment-network-fees.js'
-import { paymentFeeBreakdown, EVM_PLATFORM_TREASURY, evmFeeTransfers, type FeeRouting } from '../src/lib/platformFees.js'
+import { paymentFeeBreakdown, EVM_PLATFORM_TREASURY, checkoutEvmTransfers, type CheckoutRouting } from '../src/lib/platformFees.js'
 import { missingPocketEvmWalletPlan } from './pocket/wallet-setup.js'
 import { hasRenderDurableStore, readDurableJson, writeDurableJson, mutateDurableJson } from './render-durable-store.js'
 import { withOrdinaryWalletMutation } from './pocket/wallet-migration-guard.js'
@@ -414,10 +414,10 @@ function paymentToken(chain: keyof typeof EVM_CHAINS, asset: 'USDC' | 'USDT') {
   if (!supportsPocketUsdt(chain)) throw Object.assign(new Error('USDT is not supported on this network.'), {status:400})
   return POCKET_USDT_ASSETS[chain].address
 }
-function paymentCallData(chain: keyof typeof EVM_CHAINS, recipient: string, recipientUnits: bigint, platformUnits: bigint, gasUnits: bigint, routing:FeeRouting, asset: 'USDC' | 'USDT' = 'USDC') {
+function paymentCallData(chain: keyof typeof EVM_CHAINS, recipient: string, recipientUnits: bigint, platformUnits: bigint, gasUnits: bigint, routing:CheckoutRouting, asset: 'USDC' | 'USDT' = 'USDC') {
   const target = paymentToken(chain, asset) as `0x${string}`
   const calls = [{ target, value: 0n, data: encodeFunctionData({ abi: ERC20_TRANSFER_ABI, functionName: 'transfer', args: [recipient as `0x${string}`, recipientUnits] }) }]
-  for(const fee of evmFeeTransfers(routing,platformUnits,gasUnits)) calls.push({ target, value: 0n, data: encodeFunctionData({ abi: ERC20_TRANSFER_ABI, functionName: 'transfer', args: [fee.recipient, fee.units] }) })
+  for(const fee of checkoutEvmTransfers(routing,platformUnits,gasUnits)) calls.push({ target, value: 0n, data: encodeFunctionData({ abi: ERC20_TRANSFER_ABI, functionName: 'transfer', args: [fee.recipient, fee.units] }) })
   return encodeFunctionData({ abi: SMART_WALLET_BATCH_ABI, functionName: 'executeBatch', args: [calls] })
 }
 async function verifiedPayoutExemption(params: Record<string, string>, checkOnly = true, checkCapacity = true) {
@@ -946,7 +946,10 @@ export default async function handler(req: Request, res: Response) {
       const rawBalance = await readEvmRpc(network, 'eth_call', [{ to: paymentToken(network, asset), data: '0x70a08231' + wallet.address.slice(2).padStart(64, '0') }, 'latest'])
       if (typeof rawBalance !== 'string' || !/^0x[0-9a-f]{64}$/i.test(rawBalance)) throw new Error('Balance could not be verified. Try again.')
       const available = BigInt(rawBalance)
-      const checkBalance = (recovery: bigint) => paymentBalanceError(available, BigInt(totalUnits), recovery, mode, exempt || purpose === 'wallet-send', asset)
+      const binding: PaymentFeeBinding = { checkoutId:params.checkoutId, purpose, asset, chain, walletId, walletAddress, recipient, amountUnits: totalUnits, mode }
+      const merchant=await assertMerchantFeeBinding(binding)
+      const routing=checkoutRouting(binding,merchant,exempt)
+      const checkBalance = (recovery: bigint) => paymentBalanceError(available, BigInt(totalUnits), recovery, mode, exempt || purpose === 'wallet-send', asset,routing)
       let recovery = 0n
       const initialBalanceError = checkBalance(recovery)
       if (initialBalanceError) return res.status(400).json(initialBalanceError)
@@ -954,10 +957,10 @@ export default async function handler(req: Request, res: Response) {
         const rate = network === 'arc' ? 100_000_000n : await readNativeUsdcRate(network === 'polygon' ? 'polygon' : 'ethereum', fetch, Date.now, asset)
         // Estimate both transfers, then include the quoted recovery transfer amount.
         for (let pass = 0; pass < 2; pass++) {
-          const fees = paymentFeeBreakdown(BigInt(totalUnits), recovery, mode, purpose === 'wallet-send')
+          const fees = paymentFeeBreakdown(BigInt(totalUnits), recovery, mode, purpose === 'wallet-send',routing)
           const estimate = await circleJson<{ high?: { networkFeeRaw?: string; networkFee?: string } }>('/v1/w3s/transactions/contractExecution/estimateFee', {
             method: 'POST', userToken, apiKey: circleApiKey({ chain: network }),
-            body: JSON.stringify({ walletId: wallet.id, contractAddress: wallet.address, callData: paymentCallData(network, recipient, fees.recipient, fees.platformFee, fees.networkFee, {feeRoutingVersion:2}, asset) }),
+            body: JSON.stringify({ walletId: wallet.id, contractAddress: wallet.address, callData: paymentCallData(network, recipient, fees.recipient, fees.platformFee, fees.networkFee, routing, asset) }),
           })
           const native = estimate.high?.networkFeeRaw || estimate.high?.networkFee
           if (!native) throw Object.assign(new Error('Network fee quote is unavailable. Try again.'), { status: 503 })
@@ -967,9 +970,8 @@ export default async function handler(req: Request, res: Response) {
           if (balanceError) return res.status(400).json(balanceError)
         }
       }
-      const binding: PaymentFeeBinding = { checkoutId:params.checkoutId, purpose, asset, chain, walletId, walletAddress, recipient, amountUnits: totalUnits, mode }
-      await assertMerchantFeeBinding(binding)
-      return res.json({ ok: true, ...createPaymentFeeQuote(binding, recovery, exempt) })
+
+      return res.json({ ok: true, ...createPaymentFeeQuote(binding, recovery, exempt,Date.now(),undefined,merchant) })
     }
 
     if (action === 'executeEvmPayment' || action === 'executeEvmSend') {

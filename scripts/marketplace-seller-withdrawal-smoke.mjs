@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {sellerWithdrawal as execute} from '../api/marketplace/seller-withdrawal.ts'
 const projectId='dev_test123456',sellerId='psub_11111111-1111-1111-1111-111111111111'
-const secret='hpl_live_'+'z'.repeat(18),owner='user1',scope={projectId,sellerId},beneficiaryId='holder'
+const secret='hpl_payout_'+'z'.repeat(18),owner='user1',scope={projectId,sellerId},beneficiaryId='holder'
 for(const bank of [false,true]){
  let intent,revoked=false,fee=1n,now=123456,calls=0
  const settlement=bank?'cash_balance':'wallet_usdc'

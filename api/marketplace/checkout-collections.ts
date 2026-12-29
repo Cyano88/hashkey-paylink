@@ -1,3 +1,5 @@
+import {validatePayerCheckoutFees,type PayerCheckoutFeeEvidence} from '../../src/lib/payerCheckoutFees.js'
+import type {GatewayCollectionPlan} from './gateway-collection.js'
 import {verifyPayerCheckoutTransfer} from '../merchant-checkout-fees.js'
 import {getAddress} from 'viem'
 import {readVerifiedHostedCheckoutRecord,type CheckoutRecord} from '../hosted-checkouts.js'
@@ -7,7 +9,12 @@ import type {MarketplaceStore} from './repository.js'
 import type {MarketplaceCollectionSession} from './collections.js'
 
 export type MarketplaceCheckoutBinding={checkoutId:string;projectId:string;paymentId:string;amountUnits:string;holdingId:string;holdingRevision:string;holdingAddress:string;checkoutIntegrity:string;createdAt:string;expiresAt:string;boundAt:number}
-type Dependencies={enabled?:boolean;projectIds:string[];holding:{id:string;revision:string;address:string;billsAddress:string};read:()=>Promise<MarketplaceStore|undefined>;mutate:(fn:(s:MarketplaceStore)=>MarketplaceStore)=>Promise<MarketplaceStore>;now:()=>number;verifyHolding:()=>Promise<unknown>;verifyPayerFees?:typeof verifyPayerCheckoutTransfer;readCheckout?:(id:string)=>Promise<CheckoutRecord|null>}
+// Only an authenticated server journal may provide an authorized transfer plan.
+// An agentic Circle transfer ID is not a Base delivery receipt.
+export type GatewayCheckoutLookup=(binding:MarketplaceCheckoutBinding)=>Promise<{
+ checkoutIntegrity:string;plan:GatewayCollectionPlan;fees:PayerCheckoutFeeEvidence
+}|null>
+type Dependencies={gatewayCheckout?:GatewayCheckoutLookup;enabled?:boolean;projectIds:string[];holding:{id:string;revision:string;address:string;billsAddress:string};read:()=>Promise<MarketplaceStore|undefined>;mutate:(fn:(s:MarketplaceStore)=>MarketplaceStore)=>Promise<MarketplaceStore>;now:()=>number;verifyHolding:()=>Promise<unknown>;verifyPayerFees?:typeof verifyPayerCheckoutTransfer;readCheckout?:(id:string)=>Promise<CheckoutRecord|null>}
 
 /** Internal pre-payment association. Call after creating the fixed hosted checkout,
  * before returning its payment URL. This never changes a checkout recipient. */
@@ -25,6 +32,24 @@ export function createMarketplaceCheckoutCollections(input:Dependencies){
   return record
  }
  return {
+  async openForCash(projectId:string,paymentId:string,checkoutId:string){
+   gate(projectId)
+   const book=locate(await d.read(),projectId,paymentId),b=book.collectionCheckout
+   if(!b||b.checkoutId!==checkoutId||b.projectId!==projectId||b.paymentId!==paymentId||
+     b.holdingId!==d.holding.id||b.holdingRevision!==d.holding.revision||b.holdingAddress!==getAddress(d.holding.address)||
+     b.amountUnits!==book.plan.amountUnits||book.plan.network!=='base'||book.plan.asset!=='USDC'||
+     book.fundingEvidence||book.collectionProof||book.collectionObservation)throw Error('Marketplace payment is not open.')
+   const record=validate(await d.readCheckout(checkoutId),projectId,b.amountUnits)
+   const now=d.now()
+   if(record.id!==checkoutId||record.integrity!==b.checkoutIntegrity||record.createdAt!==b.createdAt||
+     record.expiresAt!==b.expiresAt||record.payment||record.agenticAttempts?.length||
+     record.paymentAttempts?.some(a=>a.status!=='pending'||a.transaction)||
+     !Number.isSafeInteger(now)||!Number.isSafeInteger(b.boundAt)||b.boundAt<Date.parse(b.createdAt)||
+     now<b.boundAt||now>=Date.parse(b.expiresAt))throw Error('Marketplace checkout is no longer open.')
+   if(record.marketplaceCashOnly!==true)throw Error('Checkout does not support Pocket Cash.')
+   if(!record.merchantName?.trim())throw Error('Missing verified merchant name.')
+   return {...structuredClone(b),merchantName:record.merchantName.trim()}
+  },
   async bind(projectId:string,paymentId:string,checkoutId:string){
    gate(projectId);for(const id of [projectId,paymentId,d.holding.id,d.holding.revision])marketplaceReference(id)
    if(!/^chk_[a-zA-Z0-9]{8,40}$/.test(checkoutId))throw Error('Invalid hosted checkout id.')
@@ -59,8 +84,12 @@ export function createMarketplaceCheckoutCollections(input:Dependencies){
    if(payment.status!=='paid'||payment.network!=='base'||payment.referenceType!=='evm_tx_hash'||!/^0x[0-9a-f]{64}$/i.test(payment.txHash)||marketplaceAmountUnits(payment.amount)!==binding.amountUnits||!Number.isFinite(Date.parse(payment.confirmedAt))||Date.parse(payment.confirmedAt)<binding.boundAt||Date.parse(payment.confirmedAt)>Date.parse(binding.expiresAt))throw Error('Checkout payment is not a matching collection.')
    await d.verifyHolding()
    const payerWallet=getAddress(payment.payer)
-   const {payerFees}=await d.verifyPayerFees(record,{txHash:payment.txHash,payer:payerWallet,network:'base'})
-   return {payerFees,sessionId:binding.checkoutId,projectId,paymentId,payerId:'wallet:base:'+payerWallet.toLowerCase(),payerWallet,holdingId:binding.holdingId,holdingRevision:binding.holdingRevision,holdingAddress:binding.holdingAddress,network:'base',asset:'USDC',amountUnits:binding.amountUnits,transactionHash:payment.txHash.toLowerCase(),issuedAt:Math.ceil(binding.boundAt/1000),expiresAt:Math.floor(Date.parse(binding.expiresAt)/1000)}
+   const journal=await d.gatewayCheckout?.(structuredClone(binding))
+   if(record.marketplaceCashOnly&&!journal)throw Error('Pocket Cash payment evidence is required.')
+   if(journal && journal.checkoutIntegrity!==binding.checkoutIntegrity)throw Error('Gateway checkout integrity changed.')
+   const payerFees=journal?validatePayerCheckoutFees(record.amount,journal.fees):
+    (await d.verifyPayerFees(record,{txHash:payment.txHash,payer:payerWallet,network:'base'})).payerFees
+   return {...(journal?{gateway:structuredClone(journal.plan)}:{}),payerFees,sessionId:binding.checkoutId,projectId,paymentId,payerId:'wallet:base:'+payerWallet.toLowerCase(),payerWallet,holdingId:binding.holdingId,holdingRevision:binding.holdingRevision,holdingAddress:binding.holdingAddress,network:'base',asset:'USDC',amountUnits:binding.amountUnits,transactionHash:payment.txHash.toLowerCase(),issuedAt:Math.ceil(binding.boundAt/1000),expiresAt:Math.floor(Date.parse(binding.expiresAt)/1000)}
   },
  }
 }

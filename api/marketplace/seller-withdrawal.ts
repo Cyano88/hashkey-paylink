@@ -16,7 +16,7 @@ type Intent={id:string;owner:string;credential:string;destination:string;expires
 function configuredKey(projectId:string,env:NodeJS.ProcessEnv){
  if(!/^dev_[a-z0-9]{8,64}$/i.test(projectId)||env.MARKETPLACE_INSTRUCTIONS_ENABLED!=='true')return
  const key=env['MARKETPLACE_SELLER_PAYOUT_KEY_'+projectId]?.trim()
- return key&&/^hpl_live_[A-Za-z0-9_-]{16,220}$/.test(key)?key:undefined
+ return key&&/^hpl_payout_[A-Za-z0-9_-]{16,220}$/.test(key)?key:undefined
 }
 export function sellerPayoutRoute(projectId:string,settlement:string|undefined,env=process.env){
  if(!configuredKey(projectId,env))return

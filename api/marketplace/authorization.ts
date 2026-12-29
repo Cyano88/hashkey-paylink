@@ -22,7 +22,7 @@ export function createMarketplacePrincipalResolver(overrides:Partial<Dependencie
  const d={...defaults,...overrides}
  return async(credential:string):Promise<MarketplacePrincipal|null>=>{
   const env=d.env(),secret=(env.DEVELOPER_PORTAL_SECRET??'').trim()
-  if(env.MARKETPLACE_INSTRUCTIONS_ENABLED!=='true'||secret.length<32||typeof credential!=='string'||!/^hpl_live_[A-Za-z0-9_-]{16,220}$/.test(credential))return null
+  if(env.MARKETPLACE_INSTRUCTIONS_ENABLED!=='true'||secret.length<32||typeof credential!=='string'||!/^hpl_(?:live|xpay|payout)_[A-Za-z0-9_-]{16,220}$/.test(credential))return null
   const allowed=(env.MARKETPLACE_PROJECT_IDS??'').split(',').map(v=>v.trim()).filter(Boolean)
   if(!allowed.length||allowed.length>100||allowed.some(id=>!/^dev_[a-z0-9]{8,64}$/i.test(id)))return null
   const digest=createHmac('sha256',secret).update(credential).digest(),now=d.now()
@@ -33,7 +33,18 @@ export function createMarketplacePrincipalResolver(overrides:Partial<Dependencie
   if(matches.length!==1)return null
   const {project,key}=matches[0]
   if(!await eligible(d,project,key,access,allowed,now))return null
-  return {projectId:project.id,credentialId:key.id,active:true,capabilities:['marketplace_payments'],scopes:[...scopes]}
+  // Internal keys are usable only by the configured server for this project.
+  // General developer keys retain their existing API permissions.
+  if(!credential.startsWith(key.prefix))return null
+  let granted:MarketplaceScope[]=[...scopes]
+  if(key.prefix.startsWith('hpl_xpay_')){
+   if(env['XPAY_COLLECTION_KEY_'+project.id]?.trim()!==credential)return null
+   granted=['marketplace:create','marketplace:release']
+  }else if(key.prefix.startsWith('hpl_payout_')){
+   if(env['MARKETPLACE_SELLER_PAYOUT_KEY_'+project.id]?.trim()!==credential)return null
+   granted=['marketplace:payout']
+  }
+  return {projectId:project.id,credentialId:key.id,active:true,capabilities:['marketplace_payments'],scopes:granted}
  }
 }
 
@@ -42,7 +53,7 @@ export function createMarketplacePrincipalResolver(overrides:Partial<Dependencie
 async function eligible(d:Dependencies,project:Projects['projects'][string],key:Projects['projects'][string]['keys'][number],access:Access|undefined,allowed:string[],now:number){
  if(!allowed.includes(project.id)||!project.ownerId||project.removal||project.operationalStatus!=='active'||!project.capabilities?.includes('marketplace_payments'))return false
  if(['rejected','changes_requested'].includes(project.businessVerification?.status??''))return false
- if(!key.id||!/^[a-f0-9]{64}$/i.test(key.digest)||key.revokedAt||key.environment!=='live'||!key.prefix.startsWith('hpl_live_')||key.scopes!==undefined||key.createdByGrant||key.expiresAt!==undefined&&(!Number.isFinite(Date.parse(key.expiresAt))||Date.parse(key.expiresAt)<=now))return false
+ if(!key.id||!/^[a-f0-9]{64}$/i.test(key.digest)||key.revokedAt||key.environment!=='live'||!/^hpl_(?:live|xpay|payout)_/.test(key.prefix)||key.scopes!==undefined||key.createdByGrant||key.expiresAt!==undefined&&(!Number.isFinite(Date.parse(key.expiresAt))||Date.parse(key.expiresAt)<=now))return false
  const requests=(access?.requests??[]).filter(r=>r.projectId===project.id&&r.ownerId===project.ownerId)
  if(requests.length!==1||requests[0].status!=='approved')return false
  if(project.accountType==='business')return project.businessVerification?.status==='approved'
@@ -55,7 +66,7 @@ async function eligible(d:Dependencies,project:Projects['projects'][string],key:
  * authentication method. Key IDs are references, not bearer credentials.
  * Custody, backing and fee checks remain separate and mandatory.
  */
-export function createMarketplaceExecutionAuthority(overrides:Partial<Dependencies>={}){
+export function createMarketplaceExecutionAuthority(overrides:Partial<Dependencies>={},purpose?:'payout'){
  const d={...defaults,...overrides}
  return async(projectId:string,credentialId:string):Promise<boolean>=>{
   const env=d.env(),now=d.now()
@@ -66,6 +77,15 @@ export function createMarketplaceExecutionAuthority(overrides:Partial<Dependenci
   const matches=Object.values(store?.projects??{}).flatMap(project=>(project.keys??[]).filter(key=>key.id===credentialId).map(key=>({project,key})))
   if(matches.length!==1||matches[0].project.id!==projectId)return false
   const {project,key}=matches[0]
+  if(key.prefix.startsWith('hpl_xpay_'))return false
+  if(key.prefix.startsWith('hpl_payout_')){
+   const token=env['MARKETPLACE_SELLER_PAYOUT_KEY_'+projectId]?.trim()
+   if(purpose!=='payout'||!token?.startsWith(key.prefix))return false
+   const secret=env.DEVELOPER_PORTAL_SECRET?.trim()
+   if(!secret||secret.length<32||!/^hpl_payout_[A-Za-z0-9_-]{16,220}$/.test(token)||!/^[a-f0-9]{64}$/i.test(key.digest))return false
+   const digest=createHmac('sha256',secret).update(token).digest()
+   if(!timingSafeEqual(Buffer.from(key.digest,'hex'),digest))return false
+  }
   return eligible(d,project,key,access,allowed,now)
  }
 }

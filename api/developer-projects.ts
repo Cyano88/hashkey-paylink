@@ -1332,7 +1332,11 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         if (!marketplaceKey&&currentProject.settlementMode === 'usdc' && !currentProject.networks.some(network => environmentNetworks.includes(network))) {
           return res.status(409).json({ ok: false, error: 'Configure a supported live network before creating this key.' })
         }
-        const rawKey = dependencies.createSecret('hpl_live')
+        const purpose = req.body?.marketplacePurpose
+        if (purpose !== undefined && (!marketplaceKey || (purpose !== 'collection' && purpose !== 'payout'))) {
+          return res.status(400).json({ok:false,error:'Invalid marketplace key purpose.'})
+        }
+        const rawKey = dependencies.createSecret(purpose === 'collection' ? 'hpl_xpay' : purpose === 'payout' ? 'hpl_payout' : 'hpl_live')
         const key: DeveloperKey = {
           id: dependencies.createKeyId(), name: clean(req.body?.name, 60) || 'Backend key',
           prefix: rawKey.slice(0, 18), digest: keyDigest(secret, rawKey), environment, createdAt: dependencies.now().toISOString(),
@@ -1504,7 +1508,7 @@ export function developerGeneralProjectPolicyFromStore(
   const project = store?.projects?.[projectId]
   if (!project) return null
   const hasActiveEnvironmentKey = project.keys.some(key => {
-    if (key.revokedAt || key.scopes || key.prefix.startsWith('hpl_app_')
+    if (key.revokedAt || key.scopes || /^hpl_(app|xpay|payout)_/.test(key.prefix)
       || (key.expiresAt && !(Date.parse(key.expiresAt) > now))) return false
     return (key.environment ?? (key.prefix.startsWith('hpl_test_') ? 'test' : 'live')) === environment
   })

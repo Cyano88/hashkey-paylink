@@ -74,8 +74,8 @@ function spec(row:Source,base:string,value:bigint,to:Domain){
   sourceSigner:word(row.depositor),destinationRecipient:word(base),destinationCaller:word(zeroAddress),
   value:String(value),salt:'0x'+randomBytes(32).toString('hex'),hookData:'0x'}
 }
-async function price(group:Source[],values:bigint[],base:string,request:typeof fetch,signal:AbortSignal,to:Domain){
- const intents=group.map((r,i)=>({spec:spec(r,base,values[i],to),maxFee:'0',maxBlockHeight:'0'}))
+async function price(group:Source[],values:bigint[],base:string|string[],request:typeof fetch,signal:AbortSignal,to:Domain){
+ const intents=group.map((r,i)=>({spec:spec(r,Array.isArray(base)?base[i]:base,values[i],to),maxFee:'0',maxBlockHeight:'0'}))
  const data=await post(request,'estimate?enableForwarder=true',intents,signal)
  check(data.fees?.token==='USDC'&&Array.isArray(data.body)&&Array.isArray(data.fees.perIntent)&&
    data.body.length===group.length&&data.fees.perIntent.length===group.length)
@@ -94,6 +94,22 @@ async function price(group:Source[],values:bigint[],base:string,request:typeof f
  const cost=units(data.fees.total),maximum=fees.reduce((a,b)=>a+b,0n)
  check(cost<=maximum)
  return {fees,cost,maximum,intents:intents.map((intent,i)=>({...intent,maxFee:String(fees[i]),maxBlockHeight:String(data.body[i].burnIntent.maxBlockHeight)}))}
+}
+
+// Marketplace principal and fee must be priced as one batch. Circle charges
+// the depositor directly, so no gas reimbursement transfer is added here.
+export async function estimateCheckoutBatch(source:Source,legs:ReadonlyArray<{recipient:string;units:bigint}>,request:typeof fetch=fetch){
+ check((source.domain===6||source.domain===26)&&isAddress(source.depositor)&&source.depositor!==zeroAddress)
+ check(legs.length===2&&legs.every(l=>isAddress(l.recipient)&&l.recipient!==zeroAddress&&l.units>0n&&l.units<=limit))
+ check(new Set([source.depositor,...legs.map(l=>l.recipient)].map(a=>a.toLowerCase())).size===3)
+ const signal=AbortSignal.timeout(8500)
+ const [quote,balance]=await Promise.all([
+  price(legs.map(()=>source),legs.map(l=>l.units),legs.map(l=>l.recipient),request,signal,6),
+  holdings([source],request,signal)
+ ])
+ const credit=legs.reduce((a,b)=>a+b.units,0n),maxDebit=credit+quote.maximum
+ check(maxDebit<=limit)
+ return {...quote,credit,maxDebit,available:balance.total,pending:balance.pending}
 }
 
 // Internal only. No signing material in the public review response.

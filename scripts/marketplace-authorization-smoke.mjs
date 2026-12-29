@@ -51,3 +51,25 @@ for(const change of [()=>store.projects[id].keys[0].revokedAt='now',()=>store.pr
 reset();assert.equal(await execution('dev_other000','key_one'),false)
 assert.equal(await execution(id,'missing'),false)
 console.log('PASS individual pilot: current owner Basic/Advanced KYC, explicit approval and rollout; worker rechecks revocation, expiry, suspension, KYC failure and ambiguous key IDs.')
+
+for(const kind of ['xpay','payout']){
+ reset()
+ const token='hpl_'+kind+'_'+'q'.repeat(32)
+ const k=store.projects[id].keys[0]
+ k.prefix=token.slice(0,18)
+ k.digest=createHmac('sha256',secret).update(token).digest('hex')
+ const field=(kind==='xpay'?'XPAY_COLLECTION_KEY_':'MARKETPLACE_SELLER_PAYOUT_KEY_')+id
+ const payoutWorker=createMarketplaceExecutionAuthority(dependencies,'payout')
+ assert.equal(await resolver(token),null)
+ env[field]=token
+ assert.deepEqual((await resolver(token)).scopes,kind==='xpay'?['marketplace:create','marketplace:release']:['marketplace:payout'])
+ assert.equal(await execution(id,k.id),false)
+ assert.equal(await payoutWorker(id,k.id),kind==='payout')
+ k.revokedAt='now'
+ assert.equal(await resolver(token),null)
+ assert.equal(await payoutWorker(id,k.id),false)
+ delete k.revokedAt
+ delete env[field]
+ assert.equal(await payoutWorker(id,k.id),false)
+}
+console.log('PASS separate collection and payout keys, worker role, removal and revocation')
