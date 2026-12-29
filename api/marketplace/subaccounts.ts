@@ -5,7 +5,7 @@ import type {SellerIdentityStore as Store} from './seller-identity.js'
 import type {AllocationInput} from './accounting.js'
 import type {VerifiedLinkUser} from '../privy-circle-link.js'
 
-type Project={id:string;ownerId:string;name:string;capabilities?:string[];operationalStatus?:string;removal?:unknown}
+type Project={website?:string;brandImageUrl?:string;id:string;ownerId:string;name:string;capabilities?:string[];operationalStatus?:string;removal?:unknown}
 export type Subaccount={
  projectId:string;issuer:string;market:string;sellerId:string;target:string;name:string
  settlement:'wallet_usdc'|'cash_balance';commissionBps:number;expires:number;closed?:boolean
@@ -29,6 +29,16 @@ function deny():never{throw Error('Marketplace authorization denied.')}
 function invalid():never{throw Error('Invalid subaccount.')}
 function active(p:Project|undefined,id:string){
  return !!p&&p.id===id&&!!p.ownerId&&!p.removal&&p.operationalStatus!=='suspended'&&p.capabilities?.length===1&&p.capabilities[0]==='marketplace_payments'
+}
+// Use only the marketplace's saved, same-origin image. Never accept artwork in an invitation request.
+function invitationBrand(p:Project){
+ try{
+  if(!p.website||!p.brandImageUrl)return {}
+  const site=new URL(p.website),image=new URL(p.brandImageUrl)
+  if(site.protocol!=='https:'||site.username||site.password||site.origin!==image.origin||
+   image.username||image.password||!/[.](png|webp|jpe?g)$/i.test(image.pathname))return {}
+  return {brandImageUrl:image.href}
+ }catch{return {}}
 }
 function link(s:Store,a:Subaccount){
  const links=s.links.filter(l=>l.sellerId===a.sellerId&&l.projectId===a.projectId)
@@ -88,7 +98,7 @@ export function createSubaccounts(d=defaults){
    return rows.filter(a=>{
     const p=projects[a.projectId]
     return active(p,a.projectId)&&p.ownerId===a.issuer&&p.name===a.market
-   }).map(a=>view(s,a))
+   }).map(a=>({...view(s,a),...invitationBrand(projects[a.projectId])}))
   }
  async function mobile(user:VerifiedLinkUser,body:unknown){
   if(!user.userId||!body||typeof body!=='object'||Array.isArray(body))return deny()

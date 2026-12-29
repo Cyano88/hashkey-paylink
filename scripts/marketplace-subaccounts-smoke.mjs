@@ -24,6 +24,15 @@ async function inbox(user=seller,ids){
 }
 const notice=await inbox()
 assert.equal(notice.unreadCount,1)
+p.website='https://shop.example'
+p.brandImageUrl='https://shop.example/logo.webp'
+assert.equal((await inbox()).notices[0].invitation.brandImageUrl,p.brandImageUrl)
+assert.equal((await m(seller,{action:'invitations'}))[0].brandImageUrl,p.brandImageUrl)
+for(const bad of ['https://unrelated.example/logo.png','https://shop.example/logo.svg','http://shop.example/logo.png','bad']){
+ p.brandImageUrl=bad
+ assert.equal((await inbox()).notices[0].invitation.brandImageUrl,undefined)
+}
+delete p.brandImageUrl
 assert.equal(notice.notices[0].invitation.sellerId,sellerId)
 assert.equal((await inbox({...seller,email:'someone@example.com'})).notices.length,0)
 assert.equal((await inbox({...seller,emailVerifiedAt:undefined})).notices.length,0)
