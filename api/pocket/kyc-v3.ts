@@ -31,7 +31,7 @@ const correctable=(j?:Job)=>!!j&&['bvn','nin'].includes(j.method)&&j.status==='r
 const resumable=(j?:Job)=>!!j&&!j.cancelledAt&&j.method!=='national_id'&&!j.providerJobId&&!j.uploadReportedAt&&['pending','review'].includes(j.status)
 const changeable=(j?:Job)=>!!j&&(j.tierPolicy===NIN_FIRST_POLICY?j.tier==='advanced'&&['bvn','government_id'].includes(j.method):!j.tierPolicy&&['nin','government_id'].includes(j.method))&&resumable(j)&&j.status==='pending'&&(j.country||'NG')==='NG'&&['bvn','nin','government_id'].includes(j.method)&&!j.submissionHint
 function publicFlow(jobs:Job[],environment:SmileEnvironment,allowed:boolean){const j=jobs.at(-1),first=bvn(jobs),done=complete(jobs);return{environment,apiVersion:3,...(environment==='production'&&allowed&&bankEnabled()&&!first&&!j?{offerNaira:true}:{}),
- ...(environment==='production'&&allowed&&bankEnabled()&&first?.country==='NG'&&first.providerUserId&&first.firstName&&first.lastName&&process.env.POCKET_NAIRA_ENROLLED_SELFIE==='true'?
+ ...(environment==='production'&&allowed&&bankEnabled()&&first&&depositJob({jobs})===first&&first.firstName&&first.lastName&&process.env.POCKET_NAIRA_ENROLLED_SELFIE==='true'?
  {depositSetup:first.bankProof?.stage==='verified'?'ready':first.bankAttempt?.check&&first.bankAttempt.check.expires>Date.now()?'pending':first.bankAttempt&&Date.now()-first.bankAttempt.at<86400000?'unavailable':'consent'}:{}),paymentLevel:environment==='production'?(kycLevelFromJobs(jobs).paymentLevel||'none'):'none',basicDailyLimitNgn:BASIC_DAILY_NGN,advancedDailyLimitNgn:advancedDailyNgn(),advancedDailyLimitUsd:PERSONAL_BANK_DAILY_USD.advanced,basicDailyLimitUsd:PERSONAL_BANK_DAILY_USD.basic,level:environment==='production'?(done?'advanced':first?'basic':'none'):'none',status:j?.status||'not_started',jobId:j?.id||null,verification:jobPolicy(j),verified:environment==='production'&&!!done,canResume:resumable(j),canChangeMethod:changeable(j),canCorrectNames:correctable(j),uploadReported:!!j?.uploadReportedAt,failureReason:j?.failureReason||null,workflow:{basicMethod:first?.method||(j&&!j.tierPolicy?'bvn':'nin'),basicPassed:!!first,bvnPassed:!!first&&first.method==='bvn',complete:!!done,needsAdditional:first?.country!=='UG'&&!!first&&!done&&(!j||isBasic(j)||j.status==='failed'),methods:first?.country==='UG'?[]:first&&!first.tierPolicy?['nin','government_id']:[ 'bvn','government_id']}}}
 export async function requireV3ProductionKyc(owner:string){const r=await readDurableJson<Store>(key(owner,'production'));const j=complete(r?.jobs||[]);if(!j?.legalName)throw fail('Complete identity verification before setting up your XPay.',403);return j.legalName}
 function evidence(config:SmileConfig,fields:Record<string,unknown>){
@@ -230,15 +230,17 @@ export async function pocketUgandaBasicCallback(req:Request,res:Response){
 
 export async function storedNairaPayer(owner:string,reference:string){
  const saved=await readDurableJson<Store>(key(owner,'production'))
- const j=bvn(saved?.jobs.filter(job=>job.environment==='production'&&!job.cancelledAt)||[])
- if(!j||j.country!=='NG'||j.providerJobId!==reference)throw fail('Bank deposit verification is unavailable.',409)
+ const j=depositJob(saved)
+ if(!j||j.providerJobId!==reference)throw fail('Bank deposit verification is unavailable.',409)
  return payerEvidence(owner,j.id,j.bankProof,reference)
 }
 
 // A returning customer's deposit check never changes their KYC status, method,
 // limits or enrolled image. The browser cannot select the Smile user.
 function depositJob(store?:Store){
- const j=bvn(store?.jobs.filter(j=>j.environment==='production'&&j.country==='NG'&&!j.cancelledAt)||[])
+ const j=bvn(store?.jobs.filter(j=>j.environment==='production'&&!j.cancelledAt)||[])
+ // Only historical BVN-first jobs predate the country field.
+ if(!j||!(j.country==='NG'||(j.country===undefined&&j.method==='bvn'&&!j.tierPolicy)))return undefined
  return j?.providerJobId&&j.providerUserId&&j.identityMatch&&j.legalName?j:undefined
 }
 async function depositIdentity(config:SmileConfig,owner:string,email:string,input:Record<string,unknown>|null){

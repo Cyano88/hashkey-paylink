@@ -188,8 +188,8 @@ assert.ok(!JSON.stringify(savedNew).includes('1990-02-03'))
 assert.equal((await m.storedNairaPayer('ng-new',savedNew.providerJobId)).number,naira.number)
 await assert.rejects(m.storedNairaPayer('ng-new','other'))
 const originalFetch=globalThis.fetch
-for(const mismatch of [true,false]){
- const owner=mismatch?'ng-mismatch':'ng-return'
+for(const [mismatch,legacy] of [[true,false],[false,false],[false,true]]){
+ const owner=legacy?'ng-old-bvn':mismatch?'ng-mismatch':'ng-return'
  allowNaira(owner)
  const start=await request(owner,basicNin)
  assert.equal(tokenPayload().id_number,undefined)
@@ -201,6 +201,19 @@ for(const mismatch of [true,false]){
  const input={action:'deposit-identity',...naira}
  assert.equal((await request(owner,input)).body.state,'unavailable')
  process.env.POCKET_NAIRA_ENROLLED_SELFIE='true'
+ if(legacy){
+  delete original.country
+  const setup=async()=> (await request(owner,{action:'status'})).body.depositSetup
+  assert.equal(await setup(),undefined)
+  original.method='bvn'
+  delete original.tierPolicy
+  delete original.tier
+  original.country='UG'
+  assert.equal(await setup(),undefined)
+  assert.equal((await request(owner,input)).body.state,'unavailable')
+  delete original.country
+  assert.equal(await setup(),'consent')
+ }
  const id='job_'+String(++sequence).padStart(26,'0')
  globalThis.fetch=async(url,init)=>url.endsWith('/v3/biometric_kyc')?Response.json({status:'accepted',user_id:original.providerUserId,job_id:id},{status:202}):originalFetch(url,init)
  assert.equal((await request(owner,input)).body.state,'pending')
