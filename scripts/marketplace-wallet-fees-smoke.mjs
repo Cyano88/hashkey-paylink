@@ -29,13 +29,13 @@ for(const patch of [{networkFeeUnits:'10001'},{recipientUnits:'0'},{feePayer:'bu
 assert.equal((await repo.walletPayouts.preview(...refs.slice(0,2),quote.quoteId)).recipientUnits,'89990000')
 await assert.rejects(()=>createMarketplaceRepository({...deps,resolveWalletQuote:undefined}).walletPayouts.reserveQuoted(...refs.slice(0,2),'missing_a',quote.quoteId,actor),/not configured/)
 const originalQuote=structuredClone(quote)
-quote={...quote,debitUnits:'510000',recipientUnits:'499999',networkFeeUnits:'10001'}
-assert.equal(validateMarketplaceWalletQuote(quote).recipientUnits,'499999','Historical small quotes remain readable')
+quote={...quote,debitUnits:'1010000',recipientUnits:'999999',networkFeeUnits:'10001'}
+assert.equal(validateMarketplaceWalletQuote(quote).recipientUnits,'999999','Historical small quotes remain readable')
 await assert.rejects(()=>repo.walletPayouts.preview(...refs.slice(0,2),quote.quoteId),/Minimum wallet/)
 await assert.rejects(()=>repo.walletPayouts.reserveQuoted(...refs.slice(0,2),'below_minimum',quote.quoteId,actor),/Minimum wallet/)
 assert.equal((await repo.get(...refs.slice(0,2))).balances[0].reserved,'0')
-quote={...quote,debitUnits:'510001',recipientUnits:'500000'}
-assert.equal((await repo.walletPayouts.preview(...refs.slice(0,2),quote.quoteId)).recipientUnits,'500000')
+quote={...quote,debitUnits:'1010001',recipientUnits:'1000000'}
+assert.equal((await repo.walletPayouts.preview(...refs.slice(0,2),quote.quoteId)).recipientUnits,'1000000')
 quote=originalQuote
 const accepted=structuredClone(quote)
 quote={...accepted,projectId:'project_other'}
@@ -60,7 +60,7 @@ let book=await repo.get(...refs.slice(0,2))
 assert.equal(book.balances[0].paid,'89990000');assert.equal(book.balances[0].feesAccrued,'10000');assert.equal(book.balances[0].reserved,'0')
 assert.equal(book.walletEvents.length,1)
 const receipt=marketplaceWalletReceipt(book,refs[2]);assert.equal(receipt.marketplaceWalletFees.debitUnits,'90000000');assert.equal(receipt.marketplaceWalletFees.networkFeeUnits,'10000');assert.equal(receipt.amount,'89.99')
-const view=paymentReceiptView(receipt);assert.equal(view.amount,'89.99 USDC');assert.equal(view.rows.find(r=>r.label==='Network fee').value,'0.01 USDC');assert.equal(view.rows.find(r=>r.label==='Amount debited').value,'90.00 USDC')
+const view=paymentReceiptView(receipt);assert.equal(view.amount,'USDC 89.99');assert.equal(view.rows.find(r=>r.label==='Network fee').value,'USDC 0.01');assert.equal(view.rows.find(r=>r.label==='Amount debited').value,'USDC 90.00')
 assert.equal(marketplaceFeeAmount('1500000'),'1.50');assert.equal(marketplaceFeeAmount('1'),'0.000001');assert.equal(marketplaceFeeAmount('10000'),'0.01')
 await repo.webhooks.deliver(refs[0],refs[1],book.walletEvents[0].id)
 assert.equal(delivered.debitUnits,'90000000');assert.equal(delivered.recipientAmountUnits,'89990000');assert.equal(delivered.fees.chargedNetworkFeeUnits,'10000')

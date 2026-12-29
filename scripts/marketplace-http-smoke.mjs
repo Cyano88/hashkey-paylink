@@ -28,7 +28,7 @@ try{
  assert.equal((await req('/payments/payment_one/releases','POST',release,'release_a')).status,200)
  assert.equal(store.books[0].balances[0].available,'100000');assert.equal(store.books[1].balances[0].available,'0')
  assert.equal((await req('/payments/payment_one/releases','POST',{...release,releases:[{allocationId:'seller_a',amount:'0.2'}]},'release_a')).status,409)
- r=await req('/payments/payment_one/payout-quotes','POST',{});assert.equal(r.status,400);assert.equal(r.body.code,'MARKETPLACE_WITHDRAWAL_BELOW_MINIMUM');assert.equal(r.body.minimumNetUnits,'500000');assert.equal(r.body.feesAdditional,true)
+ r=await req('/payments/payment_one/payout-quotes','POST',{});assert.equal(r.status,400);assert.equal(r.body.code,'MARKETPLACE_WITHDRAWAL_BELOW_MINIMUM');assert.equal(r.body.minimumNetUnits,'1000000');assert.equal(r.body.feesAdditional,true)
  revoked=true;assert.equal((await req('/payments/payment_one')).status,403);revoked=false
  assert.equal((await req('/ledger/result','POST',{},'result_a')).status,404)
  r=await req('/payments','POST',{},'create_a');assert.equal(r.status,503);assert.ok(!JSON.stringify(r.body).includes('provider secret'))

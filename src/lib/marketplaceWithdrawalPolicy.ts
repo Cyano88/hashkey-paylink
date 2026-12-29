@@ -1,6 +1,6 @@
 /** Net settlement minimums. Fees are additional; these are not purchase limits. */
 export const MARKETPLACE_WITHDRAWAL_MINIMUMS = {
-  wallet: {amount: '0.50', units: '500000'},
+  wallet: {amount: '1.00', units: '1000000'},
   bank: {amount: '1.00', units: '1000000'},
 } as const
 export type MarketplaceWithdrawalRoute = keyof typeof MARKETPLACE_WITHDRAWAL_MINIMUMS
