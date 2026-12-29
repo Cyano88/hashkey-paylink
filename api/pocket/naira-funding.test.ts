@@ -72,3 +72,15 @@ test('reject unverified, unrelated and incomplete payer records before bank look
  for(const patch of [{owner:'other'},{number:'test-job'},{number:'',secondary_id_number:'00000000000'}])
    assert.throws(()=>bindNairaPayer(i.owner,identity,{...evidence,...patch}))
 })
+
+test('recover a fee-inclusive NGN order only when both principal and total reconcile',()=>{
+ const intent={...i,amountNgn:'2000',rate:'1490.35000000'}
+ const providerAccount={...a,payerAmount:undefined,amountToTransfer:'2039.8'}
+ const raw={...order,rate:'1490.35',amount:'1.341967',senderFee:'0.0067',transactionFee:'0.02',status:'pending',providerAccount}
+ assert.equal(instructions(intent,raw).payerAmount,'2039.8')
+ for(const patch of [{senderFee:undefined},{transactionFee:'0'},{amount:'1.35'},{rate:'1500'},
+  {providerAccount:{...providerAccount,amountToTransfer:'2039.81'}},
+  {providerAccount:{...providerAccount,payerAmount:'2100.01'}},
+  {providerAccount:{...providerAccount,amountToTransfer:'1999'}}])
+  assert.throws(()=>instructions(intent,{...raw,...patch}))
+})

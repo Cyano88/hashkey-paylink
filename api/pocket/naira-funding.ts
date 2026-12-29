@@ -70,7 +70,17 @@ export function instructions(i:Intent,raw:unknown,now=Date.now()){
   requireMatch(units(o.rate,8)===units(i.rate,8))
   requireMatch(['initiated','pending'].includes(String(o.status))&&!o.statusDetail&&a.currency==='NGN')
   const base=units(a.amountToTransfer,2),total=units(a.payerAmount??a.amountToTransfer,2)
-  requireMatch(base===units(i.amountNgn,2)&&total>=base&&total*100n<=base*105n)
+  const requested=units(i.amountNgn,2)
+  if(base!==requested){
+    // Paycrest may include sender and transaction fees in the NGN transfer.
+    // Validate the principal and the fee-inclusive total independently, in kobo.
+    const rate=units(i.rate,8),principal=units(o.amount,6)
+    const fees=units(o.senderFee,6)+units(o.transactionFee,6)
+    const scale=10n**12n // six USDC decimals + eight rate decimals - two NGN decimals
+    const withinKobo=(n:bigint,kobo:bigint)=>n*rate>=(kobo-1n)*scale&&n*rate<=(kobo+1n)*scale
+    requireMatch(base>requested&&fees>0n&&withinKobo(principal,requested)&&withinKobo(principal+fees,base))
+  }
+  requireMatch(total>=base&&total*100n<=requested*105n)
   const expiresAt=field(a.validUntil),account=field(a.accountIdentifier)
   requireMatch(/^\d{10}$/.test(account)&&Date.parse(expiresAt)>now&&/(Z|[+-]\d\d:\d\d)$/.test(expiresAt))
   return {id:field(o.id),usdc:formatUnits(units(o.amount,6),6),bank:field(a.institution),
