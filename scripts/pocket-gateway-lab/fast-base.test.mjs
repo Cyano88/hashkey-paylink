@@ -122,6 +122,10 @@ test('require source logs, matching Arc deposit, finalized block and Gateway ind
  const verify=(logs,src=source)=>fastProof({wallet,hash,credit:'1000000',fee:'27000',recipient,fast_plan:plan},read,rpc(8453,src),rpc(5042,logs))
  assert.equal(await verify([credit]),null)
  height=100
+ const sponsored={wallet,hash,credit:'1000000',fee:'25000',recipient,fast_plan:plan,sponsored:true}
+ assert.equal(await fastProof(sponsored,read,rpc(8453,source.slice(0,2)),rpc(5042,[credit])),dest)
+ assert.equal(await fastProof({...sponsored,sponsored:false},read,rpc(8453,source.slice(0,2)),rpc(5042,[credit])),null)
+ assert.equal(await fastProof(sponsored,read,rpc(8453,source),rpc(5042,[credit])),null)
  assert.equal(await verify([]),null)
  assert.equal(await verify([credit],source.slice(1)),null)
  assert.equal(await verify([credit,credit]),null)

@@ -4,7 +4,7 @@ export type VerifiedPayer = {
   owner:string; fullName:string; birthDate:string; type:'BVN'|'nationalID'; number:string
 }
 export type Intent = {
-  owner:string; reference:string; wallet:string; amountNgn:string; rate:string
+  owner:string; reference:string; wallet:string; amountNgn:string; rate:string; route?:import('./naira-circle.js').Route
 }
 type Refund = {institution:string; accountIdentifier:string; accountName:string}
 function requireMatch(ok:unknown):asserts ok {
@@ -24,6 +24,11 @@ function field(value:unknown){
   return value.trim()
 }
 function name(value:string){return field(value).normalize('NFKC').toLowerCase().split(/\s+/).sort().join(' ')}
+
+export function matchRefundName(actual:string,expected:string){
+ if(!actual?.trim())throw Object.assign(Error('Check your refund account.'),{code:'BANK_ACCOUNT_INVALID'})
+ if(name(actual)!==name(expected))throw Object.assign(Error('Use an account in your verified name.'),{code:'BANK_ACCOUNT_MISMATCH'})
+}
 
 // The job reference binds server-side provider evidence to Pocket's current
 // production KYC. It is never a substitute for a BVN or NIN in the order.
@@ -49,8 +54,7 @@ export function personalOrder(i:Intent,payer:VerifiedPayer,refund:Refund,now=new
   requireMatch(/^\d{4}-\d{2}-\d{2}$/.test(dob)&&Number.isFinite(Date.parse(dob))&&new Date(dob).toISOString().slice(0,10)===dob)
   const today=now.toISOString().slice(0,10)
   requireMatch(dob<=String(now.getUTCFullYear()-18)+today.slice(4))
-  if(!refund.accountName?.trim())throw Object.assign(Error('Check the refund account.'),{code:'BANK_ACCOUNT_INVALID'})
-  if(name(payer.fullName)!==name(refund.accountName))throw Object.assign(Error('Use an account in your verified name.'),{code:'BANK_ACCOUNT_MISMATCH'})
+  matchRefundName(refund.accountName,payer.fullName)
   requireMatch(/^\d{10}$/.test(refund.accountIdentifier))
   return {amount:i.amountNgn,amountIn:'fiat',rate:i.rate,reference:i.reference,
     source:{type:'fiat',currency:'NGN',refundAccount:{institution:field(refund.institution),accountIdentifier:refund.accountIdentifier,accountName:refund.accountName},

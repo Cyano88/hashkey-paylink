@@ -541,7 +541,8 @@ export async function transformPocketActivitySnapshot(owner:string, snapshot:imp
     })
     const key=(row:PocketActivityRow)=>row.chain+':'+(row.chain==='solana'?row.txHash:row.txHash?.toLowerCase())
     const creditedHashes=new Set([...cashRows,...sendRows].filter(row=>row.txHash).map(key))
-    const payments:PocketActivityRow[] = [...sendRows,...cashRows,...collapsePocketAssetMoves(groupPocketPaymentFunding(mergePocketActivityRows(linkedRows, [...bankRows,...marketplaceRows]))).filter(row=>!creditedHashes.has(key(row)))].sort((a,b)=>b.ts-a.ts)
+    const ngnRows=process.env.POCKET_NAIRA_FUNDING==='true'&&(await import('./naira-access.js')).nairaOwner(owner)?await import('./naira-orders.js').then(m=>m.nairaHistory(owner)).catch(()=>[]):[]
+    const payments:PocketActivityRow[] = [...ngnRows,...sendRows,...cashRows,...collapsePocketAssetMoves(groupPocketPaymentFunding(mergePocketActivityRows(linkedRows, [...bankRows,...marketplaceRows]))).filter(row=>!creditedHashes.has(key(row)))].sort((a,b)=>b.ts-a.ts)
     for (const row of payments) for (const funding of row.paymentFunding || []) {
       hashes.add(funding.txHash.toLowerCase())
       if (funding.destinationTxHash) hashes.add(funding.destinationTxHash.toLowerCase())

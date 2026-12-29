@@ -8,7 +8,7 @@ const events=parseAbi([
 ])
 const transmitter='0x81d40f21f12a8f0e3252bccb954d722d4c464b64'
 const validHash=(v:unknown):v is Hex=>typeof v==='string'&&/^0x[a-f0-9]{64}$/i.test(v)
-type Row={hash:Hex;wallet:Address;credit:string;fee:string;recipient:string;fast_plan:FastPlan}
+type Row={sponsored?:true;hash:Hex;wallet:Address;credit:string;fee:string;recipient:string;fast_plan:FastPlan}
 const client=(url:string)=>createPublicClient({transport:http(url,{retryCount:0,timeout:4500})})
 async function read(path:string){
  const res=await fetch(path,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)})
@@ -58,7 +58,8 @@ export async function fastProof(row:Row,request=read,base:PublicClient=client(pr
  const transfers=parseEventLogs({abi:events,eventName:'Transfer',logs:logs(source,token)})
   .filter(l=>l.args.from.toLowerCase()===row.wallet)
  const gas=BigInt(row.fee)-BigInt(row.fast_plan.providerFee)
- if(gas<=0n||transfers.filter(l=>l.args.to.toLowerCase()===row.recipient&&l.args.value===gas).length!==1||
+ const validFee=row.sponsored?gas===0n:gas>0n&&transfers.filter(l=>l.args.to.toLowerCase()===row.recipient&&l.args.value===gas).length===1
+ if(!validFee||
   transfers.reduce((n,l)=>n+l.args.value,0n)!==BigInt(row.credit)+BigInt(row.fee))return null
  const deposited=parseEventLogs({abi:events,eventName:'Deposited',logs:logs(receipt,gateway)})
   .filter(l=>l.args.token.toLowerCase()===arcToken&&l.args.depositor.toLowerCase()===row.fast_plan.arc.toLowerCase())

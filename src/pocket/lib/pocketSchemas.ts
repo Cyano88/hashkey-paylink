@@ -648,8 +648,10 @@ export function isPocketActivityRow(value: unknown): value is PocketActivityRow 
       || (value.source === 'wallet-swap' && value.settlementType === 'wallet_swap' && /^pocket-(?:native-)?swap:[a-zA-Z0-9-]+$/.test(String(value.eventId)))
       || (value.source === 'wallet-withdrawal' && value.settlementType === 'wallet_transfer' && /^pocket-native-send:[a-zA-Z0-9-]+$/.test(String(value.eventId)))
       || (value.source === 'prediction-order' && value.settlementType === 'prediction_order' && /^pocket-world-order:[a-zA-Z0-9-]+$/.test(String(value.eventId))))
+  const nairaOrder=value.source==='gateway-deposit'&&value.txHash===''&&/^naira:pcng-[0-9a-f]{32}$/.test(String(value.eventId))
+    &&['processing','failed','refunded'].includes(String(value.paycrestStatus))&&isRecord(value.nairaReceipt)&&value.nairaReceipt.state===value.paycrestStatus
   return isNonEmptyString(value.eventId, 256)
-    && (isNonEmptyString(value.txHash, 256) || unbroadcastOperation || value.fundingOnly === true && value.txHash === '' && Array.isArray(value.paymentFunding) && value.paymentFunding.length > 0)
+    && (isNonEmptyString(value.txHash, 256) || nairaOrder || unbroadcastOperation || value.fundingOnly === true && value.txHash === '' && Array.isArray(value.paymentFunding) && value.paymentFunding.length > 0)
     && (value.fundingOnly === undefined || typeof value.fundingOnly === 'boolean')
     && (value.paymentFunding === undefined || Array.isArray(value.paymentFunding) && value.paymentFunding.length <= 100 && value.paymentFunding.every(item => isRecord(item) && isNonEmptyString(item.source, 32) && isNonEmptyString(item.destination, 32) && isNonEmptyString(item.amount, 80) && isNonEmptyString(item.txHash, 256) && isNonEmptyString(item.status, 80) && isOptionalBoundedString(item.destinationTxHash, 256)))
     && isNonEmptyString(value.chain, 64)

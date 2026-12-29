@@ -51,3 +51,12 @@ export function payerEvidence(owner:string,id:string,p:BankProof|undefined,ref:s
  if(data.verificationReference!==ref||data.notice!==consent||data.type!=='nationalID')throw Error('Deposit verification mismatch.')
  return {owner,verificationReference:ref,fullName:data.fullName,birthDate:data.birthDate,type:data.type,number:data.number}
 }
+
+export function sealRefundBank(owner:string,verification:string,bank:string,account:string){
+ return seal(owner,'refund-bank:'+verification,'verified',Date.now(),{bank,account})
+}
+export function openRefundBank(owner:string,verification:string,box:BankProof){
+ const {bank,account}=open(owner,'refund-bank:'+verification,box)
+ if(!bank||typeof account!=='string'||!/^\d{10}$/.test(account))throw Error('Invalid refund account')
+ return {bank:String(bank),account}
+}

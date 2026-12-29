@@ -215,12 +215,14 @@ export function encryptCircleEntitySecret(entitySecret: string, publicKeyPem: st
 }
 
 export function createCircleDeveloperTreasuryClient(options: {
-  purpose?: 'bills' | 'marketplace'
+  purpose?: 'bills' | 'marketplace' | 'naira'
   config: CircleTreasuryConfig
   fetchImpl?: FetchLike
   requestId?: () => string
 }) {
   const { config } = options
+  const walletName = options.purpose === 'naira' ? 'Pocket Naira Funding' : options.purpose === 'marketplace' ? 'Hash PayLink Marketplace Holding' : 'Hash PayLink Bills Treasury'
+  const walletRef = options.purpose === 'naira' ? 'pocket-naira-funding' : options.purpose === 'marketplace' ? 'marketplace-holding' : 'pocket-bills-treasury'
   const fetchImpl = options.fetchImpl ?? fetch
   const requestId = options.requestId ?? randomUUID
 
@@ -269,7 +271,7 @@ export function createCircleDeveloperTreasuryClient(options: {
       body: JSON.stringify({
         idempotencyKey: config.walletSetIdempotencyKey,
         entitySecretCiphertext: await freshEntitySecretCiphertext(),
-        name: options.purpose === 'marketplace' ? 'Hash PayLink Marketplace Holding' : 'Hash PayLink Bills Treasury',
+        name: walletName,
       }),
     })
     const walletSetId = clean(body?.data?.walletSet?.id)
@@ -292,7 +294,7 @@ export function createCircleDeveloperTreasuryClient(options: {
         walletSetId,
         accountType: config.accountType,
         count: 1,
-        metadata: [{ name: options.purpose === 'marketplace' ? 'Hash PayLink Marketplace Holding' : 'Hash PayLink Bills Treasury', refId: options.purpose === 'marketplace' ? 'marketplace-holding' : 'pocket-bills-treasury' }],
+        metadata: [{ name: walletName, refId: walletRef }],
       }),
     })
     return assertWallet(body?.data?.wallets?.[0])

@@ -718,6 +718,8 @@ pocketGiftTimer.unref()
 const pocketEsimTimer = setInterval(() => { void drainPocketEsimOrders().catch(() => console.warn('[pocket-esim] reconciliation deferred')) }, 30_000)
 pocketEsimTimer.unref()
 const pocketReconciliationTimer = setInterval(() => {
+  if(process.env.POCKET_NAIRA_FUNDING==='true')void import('./api/pocket/naira-orders.js')
+    .then(m=>m.drainExpiredNaira()).catch(()=>console.warn('[naira] expiry reconciliation deferred'))
   void purgeExpiredDepositProofs().catch(()=>console.warn('[kyc] pending deposit proof cleanup deferred'))
   void drainCrossBridges().catch(() => console.warn('[cross-bridge] recovery deferred'))
   void drainGatewayRecovery()
