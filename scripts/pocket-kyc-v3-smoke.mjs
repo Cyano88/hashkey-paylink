@@ -218,6 +218,10 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
  globalThis.fetch=async(url,init)=>url.endsWith('/v3/biometric_kyc')?Response.json({status:'accepted',user_id:original.providerUserId,job_id:id},{status:202}):originalFetch(url,init)
  assert.equal((await request(owner,input)).body.state,'pending')
  const form=state.calls.filter(c=>c.url.endsWith('/v3/token')).at(-1).init.body
+ assert.equal(form.get('product'),'biometric_kyc')
+ assert.equal(tokenPayload().country,'NG')
+ assert.equal(tokenPayload().id_type,'NIN_V2')
+ assert.equal(tokenPayload().id_number,naira.number)
  assert.equal(form.get('user_id'),original.providerUserId)
  assert.equal(form.get('use_enrolled_image'),'true')
  assert.equal(form.get('allow_new_enroll'),null)

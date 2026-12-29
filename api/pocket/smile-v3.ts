@@ -56,7 +56,7 @@ export async function assertSmileV3Policy(config:SmileConfig,policy:{country?:st
  const requested=policy.idSelection[country] || []
  const token=await smileV3Token(config)
  const [response,documents,legacyDocuments]=await Promise.all([
-  fetch(host(config)+'/v3/services/config',{headers:{'SmileID-Token':token,'SmileID-Partner-ID':config.partnerId,'SmileID-Source-SDK':'hosted_web','SmileID-Source-SDK-Version':'12.0.4',Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json),
+  fetch(host(config)+'/v3/services/config',{headers:{'SmileID-Token':token,'SmileID-Partner-ID':config.partnerId,'SmileID-Source-SDK':'hosted_web','SmileID-Source-SDK-Version':'12.6.1',Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json),
   policy.product==='doc_verification'?fetch(host(config)+'/v3/services/supported_documents?country_code='+country,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json):Promise.resolve(null),
   policy.product==='doc_verification'?fetch(host(config)+'/v1/services?locale=en-GB',{headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json).catch(()=>null):Promise.resolve(null),
  ])
