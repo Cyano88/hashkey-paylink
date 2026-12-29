@@ -119,7 +119,7 @@
 .account-payment-amount {display:flex;align-items:center;gap:12px;min-width:0}
 .account-payment-icon {display:grid;place-items:center;width:32px;height:32px;flex-shrink:0;border:1px solid #e5e7eb;border-radius:50%;color:#6b7280}
 .account-payment strong {font-size:14px;font-weight:600;overflow-wrap:anywhere}
-.account-payment strong>span {font-size:12px;font-weight:400;color:#6b7280}
+.account-payment-amount>div {min-width:0}
 .account-payment-amount small {display:none}
 .account-payment-app {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4b5563}
 .account-payment-date,.account-payment-arrow {color:#6b7280}
@@ -415,3 +415,49 @@ body:has(dialog.developer-signout[open]) { overflow: hidden; }
  .verification-widget .verification-actions>button:last-child {width:100%}
  .verification-widget .kyb-summary {padding:14px}
 }
+
+
+/* Keep financial values legible in the same narrow columns as Pocket activity. */
+.developer-surface .portal-console {
+ --paper:#fff; --rail:#fafafa; --line:#e7e7e7; --soft:#f6f6f6; --muted:#626262;
+ color:#101010;
+}
+.dark .developer-surface .portal-console {
+ --paper:#0a0a0a; --rail:#101010; --line:#292929; --soft:#171717; --muted:#ababab;
+ color:#fafafa;
+}
+.dark .developer-surface:has(.portal-console) {background:#0a0a0a}
+.portal-console :is(h1,h2,h3){letter-spacing:-.025em}
+.portal-console :is(input:not([type=checkbox],[type=radio]),textarea,select){border-radius:14px}
+.portal-console .developer-primary{border-radius:999px;font-weight:600}
+.portal-console .text-gray-500,.portal-marketplace .text-gray-500{color:var(--muted,#626262)}
+.dark .portal-console .text-gray-500,.dark .portal-marketplace .text-gray-500{color:var(--muted,#ababab)}
+.portal-amount{
+ display:inline-flex;vertical-align:middle;align-items:center;gap:.35em;
+ max-width:100%;min-width:0;font-variant-numeric:tabular-nums;
+ line-height:1.32;letter-spacing:-.018em;color:inherit;font-weight:inherit;
+}
+.portal-amount>img{display:block;flex:none;width:1em;height:1em;object-fit:contain;filter:none;border-radius:50%}
+.portal-amount-value{min-width:0;overflow-wrap:anywhere}
+.portal-amount-code{font-size:.82em;letter-spacing:0}
+.payment-line>span:nth-child(2) .portal-amount{font-weight:600}
+.portal-marketplace{container-type:inline-size}
+.portal-marketplace .portal-market-totals{grid-template-columns:repeat(3,minmax(0,1fr))}
+.portal-marketplace :is(article,aside,.portal-market-totals>div){border-color:var(--line,#e7e7e7);border-radius:18px}
+.dark .portal-marketplace :is(article,aside,.portal-market-totals>div){background:#141414;border-color:#292929}
+.portal-marketplace .portal-market-totals>div{min-width:0}
+.portal-marketplace :is(dt,dd){min-width:0}
+@container (max-width: 540px){
+ .portal-marketplace .portal-market-totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .portal-marketplace .portal-market-totals>div{padding:14px}
+ .portal-marketplace .portal-market-totals>div:first-child{grid-column:1/-1;padding:18px}
+ .portal-marketplace .portal-market-totals>div:first-child .portal-amount{font-size:1.35em}
+ .portal-marketplace .portal-market-totals>div:not(:first-child) .portal-amount{font-size:16px}
+}
+
+.portal-console img[data-network="base"]{filter:none}
+.portal-console img[data-network]:not([data-network="base"]){filter:grayscale(1) contrast(1.6)}
+.portal-token-network{position:relative;display:inline-flex;flex:none;align-items:center}
+.portal-token-network>img:first-child{height:1em;width:1em;filter:none}
+.portal-token-network>img[data-network]{position:absolute;right:-.15em;bottom:-.15em;width:.62em;height:.62em;box-shadow:0 0 0 1px var(--paper,#fff)}
+.portal-token-network:has(.portal-amount-code)>img{display:none}

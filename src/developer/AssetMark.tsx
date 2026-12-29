@@ -1,13 +1,13 @@
 ﻿import {useRef,useEffect,useState,type ReactNode} from 'react'
 import {Check,ChevronDown} from 'lucide-react'
 
-const networks:Record<string,string>={base:'base-logo.jpeg',arc:'arc-logo.jpeg',arbitrum:'arbitrum-logo.jpeg',solana:'solana-logo.jpeg',ethereum:'ethereum-logo.png',polygon:'polygon-logo.png',celo:'celo-logo.svg',xlayer:'xlayer-logo.svg',bsc:'bnb.svg'}
+const networks:Record<string,string>={base:'base-round.png',arc:'arc-logo.jpeg',arbitrum:'arbitrum-logo.jpeg',solana:'solana-logo.jpeg',ethereum:'ethereum-logo.png',polygon:'polygon-logo.png',celo:'celo-logo.svg',xlayer:'xlayer-logo.svg',bsc:'bnb.svg'}
 const tokens:Record<string,string>={usdc:'usdc-circle-logo.png',usdt:'usdt.svg'}
-export function AssetMark({name,chain=false,fallback=null}:{name:string;chain?:boolean;fallback?:ReactNode}){
+export function AssetMark({name,chain=false,fallback=null,label=''}:{name:string;chain?:boolean;fallback?:ReactNode;label?:string}){
  const [failed,setFailed]=useState('')
  const icons=chain?networks:tokens,key=name.toLowerCase()
  const file=Object.hasOwn(icons,key)?icons[key]:''
- return file&&failed!==file?<img alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-full object-contain" src={'/brand/'+file} onError={()=>setFailed(file)}/>:<>{fallback}</>
+ return file&&failed!==file?<img alt={label} data-network={chain?key:undefined} width={20} height={20} className="h-5 w-5 shrink-0 rounded-full object-contain" src={'/brand/'+file} onError={()=>setFailed(file)}/>:<>{fallback}</>
 }
 
 export const networkNames:Record<string,string>={base:'Base',arc:'Arc',solana:'Solana',arbitrum:'Arbitrum',ethereum:'Ethereum',polygon:'Polygon',celo:'Celo',bsc:'BNB Smart Chain',xlayer:'X Layer'}

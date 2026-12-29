@@ -1,6 +1,5 @@
 import {VerificationIcon} from './VerifiedMark'
-import {AssetMark} from './AssetMark'
-import {MoneyText,MoneyAmount} from '../components/MoneyText'
+import {PortalAmount} from './PortalAmount'
 import {useEffect,useState} from 'react'
 import {usePrivy} from '@privy-io/react-auth'
 import {ArrowRight,ArrowDownLeft,Check,Plus,Clock3,Code2,Wallet} from 'lucide-react'
@@ -8,7 +7,7 @@ import type {ProjectSummary,PortalSection} from './PortalPanels'
 import {readActivityResponse} from './activityResponse'
 
 type App=ProjectSummary & {name:string}
-type Payment={recordId:string;amount:string;asset:string;status:string;createdAt:string;projectId:string;appName:string}
+type Payment={network?:string;recordId:string;amount:string;asset:string;status:string;createdAt:string;projectId:string;appName:string}
 const statusLabels:Record<string,string>={paid:'Paid',pending:'Pending',processing:'Processing',expired:'Expired',failed:'Failed',refunded:'Refunded',unknown:'Status unavailable'}
 function hasLiveKey(app:App) {
  return app.keys.some(key=>!key.revokedAt&&(!key.expiresAt||Date.parse(key.expiresAt)>Date.now())&&(key.environment==='live'||key.prefix.startsWith('hpl_live_')||key.prefix.startsWith('hpl_app_')))
@@ -49,7 +48,7 @@ export default function AccountHome({greeting,apps,onOpen,onCreate,onApps}:{gree
   </section>
   <section className="account-recent"><div className="account-section-heading"><h2>Recent payments</h2><button onClick={onApps}>View apps <ArrowRight size={15}/></button></div>
    {error&&<div role="alert" className="mb-4 flex flex-wrap items-center gap-4 text-sm text-red-600"><p>{error}</p><button onClick={()=>setRevision(r=>r+1)} className="underline">Try again</button></div>}
-   {loading?<div aria-label="Loading account activity" className="space-y-3">{[1,2,3].map(i=><div key={i} className="h-20 animate-pulse rounded-xl bg-gray-100 dark:bg-white/5"/>)}</div>:payments.length?<div className="account-payment-table"><div className="account-payment-columns" aria-hidden="true"><span>Payment</span><span>App</span><span>Date</span><span>Status</span><span/></div>{payments.map(p=><button key={p.projectId+':'+p.recordId} className="account-payment" onClick={()=>onOpen(p.projectId,'activity')}><div className="account-payment-amount"><span className="account-payment-icon"><AssetMark name={p.asset} fallback={<ArrowDownLeft size={18}/>}/></span><div><strong><MoneyAmount currency={p.asset} amount={p.amount}/></strong><small>{paymentDate(p.createdAt)}</small></div></div><span className="account-payment-app">{p.appName}</span><span className="account-payment-date">{paymentDate(p.createdAt)}</span><span className={'account-payment-status status-'+p.status}>{statusLabels[p.status]??'Status unavailable'}</span><ArrowRight className="account-payment-arrow" size={15}/></button>)}</div>:!error?<div className="account-payment-empty"><ArrowDownLeft size={24}/><h3>No payments yet</h3><p>Payments from all your apps will appear here.</p><button onClick={apps.length?onApps:onCreate}>{apps.length?'Explore your apps':'Create your first app'}<ArrowRight size={15}/></button></div>:null}
+   {loading?<div aria-label="Loading account activity" className="space-y-3">{[1,2,3].map(i=><div key={i} className="h-20 animate-pulse rounded-xl bg-gray-100 dark:bg-white/5"/>)}</div>:payments.length?<div className="account-payment-table"><div className="account-payment-columns" aria-hidden="true"><span>Payment</span><span>App</span><span>Date</span><span>Status</span><span/></div>{payments.map(p=><button key={p.projectId+':'+p.recordId} className="account-payment" onClick={()=>onOpen(p.projectId,'activity')}><div className="account-payment-amount"><div><strong><PortalAmount currency={p.asset} network={p.network} amount={p.amount}/></strong><small>{paymentDate(p.createdAt)}</small></div></div><span className="account-payment-app">{p.appName}</span><span className="account-payment-date">{paymentDate(p.createdAt)}</span><span className={'account-payment-status status-'+p.status}>{statusLabels[p.status]??'Status unavailable'}</span><ArrowRight className="account-payment-arrow" size={15}/></button>)}</div>:!error?<div className="account-payment-empty"><ArrowDownLeft size={24}/><h3>No payments yet</h3><p>Payments from all your apps will appear here.</p><button onClick={apps.length?onApps:onCreate}>{apps.length?'Explore your apps':'Create your first app'}<ArrowRight size={15}/></button></div>:null}
   </section>
  </div>
 }

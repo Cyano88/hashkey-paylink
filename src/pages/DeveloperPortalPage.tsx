@@ -1,3 +1,4 @@
+import {PortalAmount} from '../developer/PortalAmount'
 import {AssetMark} from '../developer/AssetMark'
 import {useTheme} from '../lib/ThemeContext'
 import {Moon,Sun} from 'lucide-react'
@@ -408,12 +409,12 @@ export default function DeveloperPortalPage() {
     finally { savingProject.current=false;setProjectSaving(false);setBusy(false) }
   }
 
-  async function createKey(environment: 'test' | 'live') {
+  async function createKey(environment: 'test' | 'live', marketplacePurpose?: 'collection' | 'payout') {
     if (!active) return
     const generation = loadGeneration.current
     setBusy(true); setError(''); setNewKey(null)
     try {
-      const data = await api('POST', { action: 'create-key', projectId: active.id, name: keyNames[environment], environment })
+      const data = await api('POST', { action: 'create-key', projectId: active.id, name: keyNames[environment], environment, marketplacePurpose })
       if (generation !== loadGeneration.current) return
       setNewKey(data.apiKey ? { value: data.apiKey, environment, projectId: active.id } : null)
       await loadProjects()
@@ -593,7 +594,7 @@ export default function DeveloperPortalPage() {
               {active && draft?.id===active.id && (tab==='setup'||tab==='products') && <><SetupPanel payments={tab==='products'} onNavigate={setTab} key={active.id+tab} dirty={editableProjectState(draft)!==editableProjectState(active)} saving={projectSaving} onWalletsReady={setReceivingWallets} onWalletBusy={setBusy} error={error} notice={notice} receivingWallets={receivingWallets} draft={draft} setDraft={setDraft} institutions={institutions} institutionsLoading={institutionsLoading} busy={busy} onSave={() => void saveProject()} />{tab==='setup'&&<>
                 <button className="mt-6 min-h-11 text-sm font-medium text-blue-600 dark:text-blue-300" onClick={()=>void setTab('overview')}>View setup checklist</button>
                 <RemoveAppPanel key={active.id+':remove'} projectId={active.id} name={active.name} dirty={hasUnsavedChanges()} onBusy={setBusy} onRemoved={appRemoved}/></>}</>}
-              {active && tab === 'keys' && <><button className="mb-4 min-h-11 text-sm font-medium text-blue-600 dark:text-blue-300" onClick={()=>void setTab('quickstart')}>View integration guide</button><KeysPanel onNavigate={setTab} project={active} keyNames={keyNames} setKeyNames={setKeyNames} newKey={newKey?.projectId === active.id ? newKey : null} busy={busy} onCreate={createKey} onRevoke={revokeKey} /></>}
+              {active && tab === 'keys' && <><button className="mb-4 min-h-11 text-sm font-medium text-blue-600 dark:text-blue-300" onClick={()=>void setTab('quickstart')}>View integration guide</button><KeysPanel key={active.id} onNavigate={setTab} project={active} keyNames={keyNames} setKeyNames={setKeyNames} newKey={newKey?.projectId === active.id ? newKey : null} busy={busy} onCreate={createKey} onRevoke={revokeKey} /></>}
               {active && draft?.id===active.id && tab === 'webhooks' && <WebhookPanel saving={projectSaving} draft={{ ...active, webhookUrl }} setDraft={value => setWebhookUrl(value.webhookUrl)} newSecret={newWebhookSecret?.projectId === active.id ? newWebhookSecret.value : ''} busy={busy} onSave={() => void saveProject({ ...active, webhookUrl })} onRotate={rotateWebhookSecret} savedUrl={active.webhookUrl} />}
               {active && tab === 'quickstart' && <><QuickstartPanel project={active} /><details className="mt-8 border-t border-gray-200 pt-5 dark:border-white/10"><summary className="cursor-pointer text-sm font-medium">Command-line tools</summary><CliGuide projectId={active.id} /></details></>}
             </>}
@@ -723,7 +724,7 @@ function SetupPanel({ payments,onNavigate,dirty, saving, onWalletsReady, onWalle
         </div>}
 
 
-    {draft.capabilities.includes('marketplace_payments')&&<p className="mt-3 text-xs leading-5 text-gray-500">Marketplace withdrawal minimums: {MARKETPLACE_WITHDRAWAL_MINIMUMS.wallet.amount} USDC to a Base wallet or {MARKETPLACE_WITHDRAWAL_MINIMUMS.bank.amount} USDC converted to NGN, plus applicable fees. Small payments can credit balances; these are not purchase minimums. Payouts require released funds and an API request. Released USDC shares can be combined across orders for one wallet withdrawal. Marketplace bank payouts are not yet enabled. See Marketplace Payments documentation before integrating.</p>}
+    {draft.capabilities.includes('marketplace_payments')&&<p className="mt-3 text-xs leading-5 text-gray-500">Minimum received after fees for a Base wallet is <PortalAmount currency="USDC" amount={MARKETPLACE_WITHDRAWAL_MINIMUMS.wallet.amount}/>. Bank payouts require <PortalAmount currency="USDC" amount={MARKETPLACE_WITHDRAWAL_MINIMUMS.bank.amount}/> before conversion to naira. Check Marketplace for payout availability.</p>}
     {draft.checkoutMode==='human'&&draft.capabilities.includes('hosted_checkout')&&<p className="mt-3 text-xs leading-5 text-gray-500">Local settlement: Nigeria, subject to verification. Uganda and Kenya: Coming soon.</p>}
     {localSettlement && <p className="mt-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-800 dark:border-blue-400/20 dark:bg-blue-400/10 dark:text-blue-200">{mobileMoney ? 'Uganda settlement is coming soon. New UGX checkouts are unavailable; existing payments remain tracked.' : 'Stablecoin payments go to your saved receiving wallets. Cash balance payments go to your Nigerian bank account.'} Delivery is confirmed before checkout is marked paid.</p>}
     </div>
@@ -752,7 +753,7 @@ function SetupPanel({ payments,onNavigate,dirty, saving, onWalletsReady, onWalle
 
 
     </>}
-    {!routingRequired && <p className="mt-5 rounded-xl bg-gray-50 p-4 text-sm leading-6 text-gray-500 dark:bg-white/5">No project receiving address is needed for these products. Swaps use the connected user wallet; X Layer agreement recipients and eligible stock assets are bound to each agreement.</p>}
+    {!routingRequired && <p className="mt-5 rounded-xl bg-gray-50 p-4 text-sm leading-6 text-gray-500 dark:bg-white/5">{draft.capabilities.includes('marketplace_payments')?'Marketplace payouts use verified seller destinations.':'No project receiving address is required.'}</p>}
     {draft.checkoutMode === 'human' && draft.capabilities.includes('hosted_checkout') && <XLayerCheckoutSettings defaultRecipient={receivingWallets.xlayer} business={draft.accountType!=='individual'} value={draft.xlayerCheckout} onChange={xlayerCheckout => setDraft({ ...draft, xlayerCheckout,...(!xlayerCheckout&&draft.checkoutDefaultNetwork==='xlayer'?{checkoutDefaultNetwork:undefined}:{}) })} />}
 
 {draft.checkoutMode==='human'&&draft.capabilities.includes('hosted_checkout')&&<section className="mt-6 space-y-2 rounded-2xl border border-gray-200 p-4 dark:border-white/10">
@@ -778,7 +779,9 @@ function SetupPanel({ payments,onNavigate,dirty, saving, onWalletsReady, onWalle
   </fieldset>
 }
 
-function KeysPanel({ onNavigate, project, keyNames, setKeyNames, newKey, busy, onCreate, onRevoke }: { onNavigate:(tab:PortalSection)=>void; project: Project; keyNames: Record<'test' | 'live', string>; setKeyNames: (value: Record<'test' | 'live', string>) => void; newKey: { value: string; environment: 'test' | 'live' } | null; busy: boolean; onCreate: (environment: 'test' | 'live') => void; onRevoke: (id: string) => void }) {
+function KeysPanel({ onNavigate, project, keyNames, setKeyNames, newKey, busy, onCreate, onRevoke }: { onNavigate:(tab:PortalSection)=>void; project: Project; keyNames: Record<'test' | 'live', string>; setKeyNames: (value: Record<'test' | 'live', string>) => void; newKey: { value: string; environment: 'test' | 'live' } | null; busy: boolean; onCreate: (environment: 'test' | 'live', purpose?: 'collection' | 'payout') => void; onRevoke: (id: string) => void }) {
+  const [purpose,setPurpose]=useState<'general'|'collection'|'payout'>('general')
+  const marketplace=project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments'
   function keyEnvironment(key: Project['keys'][number]): 'test' | 'live' {
     return key.environment ?? (key.prefix.startsWith('hpl_test_') ? 'test' : 'live')
   }
@@ -788,10 +791,18 @@ function KeysPanel({ onNavigate, project, keyNames, setKeyNames, newKey, busy, o
     return <section className="rounded-2xl border border-gray-200 p-4 dark:border-white/10 sm:p-5">
       <h3 className="text-sm font-semibold text-gray-950 dark:text-white">{title}</h3>
       <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">{scope}</p>
+      {marketplace&&environment==='live'&&<label className="mt-4 block text-sm">Key access
+        <select className={fieldClass()} disabled={busy} value={purpose} onChange={e=>setPurpose(e.target.value as typeof purpose)}>
+          <option value="general">General integration</option>
+          <option value="collection">Pocket Business collections</option>
+          <option value="payout">Pocket Business withdrawals</option>
+        </select>
+        {purpose!=='general'&&<span className="mt-1 block text-xs text-gray-500">For Pocket Business server setup only. Keep this key private.</span>}
+      </label>}
       {newKey?.environment === environment && <SecretReveal label="Copy this key now" value={newKey.value} />}
       <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
         <input className={fieldClass()} value={keyNames[environment]} onChange={event => setKeyNames({ ...keyNames, [environment]: event.target.value })} aria-label={`${title} key name`} placeholder="Key name" />
-        <button type="button" disabled={environment === 'test' || !verificationComplete(project) || (!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&(!productionVerificationAllows(project)||!needsSettlementRouting(project.capabilities)||project.settlementStatus!=='ready')) || busy || project.operationalStatus === 'suspended' || !keyNames[environment].trim()} onClick={() => onCreate(environment)} className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gray-950 px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-gray-950"><Plus className="h-4 w-4" /> Create API key</button>
+        <button type="button" disabled={environment === 'test' || !verificationComplete(project) || (!(project.capabilities.length===1&&project.capabilities[0]==='marketplace_payments')&&(!productionVerificationAllows(project)||!needsSettlementRouting(project.capabilities)||project.settlementStatus!=='ready')) || busy || project.operationalStatus === 'suspended' || !keyNames[environment].trim()} onClick={() => onCreate(environment, marketplace&&purpose!=='general'?purpose:undefined)} className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gray-950 px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-gray-950"><Plus className="h-4 w-4" /> Create API key</button>
       </div>
       <div className="mt-4 space-y-2">{keys.length ? keys.map(key => <div key={key.id} className="flex items-center gap-3 rounded-xl bg-gray-50 px-3 py-3 dark:bg-white/[0.04]"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-gray-600 shadow-sm dark:bg-white/[0.06] dark:text-gray-300"><KeyRound className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{key.name}</p><p className="mt-0.5 font-mono text-xs text-gray-400">{key.prefix}••••</p>{key.scopes && <p className="mt-1 text-xs text-gray-500">Scoped backend key · {key.expiresAt && Date.parse(key.expiresAt) <= Date.now() ? 'Expired' : 'Expires ' + new Date(key.expiresAt!).toLocaleDateString()}</p>}</div>{key.revokedAt ? <span className="text-xs font-semibold text-gray-400">Revoked</span> : <button type="button" disabled={busy} onClick={() => onRevoke(key.id)} className="text-xs font-semibold text-red-500">Revoke</button>}</div>) : <EmptyState icon={KeyRound} text={`No ${environment} keys yet.`} />}</div>
     </section>
@@ -867,7 +878,7 @@ function QuickstartPanel({ project }: { project: Project }) {
 function ArcPilotStatus({ project }: { project: Project }) {
   const pilot = project.arcAgreementPilot
   const label = pilot?.status === 'approved' ? 'Project approved' : pilot?.status === 'disabled' ? 'Disabled' : 'Draft only'
-  return <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-400/20 dark:bg-blue-400/10"><div className="flex items-center justify-between gap-3"><p className="text-xs font-semibold text-blue-900 dark:text-blue-100">Arc Agreements · Private pilot</p><span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-blue-700 dark:bg-white/10 dark:text-blue-200">{label}</span></div><p className="mt-2 text-sm leading-5 text-blue-800/80 dark:text-blue-100/70">Agreements use Arc only. Mainnet activation remains unavailable until the deployment and operator are reviewed. Project approval alone does not enable funding.</p>{pilot?.status === 'approved' && <p className="mt-3 text-xs leading-5 text-blue-700/70 dark:text-blue-200/60">Up to {pilot.maxAgreementUsdc} USDC per agreement · {pilot.dailyVolumeUsdc} USDC daily · {pilot.maxActiveAgreements} active · {Math.round(pilot.maxDurationSeconds / 3600)}h maximum</p>}</div>
+  return <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-400/20 dark:bg-blue-400/10"><div className="flex items-center justify-between gap-3"><p className="text-xs font-semibold text-blue-900 dark:text-blue-100">Arc Agreements · Private pilot</p><span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-blue-700 dark:bg-white/10 dark:text-blue-200">{label}</span></div><p className="mt-2 text-sm leading-5 text-blue-800/80 dark:text-blue-100/70">Agreements use Arc only. Mainnet activation remains unavailable until the deployment and operator are reviewed. Project approval alone does not enable funding.</p>{pilot?.status === 'approved' && <p className="mt-3 text-xs leading-5 text-blue-700/70 dark:text-blue-200/60">Up to <PortalAmount currency="USDC" amount={pilot.maxAgreementUsdc}/> per agreement · <PortalAmount currency="USDC" amount={pilot.dailyVolumeUsdc}/> daily · {pilot.maxActiveAgreements} active · {Math.round(pilot.maxDurationSeconds / 3600)}h maximum</p>}</div>
 }
 
 function PortalLoading({ delayed = false }: { delayed?: boolean }) {
