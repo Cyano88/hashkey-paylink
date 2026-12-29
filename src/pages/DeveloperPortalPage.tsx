@@ -1,3 +1,4 @@
+import {HistoryFilter} from '../developer/AssetMark'
 import {PortalAmount} from '../developer/PortalAmount'
 import {AssetMark} from '../developer/AssetMark'
 import {useTheme} from '../lib/ThemeContext'
@@ -791,14 +792,12 @@ function KeysPanel({ onNavigate, project, keyNames, setKeyNames, newKey, busy, o
     return <section className="rounded-2xl border border-gray-200 p-4 dark:border-white/10 sm:p-5">
       <h3 className="text-sm font-semibold text-gray-950 dark:text-white">{title}</h3>
       <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">{scope}</p>
-      {marketplace&&environment==='live'&&<label className="mt-4 block text-sm">Key access
-        <select className={fieldClass()} disabled={busy} value={purpose} onChange={e=>setPurpose(e.target.value as typeof purpose)}>
-          <option value="general">General integration</option>
-          <option value="collection">Pocket Business collections</option>
-          <option value="payout">Pocket Business withdrawals</option>
-        </select>
-        {purpose!=='general'&&<span className="mt-1 block text-xs text-gray-500">For Pocket Business server setup only. Keep this key private.</span>}
-      </label>}
+      {marketplace&&environment==='live'&&<fieldset className="key-access mt-4 min-w-0 text-sm" disabled={busy}>
+        <legend className="mb-1">Key access</legend>
+        <HistoryFilter title="General integration" options={{collection:'Pocket Business collections',payout:'Pocket Business withdrawals'}}
+          value={purpose==='general'?'':purpose} change={id=>setPurpose(id==='collection'||id==='payout'?id:'general')}/>
+        {purpose!=='general'&&<p className="mt-2 text-xs text-gray-500 dark:text-gray-400">For Pocket Business server setup only. Keep this key private.</p>}
+      </fieldset>}
       {newKey?.environment === environment && <SecretReveal label="Copy this key now" value={newKey.value} />}
       <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
         <input className={fieldClass()} value={keyNames[environment]} onChange={event => setKeyNames({ ...keyNames, [environment]: event.target.value })} aria-label={`${title} key name`} placeholder="Key name" />
@@ -890,7 +889,13 @@ function PortalLoading({ delayed = false }: { delayed?: boolean }) {
 function Field({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) { return <label className={cn('block space-y-1.5', className)}><span className="text-xs font-semibold text-gray-600 dark:text-gray-300">{label}</span>{children}</label> }
 function PanelHeader({ eyebrow, title, copy, status }: { eyebrow: string; title: string; copy: string; status?: string }) { return <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-300">{eyebrow}</p><h1 className="mt-2 text-2xl font-semibold tracking-[-0.035em] text-gray-950 dark:text-white">{title}</h1><p className="mt-2 max-w-xl text-sm leading-6 text-gray-500 dark:text-gray-400">{copy}</p></div>{status && <span className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-wide', status === 'Configured' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300' : status === 'Suspended' ? 'bg-red-50 text-red-700 dark:bg-red-400/10 dark:text-red-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300')}>{status}</span>}</div> }
 function Message({ tone, children }: { tone: 'error' | 'success'; children: React.ReactNode }) { return <p role={tone === 'error' ? 'alert' : 'status'} className={cn('mt-5 rounded-xl border px-3 py-2 text-xs font-medium', tone === 'error' ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-200' : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-200')}>{children}</p> }
-function SecretReveal({ label, value }: { label: string; value: string }) { return <div className="mt-6 rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-400/20 dark:bg-blue-400/10"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold text-blue-900 dark:text-blue-100">{label}</p><p className="mt-1 text-xs text-blue-700/70 dark:text-blue-200/60">It will not be shown again.</p></div><CopyButton value={value} /></div><code className="mt-3 block break-all rounded-xl bg-white/70 p-3 text-xs text-blue-900 dark:bg-black/20 dark:text-blue-100">{value}</code></div> }
+function SecretReveal({ label, value }: { label: string; value: string }) {
+  if (/^hpl_(xpay|payout)_/.test(value)) return <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-gray-200 p-4 dark:border-white/10">
+    <div role="status"><p className="text-sm font-semibold">{value.startsWith('hpl_xpay_')?'Collection':'Withdrawal'} key created</p>
+    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Copy it before leaving this page.</p></div>
+    <CopyButton value={value}/>
+  </div>
+  return <div className="mt-6 rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-400/20 dark:bg-blue-400/10"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold text-blue-900 dark:text-blue-100">{label}</p><p className="mt-1 text-xs text-blue-700/70 dark:text-blue-200/60">It will not be shown again.</p></div><CopyButton value={value} /></div><code className="mt-3 block break-all rounded-xl bg-white/70 p-3 text-xs text-blue-900 dark:bg-black/20 dark:text-blue-100">{value}</code></div> }
 function ProjectIdCard({ value }: { value: string }) { const [copied, setCopied] = useState(false); return <div className="mt-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 dark:border-white/10 dark:bg-white/[0.04]"><p className="text-xs font-bold uppercase tracking-[0.16em] text-gray-400">Project ID</p><div className="mt-1 flex items-center gap-2"><code className="min-w-0 flex-1 truncate text-xs font-semibold text-gray-700 dark:text-gray-200" title={value}>{value}</code><button type="button" aria-label="Copy developer project ID" onClick={async () => { await copyToClipboard(value); setCopied(true); setTimeout(() => setCopied(false), 1500) }} className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-xs font-semibold text-gray-500 transition hover:text-gray-900 dark:border-white/10 dark:bg-white/[0.05] dark:text-gray-300 dark:hover:text-white"><Copy className="h-3 w-3" />{copied ? 'Copied' : 'Copy'}</button></div></div> }
 function CopyButton({ value }: { value: string }) { const [copied, setCopied] = useState(false); return <button type="button" onClick={async () => { await copyToClipboard(value); setCopied(true); setTimeout(() => setCopied(false), 1500) }} className="flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/10 px-2.5 text-xs font-semibold text-current"><Copy className="h-3 w-3" />{copied ? 'Copied' : 'Copy'}</button> }
 function EmptyState({ icon: Icon, text }: { icon: typeof Webhook; text: string }) { return <div className="flex min-h-32 flex-col items-center justify-center rounded-2xl border border-dashed border-gray-200 text-gray-400 dark:border-white/10"><Icon className="h-5 w-5" /><p className="mt-2 text-xs">{text}</p></div> }

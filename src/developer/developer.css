@@ -461,3 +461,7 @@ body:has(dialog.developer-signout[open]) { overflow: hidden; }
 .portal-token-network>img:first-child{height:1em;width:1em;filter:none}
 .portal-token-network>img[data-network]{position:absolute;right:-.15em;bottom:-.15em;width:.62em;height:.62em;box-shadow:0 0 0 1px var(--paper,#fff)}
 .portal-token-network:has(.portal-amount-code)>img{display:none}
+.key-access .history-filter>button{min-height:48px}
+.key-access .filter-choices{left:0;min-width:0;max-height:min(40dvh,280px)}
+.key-access .history-filter button{white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.key-access .history-filter svg{flex:none}
