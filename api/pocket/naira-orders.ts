@@ -2,7 +2,7 @@ import {queryDurablePostgres as query} from '../render-durable-store.js'
 import {findRecentPersonalOrder,PaycrestRequestError,submitPersonalNairaOrder,readPaycrestOrderSnapshot,verifyPaycrestAccount} from '../paycrest-pos.js'
 import {storedNairaPayer} from './kyc-v3.js'
 import {requirePocketBasicKyc} from './kyc-level.js'
-import {bindNairaPayer,closedWithoutPayment,instructions,personalOrder,verifyDelivery,type Intent} from './naira-funding.js'
+import {bindNairaPayer,closedWithoutPayment,instructions,matchingExpiry,personalOrder,verifyDelivery,type Intent} from './naira-funding.js'
 
 type Order=ReturnType<typeof instructions>
 type Row={intent:Intent;details:Order|null;state:string;proof:string|null;delivery:{amount:string;adjusted?:boolean;rate?:string}|null}
@@ -107,8 +107,9 @@ export async function reconcilePersonalOrder(owner:string,reference:string,base:
       if(expiry<=Date.now())return {state:'checking',expired:true}
       // Never serve the saved account if provider instructions changed.
       const fresh=instructions(row.intent,raw)
-      if(Object.keys(fresh).some(k=>fresh[k as keyof Order]!==row.details![k as keyof Order]))return {state:'checking'}
-      return {state:'awaiting'}
+      const expiresAt=matchingExpiry(row.details,fresh)
+      if(!expiresAt)return {state:'checking'}
+      return {state:'awaiting',expiresAt}
     }
   const [chain,receipt]=await Promise.all([base.getChainId(),base.getTransactionReceipt({hash:raw.txHash as `0x${string}`})])
   const evidence=verifyDelivery(row.intent,row.details,raw,chain,receipt)
@@ -128,7 +129,7 @@ export function initNaira(){
 }
 export async function activeNaira(owner:string,base:ReceiptReader,includeClosed=false){
   await initNaira()
-  const {rows:[row]}=await query(`SELECT reference,details,state,intent ? 'route' AS automatic FROM pocket_personal_ngn_orders
+  const {rows:[row]}=await query(`SELECT reference,details,state,intent->>'amountNgn' AS requested,intent ? 'route' AS automatic FROM pocket_personal_ngn_orders
     WHERE owner=$1 AND state IN ('creating','awaiting','ready_for_review') ORDER BY created_at DESC LIMIT 1`,[owner])
   if(!row){
     // A webhook may have closed the order between two visible status polls.
@@ -163,8 +164,9 @@ export async function activeNaira(owner:string,base:ReceiptReader,includeClosed=
   if(current.length)return current[0]
   if(status.state==='awaiting'){
     if(!row.details)return {state:'checking'}
-    const {holder,account,bank,payerAmount,expiresAt,usdc}=row.details
-    return {state:'awaiting',...(row.automatic?{reference:row.reference}:{}),details:{holder,account,bank,payerAmount,expiresAt,usdc}}
+    const {holder,account,bank,payerAmount,usdc}=row.details
+    const expiresAt='expiresAt' in status?status.expiresAt:row.details.expiresAt
+    return {state:'awaiting',...(row.automatic?{reference:row.reference}:{}),details:{requested:row.requested,holder,account,bank,payerAmount,expiresAt,usdc}}
   }
   if(status.state==='ready_for_review')return {...status,reference:row.reference}
   if('expired' in status&&status.expired)return {state:'checking',expired:true}

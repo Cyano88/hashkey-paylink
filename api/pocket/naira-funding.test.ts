@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bindNairaPayer,closedWithoutPayment,personalOrder,instructions,verifyDelivery} from './naira-funding.js'
+import {bindNairaPayer,closedWithoutPayment,personalOrder,instructions,matchingExpiry,verifyDelivery} from './naira-funding.js'
 const i={owner:'test',reference:'pcng-'+'a'.repeat(32),amountNgn:'15000',rate:'1500',wallet:'0x'+'1'.repeat(40)}
 const payer={owner:i.owner,type:'BVN' as const,fullName:'Sample Person',birthDate:'1990-01-01',number:'00000000000'}
 const bank={accountName:'Person Sample',institution:'test',accountIdentifier:'0000000000'}
@@ -83,4 +83,13 @@ test('recover a fee-inclusive NGN order only when both principal and total recon
   {providerAccount:{...providerAccount,payerAmount:'2100.01'}},
   {providerAccount:{...providerAccount,amountToTransfer:'1999'}}])
   assert.throws(()=>instructions(intent,{...raw,...patch}))
+})
+
+test('lookup truncation retains the earlier deadline and rejects changed instructions',()=>{
+ const saved={...details,expiresAt:'2099-01-01T00:00:00.463Z'}
+ assert.equal(matchingExpiry(saved,details),'2099-01-01T00:00:00.000Z')
+ assert.equal(matchingExpiry(details,saved),'2099-01-01T00:00:00.000Z')
+ for(const patch of [{expiresAt:'2099-01-01T00:00:01Z'},{expiresAt:'invalid'},{payerAmount:'15101'},{account:'1111111111'},{holder:'Changed'},{bank:'Changed'},{usdc:'9'},{id:'other'}]){
+   assert.equal(matchingExpiry(saved,{...details,...patch}),null)
+ }
 })

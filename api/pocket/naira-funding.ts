@@ -124,3 +124,12 @@ export function closedWithoutPayment(raw:unknown) {
     !order.statusDetail&&!order.txHash&&typeof order.amountPaid==='string'&&
     /^0+(\.0+)?$/.test(order.amountPaid)
 }
+
+// The order lookup can truncate the fractional seconds returned at creation.
+export function matchingExpiry(saved:ReturnType<typeof instructions>,fresh:ReturnType<typeof instructions>){
+  const {expiresAt,...terms}=fresh
+  if(Object.entries(terms).some(([k,v])=>saved[k as keyof typeof saved]!==v))return null
+  const a=Date.parse(saved.expiresAt),b=Date.parse(expiresAt)
+  if(Math.floor(a/1000)!==Math.floor(b/1000))return null
+  return new Date(Math.min(a,b)).toISOString()
+}

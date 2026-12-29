@@ -78,7 +78,7 @@ export async function personalNairaApi(req:Request,res:Response){
   const order=await createPersonalOrder({owner,wallet,route,rate:rate.toFixed(8),amountNgn:amount,
    reference:newRef},{institution:bank,accountIdentifier:account})
   const {holder,account:destination,bank:institution,payerAmount,expiresAt,usdc}=order
-  return res.json({state:'awaiting',...(route?{reference:newRef}:{}),details:{holder,account:destination,bank:institution,payerAmount,expiresAt,usdc}})
+  return res.json({state:'awaiting',...(route?{reference:newRef}:{}),details:{requested:amount,holder,account:destination,bank:institution,payerAmount,expiresAt,usdc}})
  }catch(e){
   const error=e as {status?:number;code?:string}
   if(error.status===401)return fail('auth',401)
