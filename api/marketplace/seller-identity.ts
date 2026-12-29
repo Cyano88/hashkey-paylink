@@ -3,7 +3,7 @@ import {normalizeBusinessSummaryPreferences,type BusinessSummaryPreferences} fro
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import {marketplaceReference} from './beneficiaries.js'
 import type {readPocketKycLevel} from '../pocket/kyc-level.js'
-export type SellerIdentityStore={sessions:Array<{id:string;digest:string;projectId:string;sellerId:string;credentialId:string;projectName:string;returnUrl:string;expiresAt:number;owner?:string}>;links:Array<{projectId:string;sellerId:string;owner:string;consentedAt:number;revokedAt?:number;reporting?:BusinessSummaryPreferences}>}
+export type SellerIdentityStore={subaccounts?:import('./subaccounts.js').Subaccount[];sessions:Array<{id:string;digest:string;projectId:string;sellerId:string;credentialId:string;projectName:string;returnUrl:string;expiresAt:number;owner?:string}>;links:Array<{projectId:string;sellerId:string;owner:string;consentedAt:number;revokedAt?:number;reporting?:BusinessSummaryPreferences}>}
 type Dependencies={read:()=>Promise<SellerIdentityStore|undefined>;mutate:(fn:(s:SellerIdentityStore)=>SellerIdentityStore)=>Promise<SellerIdentityStore>;now:()=>number;authorize:(projectId:string,credentialId:string)=>Promise<boolean>;kyc:typeof readPocketKycLevel;project:(id:string)=>Promise<{name:string;allowedOrigins:string[]}>}
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex')
 export {normalizeBankLegalName as normalizeSellerBankName} from '../pocket/verified-bank-name.js'
@@ -34,7 +34,7 @@ export function createMarketplaceSellerIdentity(d:Dependencies){
   async connect(token:string,owner:string,consent:boolean){
    if(consent!==true)throw Error('Consent is required to connect your seller account.')
    const record=await session(token,owner)
-   await d.mutate(s=>{const current=s.sessions.find(x=>x.id===record.id);if(!current||current.expiresAt<=d.now()||current.owner&&current.owner!==owner)throw Error('Seller session is invalid or expired.');const prior=s.links.find(l=>l.projectId===record.projectId&&l.sellerId===record.sellerId);if(prior&&(prior.owner!==owner||prior.revokedAt))throw Error('Seller identity replacement requires review.');current.owner=owner;if(!prior)s.links.push({projectId:record.projectId,sellerId:record.sellerId,owner,consentedAt:d.now()});return s})
+   await d.mutate(s=>{const current=s.sessions.find(x=>x.id===record.id);if(!current||current.expiresAt<=d.now()||current.owner&&current.owner!==owner)throw Error('Seller session is invalid or expired.');const prior=s.links.find(l=>l.projectId===record.projectId&&l.sellerId===record.sellerId);if(!prior&&s.subaccounts?.some(a=>a.sellerId===record.sellerId))throw Error('Connect in Pocket Business first.');if(prior&&(prior.owner!==owner||prior.revokedAt))throw Error('Seller identity replacement requires review.');current.owner=owner;if(!prior)s.links.push({projectId:record.projectId,sellerId:record.sellerId,owner,consentedAt:d.now()});return s})
    return this.inspect(token,owner)
   },
   async scope(token:string,owner:string){const s=await session(token,owner),{link}=await identity(s.projectId,s.sellerId);if(link.owner!==owner||s.owner!==owner)throw Error('Connect this account before adding a bank.');return {projectId:s.projectId,sellerId:s.sellerId}},

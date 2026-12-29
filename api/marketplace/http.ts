@@ -38,6 +38,7 @@ export function createMarketplaceRouter(d=defaults){
  route('post','/wallet-beneficiaries/challenges',(s,t,r)=>s.beginWallet(t,r.body))
  route('post','/wallet-beneficiaries/:beneficiaryId/verify',(s,t,r)=>s.verifyWallet(t,id(r,'beneficiaryId'),r.body))
  route('delete','/wallet-beneficiaries/:beneficiaryId',(s,t,r)=>s.revokeWallet(t,id(r,'beneficiaryId')))
+ route('post','/subaccounts',(s,t,r)=>s.createSubaccount(t,r.body))
  route('post','/seller-sessions',(s,t,r)=>s.createSellerSession(t,r.body))
  route('get','/sellers/:sellerId/verification',(s,t,r)=>s.sellerVerification(t,id(r,'sellerId')))
  route('post','/withdrawal-quotes',(s,t,r)=>s.createWithdrawalQuote(t,r.body))

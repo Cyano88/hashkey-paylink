@@ -1,3 +1,4 @@
+import {subaccounts} from './subaccounts.js'
 import {earningsByAsset,earningsHistory,sellerScopes} from './earnings.js'
 import type {SellerIdentityStore} from './seller-identity.js'
 import {marketplaceReceiptNames} from './receipt-branding.js'
@@ -42,6 +43,17 @@ export function createMarketplaceSellerRouter(){
    if(JSON.stringify(accounts)!==JSON.stringify(await scopes()))return res.sendStatus(403)
    return res.json({ok:true,accounts:result})
   }catch{return res.status(503).json({ok:false,error:'Earnings are temporarily unavailable.'})}
+ })
+ router.post('/subaccounts',async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store')
+  if(process.env.MARKETPLACE_INSTRUCTIONS_ENABLED!=='true')return res.sendStatus(503)
+  const user=await authenticate(req,res)
+  if(!user)return
+  try{return res.json({ok:true,data:await subaccounts.mobile(user,req.body)})}
+  catch(e){
+   const status=e instanceof Error&&e.message==='Marketplace authorization denied.'?403:e instanceof Error&&e.message.startsWith('Invalid ')?400:e instanceof Error&&e.message==='Subaccount already exists.'?409:503
+   return res.status(status).json({ok:false})
+  }
  })
  router.post('/session',async(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer')
