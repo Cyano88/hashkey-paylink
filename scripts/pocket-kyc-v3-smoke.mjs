@@ -188,8 +188,8 @@ assert.ok(!JSON.stringify(savedNew).includes('1990-02-03'))
 assert.equal((await m.storedNairaPayer('ng-new',savedNew.providerJobId)).number,naira.number)
 await assert.rejects(m.storedNairaPayer('ng-new','other'))
 const originalFetch=globalThis.fetch
-for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,true],[false,true,true]]){
- const owner=providerError?'ng-error':legacy?'ng-old-bvn':mismatch?'ng-mismatch':'ng-return'
+for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,true],[false,true,'internal_error'],[false,true,'provider_unavailable'],[false,true,'unknown']]){
+ const owner=providerError?'ng-error-'+providerError:legacy?'ng-old-bvn':mismatch?'ng-mismatch':'ng-return'
  allowNaira(owner)
  const start=await request(owner,basicNin)
  assert.equal(tokenPayload().id_number,undefined)
@@ -229,19 +229,31 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
  state.result.job_id=id
  if(providerError){
   ev.body.status='error'
-  ev.body.reason='provider_unavailable'
+  ev.body.reason=providerError
   ev.body.id_fields=null
   assert.equal((await deliver(ev)).code,409)
   state.result.status='error'
   assert.equal((await deliver(ev)).code,200)
   const entry=job(start.body.jobId)
-  assert.equal(entry.bankAttempt.providerError,'provider_unavailable')
+  assert.equal(entry.bankAttempt.providerError,providerError)
   assert.equal(entry.bankAttempt.check,undefined)
   assert.equal(entry.bankProof,undefined)
   delete entry.bankAttempt.providerError
   assert.equal((await deliver(ev)).code,200)
-  assert.equal(job(start.body.jobId).bankAttempt.providerError,'provider_unavailable')
-  assert.equal((await request(owner,{action:'status'})).body.depositSetup,'unavailable')
+  assert.equal(job(start.body.jobId).bankAttempt.providerError,providerError)
+  const retryable=providerError!=='unknown'
+  assert.equal((await request(owner,{action:'status'})).body.depositSetup,retryable?'consent':'unavailable')
+  assert.equal((await request(owner,{action:'deposit-identity-status'})).body.state,retryable?'consent':'unavailable')
+  if(retryable){
+   const previous=job(start.body.jobId).bankAttempt.id
+   assert.equal((await request(owner,input)).body.state,'pending')
+   const retry=job(start.body.jobId).bankAttempt.id
+   assert.notEqual(retry,previous)
+   assert.equal((await request(owner,input)).body.state,'pending')
+   assert.equal((await deliver(ev)).code,409)
+   assert.equal(job(start.body.jobId).bankAttempt.id,retry)
+   assert.ok(job(start.body.jobId).bankAttempt.check)
+  }else assert.equal((await request(owner,input)).body.state,'unavailable')
   globalThis.fetch=originalFetch
   continue
  }
@@ -253,6 +265,7 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
  assert.equal(result.providerJobId,original.providerJobId)
  assert.equal(result.bankAttempt.check,undefined)
  assert.equal(result.bankProof?.stage,mismatch?undefined:'verified')
+ if(mismatch)assert.equal((await request(owner,input)).body.state,'unavailable')
  if(!mismatch)assert.equal((await m.storedNairaPayer(owner,original.providerJobId)).number,naira.number)
  globalThis.fetch=originalFetch
 }
