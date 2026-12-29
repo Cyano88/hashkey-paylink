@@ -11,7 +11,7 @@ import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 import {smileConfig,type SmileConfig,type SmileEnvironment} from './smile-provider.js'
 import {submitEnrolledNin,smileV3Token,smileV3Status,smileV3Replay,assertSmileV3Policy,smileIdentityMatchKey,validV3Signature,v3Failure as fail} from './smile-v3.js'
 type Method='bvn'|'nin'|'government_id'|'national_id'
-type DepositAttempt={id:string;proof:string;at:number;check?:BankProof;providerId?:string}
+type DepositAttempt={providerError?:string;id:string;proof:string;at:number;check?:BankProof;providerId?:string}
 type Job={bankAttempt?:DepositAttempt;bankProof?:BankProof;tierPolicy?:string;tier?:'basic'|'advanced';basicJobId?:string;cancelledAt?:number;declaredName?:string;userId?:string;resultCode?:string;country?:'NG'|'UG';supersededBy?:string;replayBindingVersion?:number;consent?:{granted:true;grantedAt:string;noticeVersion:string;privacyPolicyUrl:string};submissionHint?:{jobId:string;userId:string};replayedAt?:number;replayAttempts?:number;idTypes?:string[];id:string;method:Method;environment:SmileEnvironment;status:'pending'|'passed'|'failed'|'review';createdAt:number;sessionAt?:number;checkedAt?:number;providerJobId?:string;providerUserId?:string;uploadReportedAt?:number;callbackProof:string;bvnJobId?:string;legalName?:string;firstName?:string;lastName?:string;identityMatch?:string;failureReason?:string;providerStatus?:string}
 type Store={jobs:Job[]}
 const key=(owner:string,environment:SmileEnvironment)=>'hashpaylink:pocket-kyc:v3:'+environment+':'+createHash('sha256').update(owner).digest('hex')
@@ -289,7 +289,9 @@ async function depositCallback(config:SmileConfig,owner:string,id:string,proof:s
  if(config.environment!=='production'||!j||!a||a.id!==id||j.providerUserId!==user||
    !timingSafeEqual(Buffer.from(a.proof,'hex'),Buffer.from(proof,'hex'))||!a.providerId||a.providerId!==jobId||
    body.partner_params?.internal_reference!==id||body.product!=='biometric_kyc')throw fail('Deposit reference mismatch.',409)
- if(!a.check)return
+ // A replay of an already closed error may only fill in its diagnostic.
+ // It can never reopen verification or create a payer proof.
+ if(!a.check&&(j.bankProof||a.providerError||body.status!=='error'))return
  const verdict=await smileV3Status(config,jobId)
  if(verdict.job_id!==jobId||verdict.user_id!==user||verdict.status!==body.status||
    !['clear','attention','error','block'].includes(body.status))throw fail('Check verification status.',409)
@@ -297,6 +299,10 @@ async function depositCallback(config:SmileConfig,owner:string,id:string,proof:s
  await mutateDurableJson<Store>(k,current=>{
   const active=depositJob(current),attempt=active?.bankAttempt
   if(!active||active.id!==j.id||active.providerUserId!==user||attempt?.id!==id||!attempt.providerId||attempt.providerId!==jobId)throw fail('Deposit verification changed.',409)
+  if(body.status==='error'&&!active.bankProof&&!attempt.providerError){
+   const code=body.reason
+   attempt.providerError=typeof code==='string'&&/^[a-zA-Z][a-zA-Z_-]{1,79}$/.test(code)?code:'unknown'
+  }
   if(!attempt.check)return current!
   if(body.status==='clear'&&match.identityMatch===active.identityMatch&&attempt.check.expires>Date.now()&&
    (!fields.country||fields.country==='NG')&&(!fields.id_type||fields.id_type==='NIN_V2')){
