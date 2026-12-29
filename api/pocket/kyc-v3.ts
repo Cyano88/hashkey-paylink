@@ -9,9 +9,9 @@ import {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node
 import {verifiedPrivyUser} from '../local-currency-profile.js'
 import {readDurableJson,mutateDurableJson} from '../render-durable-store.js'
 import {smileConfig,type SmileConfig,type SmileEnvironment} from './smile-provider.js'
-import {submitEnrolledNin,smileV3Token,smileV3Status,smileV3Replay,assertSmileV3Policy,smileIdentityMatchKey,validV3Signature,v3Failure as fail} from './smile-v3.js'
+import {smileV3Token,smileV3Status,smileV3Replay,assertSmileV3Policy,smileIdentityMatchKey,validV3Signature,v3Failure as fail} from './smile-v3.js'
 type Method='bvn'|'nin'|'government_id'|'national_id'
-type DepositAttempt={providerError?:string;id:string;proof:string;at:number;check?:BankProof;providerId?:string}
+type DepositAttempt={hosted?:boolean;uploaded?:boolean;providerError?:string;id:string;proof:string;at:number;check?:BankProof;providerId?:string}
 type Job={bankAttempt?:DepositAttempt;bankProof?:BankProof;tierPolicy?:string;tier?:'basic'|'advanced';basicJobId?:string;cancelledAt?:number;declaredName?:string;userId?:string;resultCode?:string;country?:'NG'|'UG';supersededBy?:string;replayBindingVersion?:number;consent?:{granted:true;grantedAt:string;noticeVersion:string;privacyPolicyUrl:string};submissionHint?:{jobId:string;userId:string};replayedAt?:number;replayAttempts?:number;idTypes?:string[];id:string;method:Method;environment:SmileEnvironment;status:'pending'|'passed'|'failed'|'review';createdAt:number;sessionAt?:number;checkedAt?:number;providerJobId?:string;providerUserId?:string;uploadReportedAt?:number;callbackProof:string;bvnJobId?:string;legalName?:string;firstName?:string;lastName?:string;identityMatch?:string;failureReason?:string;providerStatus?:string}
 type Store={jobs:Job[]}
 const key=(owner:string,environment:SmileEnvironment)=>'hashpaylink:pocket-kyc:v3:'+environment+':'+createHash('sha256').update(owner).digest('hex')
@@ -38,8 +38,8 @@ function depositAttemptBlocked(a?:DepositAttempt){
  return Date.now()-a.at<86400000
 }
 function publicFlow(jobs:Job[],environment:SmileEnvironment,allowed:boolean){const j=jobs.at(-1),first=bvn(jobs),done=complete(jobs);return{environment,apiVersion:3,...(environment==='production'&&allowed&&bankEnabled()&&!first&&!j?{offerNaira:true}:{}),
- ...(environment==='production'&&allowed&&bankEnabled()&&first&&depositJob({jobs})===first&&first.firstName&&first.lastName&&process.env.POCKET_NAIRA_ENROLLED_SELFIE==='true'?
- {depositSetup:first.bankProof?.stage==='verified'?'ready':first.bankAttempt?.check&&first.bankAttempt.check.expires>Date.now()?'pending':depositAttemptBlocked(first.bankAttempt)?'unavailable':'consent'}:{}),paymentLevel:environment==='production'?(kycLevelFromJobs(jobs).paymentLevel||'none'):'none',basicDailyLimitNgn:BASIC_DAILY_NGN,advancedDailyLimitNgn:advancedDailyNgn(),advancedDailyLimitUsd:PERSONAL_BANK_DAILY_USD.advanced,basicDailyLimitUsd:PERSONAL_BANK_DAILY_USD.basic,level:environment==='production'?(done?'advanced':first?'basic':'none'):'none',status:j?.status||'not_started',jobId:j?.id||null,verification:jobPolicy(j),verified:environment==='production'&&!!done,canResume:resumable(j),canChangeMethod:changeable(j),canCorrectNames:correctable(j),uploadReported:!!j?.uploadReportedAt,failureReason:j?.failureReason||null,workflow:{basicMethod:first?.method||(j&&!j.tierPolicy?'bvn':'nin'),basicPassed:!!first,bvnPassed:!!first&&first.method==='bvn',complete:!!done,needsAdditional:first?.country!=='UG'&&!!first&&!done&&(!j||isBasic(j)||j.status==='failed'),methods:first?.country==='UG'?[]:first&&!first.tierPolicy?['nin','government_id']:[ 'bvn','government_id']}}}
+ ...(environment==='production'&&allowed&&bankEnabled()&&first&&depositJob({jobs})===first?
+ {...(first.bankAttempt?.hosted&&first.bankAttempt.check&&!first.bankAttempt.uploaded?{depositSession:first.bankAttempt.id}:{}),depositSetup:first.bankProof?.stage==='verified'?'ready':first.bankAttempt?.check&&first.bankAttempt.check.expires>Date.now()?'pending':depositAttemptBlocked(first.bankAttempt)?'unavailable':'consent'}:{}),paymentLevel:environment==='production'?(kycLevelFromJobs(jobs).paymentLevel||'none'):'none',basicDailyLimitNgn:BASIC_DAILY_NGN,advancedDailyLimitNgn:advancedDailyNgn(),advancedDailyLimitUsd:PERSONAL_BANK_DAILY_USD.advanced,basicDailyLimitUsd:PERSONAL_BANK_DAILY_USD.basic,level:environment==='production'?(done?'advanced':first?'basic':'none'):'none',status:j?.status||'not_started',jobId:j?.id||null,verification:jobPolicy(j),verified:environment==='production'&&!!done,canResume:resumable(j),canChangeMethod:changeable(j),canCorrectNames:correctable(j),uploadReported:!!j?.uploadReportedAt,failureReason:j?.failureReason||null,workflow:{basicMethod:first?.method||(j&&!j.tierPolicy?'bvn':'nin'),basicPassed:!!first,bvnPassed:!!first&&first.method==='bvn',complete:!!done,needsAdditional:first?.country!=='UG'&&!!first&&!done&&(!j||isBasic(j)||j.status==='failed'),methods:first?.country==='UG'?[]:first&&!first.tierPolicy?['nin','government_id']:[ 'bvn','government_id']}}}
 export async function requireV3ProductionKyc(owner:string){const r=await readDurableJson<Store>(key(owner,'production'));const j=complete(r?.jobs||[]);if(!j?.legalName)throw fail('Complete identity verification before setting up your XPay.',403);return j.legalName}
 function evidence(config:SmileConfig,fields:Record<string,unknown>){
  const legalName=String(fields.full_name||[fields.first_name,fields.other_names,fields.last_name].filter(x=>typeof x==='string').join(' ')).replace(/\s+/g,' ').trim().slice(0,160)
@@ -85,9 +85,22 @@ export default async function pocketKycV3(req:Request,res:Response){
  try{
   const identity=await verifiedPrivyUser(req),config=smileConfig(),action=req.body?.action,k=key(identity.userId,config.environment)
   const allowed=nairaOwner(identity.userId)
-  if(action==='deposit-identity'||action==='deposit-identity-status'){
-   if(config.environment!=='production'||!allowed||!bankEnabled())return res.json({state:'unavailable'})
-   return res.json({state:await depositIdentity(config,identity.userId,identity.email||'',action==='deposit-identity'?req.body:null)})
+  if(['deposit-identity','deposit-identity-status','deposit-hosted-start','deposit-hosted-uploaded','deposit-hosted-cancel'].includes(action)){
+   if(config.environment!=='production'||!allowed||!bankEnabled()||action==='deposit-identity')return res.json({state:'unavailable'})
+   if(action==='deposit-hosted-uploaded'||action==='deposit-hosted-cancel'){
+    await mutateDurableJson<Store>(k,current=>{
+     const j=depositJob(current),a=j?.bankAttempt
+     if(!j||!a?.hosted||a.id!==req.body.jobId)throw fail('Unknown deposit session.',409)
+     if(a.check&&!a.providerId){
+      if(action==='deposit-hosted-uploaded')a.uploaded=true
+      else if(!a.uploaded)delete j.bankAttempt
+     }
+     return current!
+    })
+    return res.json({ok:true})
+   }
+   const result=await depositIdentity(config,identity.userId,action==='deposit-hosted-start'?req.body:null)
+   return res.json(typeof result==='string'?{state:result}:result)
   }
   if(!['status','eligibility','start','resume','uploaded','correct_names','change_method'].includes(action))throw fail('Invalid verification action.',400)
   let record=await readDurableJson<Store>(k),latest=record?.jobs.at(-1)
@@ -250,7 +263,7 @@ function depositJob(store?:Store){
  if(!j||!(j.country==='NG'||(j.country===undefined&&j.method==='bvn'&&!j.tierPolicy)))return undefined
  return j?.providerJobId&&j.providerUserId&&j.identityMatch&&j.legalName?j:undefined
 }
-async function depositIdentity(config:SmileConfig,owner:string,email:string,input:Record<string,unknown>|null){
+async function depositIdentity(config:SmileConfig,owner:string,input:Record<string,unknown>|null){
  const k=key(owner,'production'),job=depositJob(await readDurableJson<Store>(k))
  if(!job)return 'unavailable'
  if(job.bankProof?.stage==='verified'){
@@ -258,43 +271,44 @@ async function depositIdentity(config:SmileConfig,owner:string,email:string,inpu
   return 'ready'
  }
  if(job.bankAttempt?.check&&job.bankAttempt.check.expires>Date.now())return 'pending'
- if(process.env.POCKET_NAIRA_ENROLLED_SELFIE!=='true'||!job.firstName||!job.lastName||!email)return 'unavailable'
  if(depositAttemptBlocked(job.bankAttempt))return 'unavailable'
  if(!input)return 'consent'
  const id='pkyc_'+randomUUID().replaceAll('-',''),proof=randomBytes(32).toString('hex')
  const pending=pendingNin(owner,id,input.number,input.notice)
+ const policy=v3Policy('nin')
+ await assertSmileV3Policy(config,policy)
  await mutateDurableJson<Store>(k,current=>{
   const j=depositJob(current)
   if(!j||j.id!==job.id||j.providerUserId!==job.providerUserId||j.bankProof?.stage==='verified'||depositAttemptBlocked(j.bankAttempt))throw fail('Check your deposit verification.',409)
-  j.bankAttempt={id,proof,at:pending.consentAt,check:pending}
+  j.bankAttempt={hosted:true,id,proof,at:pending.consentAt,check:pending}
   return current!
  })
- await mutateDurableJson<{owner:string;environment:SmileEnvironment}>(indexKey(id),()=>({owner,environment:config.environment}))
- const callback=new URL(config.callbackUrl)
- callback.searchParams.set('deposit','1');callback.searchParams.set('reference',id);callback.searchParams.set('proof',proof)
- const providerId=await submitEnrolledNin(config,{reference:id,callbackUrl:callback.toString(),user:job.providerUserId!,
-  nin:sessionNin(owner,id,pending),first:job.firstName,last:job.lastName,email,at:pending.consentAt}).catch(async()=>{
+ try{
+  await mutateDurableJson<{owner:string;environment:SmileEnvironment}>(indexKey(id),()=>({owner,environment:config.environment}))
+  const callback=new URL(config.callbackUrl)
+  callback.searchParams.set('deposit','1');callback.searchParams.set('reference',id);callback.searchParams.set('proof',proof)
+  const token=await smileV3Token(config,{reference:id,depositUser:id,callbackUrl:callback.toString(),
+   product:policy.apiProduct,country:'NG',idType:'NIN_V2',nin:sessionNin(owner,id,pending)})
+  return {state:'hosted',environment:config.environment,verification:policy,jobId:id,token,partnerId:config.partnerId,
+   callbackUrl:config.callbackUrl,partnerParams:{internal_reference:id}}
+ }catch(error){
   await mutateDurableJson<Store>(k,current=>{
-   const a=depositJob(current)?.bankAttempt
-   if(a?.id===id&&!a.providerId)delete a.check
+   const j=depositJob(current)
+   if(j?.bankAttempt?.id===id&&!j.bankAttempt.providerId)delete j.bankAttempt
    return current!
   })
-  throw fail('Bank deposit setup is unavailable.',503)
- })
- await mutateDurableJson<Store>(k,current=>{
-  const a=depositJob(current)?.bankAttempt
-  if(!a||a.id!==id||a.providerId&&a.providerId!==providerId)throw fail('Deposit verification changed.',409)
-  a.providerId=providerId
-  return current!
- })
- return 'pending'
+  throw error
+ }
+}
+function matchesDeposit(a:DepositAttempt,j:Job,user:string,jobId:string){
+ return a.hosted ? user===a.id&&(!a.providerId||a.providerId===jobId) : j.providerUserId===user&&a.providerId===jobId
 }
 
 async function depositCallback(config:SmileConfig,owner:string,id:string,proof:string,jobId:string,user:string,body:any){
  const k=key(owner,config.environment)
  const j=depositJob(await readDurableJson<Store>(k)),a=j?.bankAttempt
- if(config.environment!=='production'||!j||!a||a.id!==id||j.providerUserId!==user||
-   !timingSafeEqual(Buffer.from(a.proof,'hex'),Buffer.from(proof,'hex'))||!a.providerId||a.providerId!==jobId||
+ if(config.environment!=='production'||!j||!a||a.id!==id||!matchesDeposit(a,j,user,jobId)||
+   !timingSafeEqual(Buffer.from(a.proof,'hex'),Buffer.from(proof,'hex'))||
    body.partner_params?.internal_reference!==id||body.product!=='biometric_kyc')throw fail('Deposit reference mismatch.',409)
  // A replay of an already closed error may only fill in its diagnostic.
  // It can never reopen verification or create a payer proof.
@@ -305,13 +319,13 @@ async function depositCallback(config:SmileConfig,owner:string,id:string,proof:s
  const fields=body.id_fields||{},match=evidence(config,fields)
  await mutateDurableJson<Store>(k,current=>{
   const active=depositJob(current),attempt=active?.bankAttempt
-  if(!active||active.id!==j.id||active.providerUserId!==user||attempt?.id!==id||!attempt.providerId||attempt.providerId!==jobId)throw fail('Deposit verification changed.',409)
+  if(!active||active.id!==j.id||attempt?.id!==id||!matchesDeposit(attempt,active,user,jobId))throw fail('Deposit verification changed.',409)
   if(body.status==='error'&&!active.bankProof&&!attempt.providerError){
    const code=body.reason
    attempt.providerError=typeof code==='string'&&/^[a-zA-Z][a-zA-Z_-]{1,79}$/.test(code)?code:'unknown'
   }
   if(!attempt.check)return current!
-  if(body.status==='clear'&&match.identityMatch===active.identityMatch&&attempt.check.expires>Date.now()&&
+  if(body.status==='clear'&&body.antifraud?.summary?.fraud_detected!==true&&match.identityMatch===active.identityMatch&&attempt.check.expires>Date.now()&&
    (!fields.country||fields.country==='NG')&&(!fields.id_type||fields.id_type==='NIN_V2')){
    active.bankProof=verifyNin(owner,active.id,attempt.check,active.providerJobId!,active.legalName!,fields.date_of_birth,id)
   }

@@ -13,20 +13,17 @@ async function json(response:Response){
  if(!data||typeof data!=='object')throw v3Failure('Invalid verification response.')
  return data
 }
-export async function smileV3Token(config:SmileConfig, binding?:{product:string;reference:string;callbackUrl:string;country:string;idType?:string;nin?:string;enrolledUser?:string}){
+export async function smileV3Token(config:SmileConfig, binding?:{product:string;reference:string;callbackUrl:string;country:string;idType?:string;nin?:string;depositUser?:string}){
  const form=new FormData()
  if(binding?.nin!==undefined&&(binding.country!=='NG'||binding.idType!=='NIN_V2'||binding.product!=='biometric_kyc'||!/^\d{11}$/.test(binding.nin)))throw v3Failure('Invalid NIN binding.',400)
- if(binding?.enrolledUser!==undefined){
-  if(!binding.nin||!binding.enrolledUser||process.env.POCKET_NAIRA_ENROLLED_SELFIE!=='true')throw v3Failure('Verification unavailable.')
-  form.set('user_id',binding.enrolledUser)
-  form.set('use_enrolled_image','true')
+ if(binding?.depositUser!==undefined){
+  if(!binding.nin||!/^pkyc_[a-f0-9]{32}$/.test(binding.depositUser)||binding.reference!==binding.depositUser)throw v3Failure('Invalid deposit session.',400)
+  form.set('user_id',binding.depositUser)
  }
  if(binding){
   form.set('product',binding.product)
   form.set('partner_params',JSON.stringify({internal_reference:binding.reference}))
-  // The server-only enrolled flow sends identity fields once, on the job.
-  // Hosted onboarding still binds them at token creation.
-  const payload=binding.enrolledUser ? {callback_url:binding.callbackUrl} : {
+  const payload={
    country:binding.country,...binding.idType?{id_type:binding.idType}:{},
    ...(binding.nin?{id_number:binding.nin}:{}),callback_url:binding.callbackUrl
   }
@@ -84,25 +81,4 @@ export function smileIdentityMatchKey(config:SmileConfig){
  if(key)return key
  if(config.environment==='sandbox')return config.apiKey
  throw v3Failure('Identity verification is not available yet. Please contact Pocket support.',503,'KYC_MATCH_KEY_REQUIRED',false)
-}
-
-// Server-only job. No token, raw number or provider error is returned to the app.
-export async function submitEnrolledNin(config:SmileConfig,input:{
- reference:string;callbackUrl:string;user:string;nin:string;first:string;last:string;email:string;at:number
-}){
- const binding={country:'NG',idType:'NIN_V2',product:'biometric_kyc',
-  reference:input.reference,callbackUrl:input.callbackUrl,enrolledUser:input.user,nin:input.nin}
- const token=await smileV3Token(config,binding)
- const form=new FormData()
- form.set('country',binding.country)
- form.set('id_type',binding.idType)
- form.set('id_number',binding.nin)
- form.set('consent',JSON.stringify({granted:true,granted_at:new Date(input.at).toISOString(),
-  notice_language:'EN',notice_privacy_policy_url:'https://app.hashpaylink.com/docs/privacy'}))
- form.set('user_details',JSON.stringify({given_names:input.first,last_name:input.last,email:input.email}))
- const response=await fetch(host(config)+'/v3/biometric_kyc',{method:'POST',redirect:'error',body:form,
-  headers:{'SmileID-Token':token,'SmileID-Partner-ID':config.partnerId,Accept:'application/json'},signal:AbortSignal.timeout(15000)})
- const result=await json(response)
- if(response.status!==202||result.status!=='accepted'||result.user_id!==input.user||!/^job_[0-9a-hjkmnp-tv-z]{26}$/.test(result.job_id))throw v3Failure('Deposit verification unavailable.')
- return result.job_id as string
 }

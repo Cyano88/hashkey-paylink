@@ -197,10 +197,8 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
  const original=job(start.body.jobId)
  assert.equal(original.status,'passed')
  assert.equal(original.bankProof,undefined)
- process.env.POCKET_NAIRA_ENROLLED_SELFIE='false'
- const input={action:'deposit-identity',...naira}
- assert.equal((await request(owner,input)).body.state,'unavailable')
- process.env.POCKET_NAIRA_ENROLLED_SELFIE='true'
+ const input={action:'deposit-hosted-start',...naira}
+ assert.equal((await request(owner,{...input,action:'deposit-identity'})).body.state,'unavailable')
  if(legacy){
   delete original.country
   const setup=async()=> (await request(owner,{action:'status'})).body.depositSetup
@@ -215,40 +213,37 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
   assert.equal(await setup(),'consent')
  }
  const id='job_'+String(++sequence).padStart(26,'0')
- let submissions=0
- globalThis.fetch=async(url,init)=>{
-  if(!url.endsWith('/v3/biometric_kyc'))return originalFetch(url,init)
-  submissions++
-  assert.equal(url,'https://api.smileidentity.com/v3/biometric_kyc')
-  assert.equal(init.redirect,'error')
-  assert.equal(init.method,'POST')
-  const wire=new Request(url,init)
-  const fields=await wire.formData()
-  assert.deepEqual([...fields.keys()].sort(),['consent','country','id_number','id_type','user_details'])
-  assert.equal(fields.get('country'),'NG')
-  assert.equal(fields.get('id_type'),'NIN_V2')
-  assert.equal(fields.get('id_number'),naira.number)
-  assert.equal(JSON.parse(fields.get('consent')).granted,true)
-  assert.ok(JSON.parse(fields.get('user_details')).email)
-  assert.ok(wire.headers.get('SmileID-Token'))
-  return Response.json({status:'accepted',user_id:original.providerUserId,job_id:id},{status:202})
- }
+ const cancelled=(await request(owner,input)).body
+ assert.equal(cancelled.state,'hosted')
+ assert.equal((await request(owner,{action:'deposit-hosted-cancel',jobId:cancelled.jobId})).body.ok,true)
+ assert.equal(job(start.body.jobId).bankAttempt,undefined)
+ const session=(await request(owner,input)).body
+ assert.equal(session.state,'hosted')
+ assert.notEqual(session.jobId,cancelled.jobId)
+ assert.equal(session.verification.product,'biometric_kyc')
+ assert.deepEqual(session.verification.idSelection.NG,['NIN_V2'])
+ assert.equal(JSON.stringify(session).includes(naira.number),false)
  assert.equal((await request(owner,input)).body.state,'pending')
- assert.equal((await request(owner,{action:'deposit-identity-status'})).body.state,'pending')
- assert.equal(submissions,1)
  const form=state.calls.filter(c=>c.url.endsWith('/v3/token')).at(-1).init.body
  assert.equal(form.get('product'),'biometric_kyc')
- assert.deepEqual(Object.keys(tokenPayload()),['callback_url'])
- assert.equal(new URL(tokenPayload().callback_url).searchParams.get('deposit'),'1')
- assert.equal(form.get('user_id'),original.providerUserId)
- assert.equal(form.get('use_enrolled_image'),'true')
+ assert.equal(tokenPayload().id_type,'NIN_V2')
+ assert.equal(tokenPayload().id_number,naira.number)
+ assert.equal(form.get('user_id'),session.jobId)
+ assert.equal(form.get('use_enrolled_image'),null)
  assert.equal(form.get('allow_new_enroll'),null)
+ assert.equal((await request(owner,{action:'deposit-hosted-cancel',jobId:cancelled.jobId})).code,409)
+ assert.equal((await request(owner,{action:'deposit-hosted-uploaded',jobId:session.jobId})).body.ok,true)
+ await request(owner,{action:'deposit-hosted-cancel',jobId:session.jobId})
+ assert.equal((await request(owner,{action:'deposit-identity-status'})).body.state,'pending')
  const callbackUrl=new URL(tokenPayload().callback_url)
  const ev=event(start,{fields:privateFields,dob:mismatch?'1991-02-03':'1990-02-03'})
  ev.query=Object.fromEntries(callbackUrl.searchParams)
  ev.body.partner_params.internal_reference=ev.query.reference
  ev.headers['job-id']=id
  state.result.job_id=id
+ assert.equal((await deliver(ev)).code,409,'Unrelated user must not verify a deposit')
+ ev.headers['user-id']=session.jobId
+ state.result.user_id=session.jobId
  if(providerError){
   ev.body.status='error'
   ev.body.reason=providerError
@@ -268,11 +263,10 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
   assert.equal((await request(owner,{action:'deposit-identity-status'})).body.state,retryable?'consent':'unavailable')
   if(retryable){
    const previous=job(start.body.jobId).bankAttempt.id
-   assert.equal((await request(owner,input)).body.state,'pending')
+   assert.equal((await request(owner,input)).body.state,'hosted')
    const retry=job(start.body.jobId).bankAttempt.id
    assert.notEqual(retry,previous)
    assert.equal((await request(owner,input)).body.state,'pending')
-   assert.equal(submissions,2)
    assert.equal((await deliver(ev)).code,409)
    assert.equal(job(start.body.jobId).bankAttempt.id,retry)
    assert.ok(job(start.body.jobId).bankAttempt.check)
@@ -292,5 +286,5 @@ for(const [mismatch,legacy,providerError] of [[true,false],[false,false],[false,
  if(!mismatch)assert.equal((await m.storedNairaPayer(owner,original.providerJobId)).number,naira.number)
  globalThis.fetch=originalFetch
 }
-console.log('PASS opt-in NIN binding, encrypted storage, enrolled-user binding, replay, mismatched identity and unchanged KYC.')
+console.log('PASS opt-in NIN binding, encrypted storage, hosted deposit binding and cancellation, replay, mismatched identity and unchanged KYC.')
 }
