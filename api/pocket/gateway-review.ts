@@ -183,3 +183,11 @@ export function gatewayReviewHandler(deps:Partial<typeof defaults>={}){
   }finally{unlock?.(false)}
  }
 }
+
+export async function nairaFundingWallet(owner:string){
+ if(!ready()||!arcEnabled()||!fastEnabled())return null
+ const [a,b,pending]=await Promise.all([defaults.canDeposit(owner,'base'),defaults.canDeposit(owner,'arc'),baseDeposits.handle(owner,{action:'deposit-active'})])
+ if(!a||!b||pending.state!=='idle')return null
+ const link=await readCircleLink(circleLinkKey(owner,'base','payment'))
+ return link?.privyUserId===owner&&link.chain==='base'&&link.purpose==='payment'&&link.circleBlockchain==='BASE'?link.circleWalletAddress:null
+}

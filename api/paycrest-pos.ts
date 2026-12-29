@@ -699,6 +699,19 @@ export async function readPaycrestSupportStatus(providerOrderId:string) {
   return {status,checkedAt:Date.now()}
 }
 
+// The order-by-ID endpoint requires the provider UUID. Search does not
+// guarantee matching merchant references, so check a bounded on-ramp page.
+export async function findRecentPersonalOrder(reference:string){
+  if(!/^pcng-[a-f0-9]{32}$/.test(reference))throw Error('Invalid transfer reference.')
+  const data=await paycrestFetch<{orders?:{reference?:string;id?:string}[]}>(
+    '/v2/sender/orders?direction=onramp&page=1&pageSize=50',
+    {method:'GET',redirect:'error',signal:AbortSignal.timeout(8000)})
+  const matches=data?.orders?.filter(o=>o.reference===reference)
+  if(matches?.length!==1||!matches[0].id)return null
+  const raw=await readPaycrestOrderSnapshot(matches[0].id) as {reference?:string}
+  return raw.reference===reference?raw:null
+}
+
 /** Fresh authenticated provider read for strict adapters. No cached fallback,
  * order creation, ledger mutation or existing checkout lifecycle update. */
 export async function readPaycrestOrderSnapshot(providerOrderId:string):Promise<unknown> {
@@ -791,6 +804,13 @@ export async function paycrestWebhookHandler(req: Request, res: Response) {
   const data = payload?.data ?? {}
   const orderId = firstText(data.id, data.orderId, data.order_id)
   if (!orderId) return res.json({ ok: true })
+  if(typeof data.reference==='string'&&/^pcng-[a-f0-9]{32}$/.test(data.reference)){
+    try{
+      const {resumeNairaWebhook}=await import('./pocket/naira-orders.js')
+      await resumeNairaWebhook(data.reference,orderId)
+      return res.json({ok:true})
+    }catch{return res.status(503).json({ok:false})}
+  }
 
   const store = await readStore()
   const record = store.orders[orderId]
@@ -829,4 +849,18 @@ export async function createMarketplacePaycrestOrder(input:{reference:string;amo
  // Request the exact 0.3% amount at USDC precision; percentage mode rounds
  // 0.00315 to 0.0032. Never send both mutually exclusive fee parameters.
  return paycrestFetch('/v2/sender/orders',{method:'POST',signal:AbortSignal.timeout(10000),body:JSON.stringify({amount:input.amount,amountIn:'crypto',senderFee:formatUnits(marketplaceBankCommission(parseUnits(input.amount,6)),6),transactionFeePayer:'customer',reference:input.reference,source:{type:'crypto',currency:'USDC',network:'base',refundAddress:input.refundAddress},destination:{type:'fiat',currency:'NGN',recipient:{institution:input.bankCode,accountIdentifier:input.accountNumber,accountName:input.accountName,memo:'Marketplace withdrawal'}}})})
+}
+
+// Personal orders are never written to the merchant POS store. Do not log the
+// request, provider response or validation details (they may contain KYC).
+export async function submitPersonalNairaOrder(payload: ReturnType<typeof import('./pocket/naira-funding.js').personalOrder>) {
+  try {
+    return await paycrestFetch<unknown>('/v2/sender/orders', {
+      method:'POST', body:JSON.stringify(payload), redirect:'error'
+    })
+  } catch (error) {
+    if(error instanceof PaycrestRequestError&&[400,422].includes(error.status))
+      throw new PaycrestRequestError('Bank deposit was declined.',422,'NGN_DECLINED')
+    throw new Error('Check order by reference before retrying.')
+  }
 }

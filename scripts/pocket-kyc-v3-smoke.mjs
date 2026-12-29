@@ -5,7 +5,7 @@ process.env.SMILE_PARTNER_ID='fixture';process.env.SMILE_API_KEY='fixture-secret
 const state={values:new Map(),tail:Promise.resolve(),calls:[],result:null,tokenFailure:0,restricted:false,statusFailure:false};globalThis.__kycV3Fixture=state
 const mocks={
  'render-durable-store':`export const readDurableJson=async k=>structuredClone(globalThis.__kycV3Fixture.values.get(k));export const mutateDurableJson=async(k,f)=>{const s=globalThis.__kycV3Fixture;const p=s.tail.then(async()=>{const v=await f(structuredClone(s.values.get(k)));s.values.set(k,v);return structuredClone(v)});s.tail=p.catch(()=>{});return p}`,
- 'local-currency-profile':`export const verifiedPrivyUser=async req=>{if(!req.headers.authorization)throw Object.assign(Error('Sign in'),{status:401});return{userId:req.headers.authorization}}`,
+ 'local-currency-profile':`export const verifiedPrivyUser=async req=>{if(!req.headers.authorization)throw Object.assign(Error('Sign in'),{status:401});return{userId:req.headers.authorization,email:'test@example.invalid'}}`,
 }
 await build({entryPoints:['api/pocket/kyc-v3.ts'],outfile:'.codex-temp/kyc-v3-fixture.cjs',bundle:true,platform:'node',format:'cjs',packages:'external',plugins:[{name:'fixture',setup(b){b.onResolve({filter:/.*/},args=>{const key=Object.keys(mocks).find(k=>args.path.endsWith('/'+k+'.js'));if(key)return{path:key,namespace:'fixture'}});b.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:mocks[args.path],loader:'js'}))}}]})
 const {default:m}=await import('../.codex-temp/kyc-v3-fixture.cjs')
@@ -154,3 +154,76 @@ assert.equal((await cb(cj.callbackProof)).code,503,'Throttled callback must requ
 job(cj.id).checkedAt=0;setUgResult(cj);assert.equal((await cb(cj.callbackProof)).code,200);assert.equal(job(cj.id).status,'passed')
 globalThis.fetch=baseFetch
 console.log('PASS Uganda Basic input validation, exact-match-only approval, no fabricated name, partial match review, result binding, duplicate/timeout guard and private fields excluded from storage.')
+
+{
+// All requests below use the same local fetch stub. No provider or customer data.
+process.env.SMILE_ENVIRONMENT='production'
+process.env.SMILE_PRODUCTION_ENABLED='true'
+const allowNaira=owner=>process.env.POCKET_NAIRA_OWNER_SHA256=createHash('sha256').update(owner).digest('hex')
+process.env.POCKET_NAIRA_FUNDING='true'
+process.env.POCKET_NAIRA_ID_KEY='ab'.repeat(32)
+state.restricted=false
+state.statusFailure=false
+state.tokenFailure=0
+const naira={number:'01234567890',notice:'pocket-ngn-v1'}
+const basicNin={action:'start',method:'nin',country:'NG',consent:true}
+allowNaira('ng-new')
+assert.equal((await request('other-user',{action:'status'})).body.offerNaira,undefined)
+assert.equal((await request('ng-new',{action:'status'})).body.offerNaira,true)
+allowNaira('bad-consent')
+assert.equal((await request('bad-consent',{...basicNin,naira:{number:naira.number}})).code,400)
+allowNaira('ng-new')
+const fresh=await request('ng-new',{...basicNin,naira})
+assert.equal(fresh.code,200)
+const tokenPayload=()=>JSON.parse(state.calls.filter(c=>c.url.endsWith('/v3/token')).at(-1).init.body.get('payload'))
+assert.equal(tokenPayload().id_number,naira.number)
+assert.ok(!JSON.stringify(fresh.body).includes(naira.number))
+const privateFields={first_name:'Test',last_name:'Person'}
+const newVerdict=event(fresh,{fields:privateFields})
+assert.equal((await deliver(newVerdict)).code,200)
+const savedNew=job(fresh.body.jobId)
+assert.equal(savedNew.bankProof.stage,'verified')
+assert.ok(!JSON.stringify(savedNew).includes(naira.number))
+assert.ok(!JSON.stringify(savedNew).includes('1990-02-03'))
+assert.equal((await m.storedNairaPayer('ng-new',savedNew.providerJobId)).number,naira.number)
+await assert.rejects(m.storedNairaPayer('ng-new','other'))
+const originalFetch=globalThis.fetch
+for(const mismatch of [true,false]){
+ const owner=mismatch?'ng-mismatch':'ng-return'
+ allowNaira(owner)
+ const start=await request(owner,basicNin)
+ assert.equal(tokenPayload().id_number,undefined)
+ await deliver(event(start,{fields:privateFields}))
+ const original=job(start.body.jobId)
+ assert.equal(original.status,'passed')
+ assert.equal(original.bankProof,undefined)
+ process.env.POCKET_NAIRA_ENROLLED_SELFIE='false'
+ const input={action:'deposit-identity',...naira}
+ assert.equal((await request(owner,input)).body.state,'unavailable')
+ process.env.POCKET_NAIRA_ENROLLED_SELFIE='true'
+ const id='job_'+String(++sequence).padStart(26,'0')
+ globalThis.fetch=async(url,init)=>url.endsWith('/v3/biometric_kyc')?Response.json({status:'accepted',user_id:original.providerUserId,job_id:id},{status:202}):originalFetch(url,init)
+ assert.equal((await request(owner,input)).body.state,'pending')
+ const form=state.calls.filter(c=>c.url.endsWith('/v3/token')).at(-1).init.body
+ assert.equal(form.get('user_id'),original.providerUserId)
+ assert.equal(form.get('use_enrolled_image'),'true')
+ assert.equal(form.get('allow_new_enroll'),null)
+ const callbackUrl=new URL(tokenPayload().callback_url)
+ const ev=event(start,{fields:privateFields,dob:mismatch?'1991-02-03':'1990-02-03'})
+ ev.query=Object.fromEntries(callbackUrl.searchParams)
+ ev.body.partner_params.internal_reference=ev.query.reference
+ ev.headers['job-id']=id
+ state.result.job_id=id
+ assert.equal((await deliver({...ev,query:{...ev.query,proof:'0'.repeat(64)}})).code,409)
+ assert.equal((await deliver(ev)).code,200)
+ assert.equal((await deliver(ev)).code,200)
+ const result=job(start.body.jobId)
+ assert.equal(result.status,'passed')
+ assert.equal(result.providerJobId,original.providerJobId)
+ assert.equal(result.bankAttempt.check,undefined)
+ assert.equal(result.bankProof?.stage,mismatch?undefined:'verified')
+ if(!mismatch)assert.equal((await m.storedNairaPayer(owner,original.providerJobId)).number,naira.number)
+ globalThis.fetch=originalFetch
+}
+console.log('PASS opt-in NIN binding, encrypted storage, enrolled-user binding, replay, mismatched identity and unchanged KYC.')
+}

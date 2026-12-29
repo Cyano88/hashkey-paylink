@@ -157,6 +157,7 @@ import pocketSupportCasesHandler, { startPocketSupportLifecycle } from './api/po
 import { readPocketOperationsHealth } from './api/pocket/operations-health.js'
 import baseEarn from './api/pocket/base-earn.js'
 import {stockPurchaseLocation} from './api/pocket/stock-purchase-location.js'
+import {purgeExpiredDepositProofs} from './api/pocket/naira-retention.js'
 import {gatewayReviewHandler,drainGatewayRecovery,gatewayReady} from './api/pocket/gateway-review.js'
 import { drainPocketReconciliation, pocketReconciliationHandler } from './api/pocket/reconciliation-worker.js'
 import { drainPocketMoneyPushWorker } from './api/pocket/money-push-worker.js'
@@ -387,7 +388,7 @@ app.delete('/api/pocket/account',         strictLimiter, pocketAccountHandler)
 app.all('/api/pocket/payment-security',  strictLimiter, pocketPaymentSecurityHandler)
 const pocketKycReadLimiter = rateLimit({ name: 'pocket-kyc-read', windowMs: 60_000, max: 60 })
 const pocketKycSessionLimiter = rateLimit({ name: 'pocket-kyc-session', windowMs: 60_000, max: 10 })
-app.all('/api/pocket/kyc', (req, res, next) => (['start', 'resume'].includes(req.body?.action) ? pocketKycSessionLimiter : pocketKycReadLimiter)(req, res, next), pocketKycHandler)
+app.all('/api/pocket/kyc', (req, res, next) => (['start', 'resume','deposit-identity'].includes(req.body?.action) ? pocketKycSessionLimiter : pocketKycReadLimiter)(req, res, next), pocketKycHandler)
 app.all('/api/pocket/pos',               strictLimiter, pocketPosHandler)
 app.all('/api/pocket/bank-receive',      strictLimiter, pocketBankReceiveHandler)
 app.all('/api/pocket/bank-receive/institutions', readLimiter, pocketBankInstitutionsHandler)
@@ -409,6 +410,7 @@ app.all('/api/pocket/bridge/solana/submit', relayLimiter, pocketSolanaCctpSubmit
 app.all('/api/pocket/wallets',           readLimiter, pocketWalletsHandler)
 app.get('/api/pocket/gateway-ready',readLimiter,gatewayReady)
 app.post('/api/pocket/earn',exchangeLimiter,baseEarn)
+app.post('/api/pocket/naira-funding',exchangeLimiter,async(req,res)=>{const {personalNairaApi}=await import('./api/pocket/naira-api.js');return personalNairaApi(req,res)})
 app.post('/api/pocket/gateway-review',exchangeLimiter,gatewayReviewHandler())
 app.all('/api/pocket/balances',          readLimiter, pocketBalancesHandler)
 app.all('/api/pocket/native-solana-send', strictLimiter, pocketNativeSolanaSendHandler)
@@ -716,6 +718,7 @@ pocketGiftTimer.unref()
 const pocketEsimTimer = setInterval(() => { void drainPocketEsimOrders().catch(() => console.warn('[pocket-esim] reconciliation deferred')) }, 30_000)
 pocketEsimTimer.unref()
 const pocketReconciliationTimer = setInterval(() => {
+  void purgeExpiredDepositProofs().catch(()=>console.warn('[kyc] pending deposit proof cleanup deferred'))
   void drainCrossBridges().catch(() => console.warn('[cross-bridge] recovery deferred'))
   void drainGatewayRecovery()
   void drainPocketReconciliation().catch(error => {

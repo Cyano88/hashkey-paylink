@@ -1,10 +1,11 @@
+import {nairaOwner} from './naira-access.js'
 import {verifiedCashSource,authorizeCashContinuation} from './cash-continuation.js'
 import {notifyCashOwner} from './gateway-cash-dispatch.js'
 import {fastReview,fastEnabled,fastBatch} from './gateway-fast-base.js'
 import {fastProof} from './gateway-fast-proof.js'
 import {isAddress,zeroAddress,type Address} from 'viem'
 import {randomUUID} from 'node:crypto'
-import {createPublicClient,formatUnits,http,type Hex} from 'viem'
+import {createPublicClient,formatUnits,parseUnits,http,type Hex} from 'viem'
 import {queryDurablePostgres} from '../render-durable-store.js'
 import {circleLinkKey,readCircleLink} from '../privy-circle-link.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
@@ -146,7 +147,46 @@ export function depositService(overrides:Partial<typeof defaults>={}){
   }
   if(action==='deposit-review'){
    const fast=b.fast===true
-   if(fast)check(chain==='base'&&d.fastEnabled()&&b.budget===undefined)
+   const naira=b.nairaRef
+   if(fast)check(chain==='base'&&d.fastEnabled()&&(b.budget===undefined||naira!==undefined))
+   if(naira!==undefined){
+    check(fast&&nairaOwner(owner)&&process.env.POCKET_NAIRA_FUNDING==='true'&&typeof naira==='string'&&/^pcng-[a-f0-9]{32}$/.test(naira))
+    check(Object.keys(b).length===5&&typeof b.budget==='string'&&/^[1-9][0-9]{0,15}$/.test(b.budget))
+    // The client echoes the expected budget. Only a verified, owner-bound
+    // delivery can determine what the Circle approval is allowed to debit.
+    if(profileGate)check(await profileGate)
+    const [order]=await sql(`SELECT delivery->>'amount' AS amount FROM pocket_personal_ngn_orders
+     WHERE reference=$1 AND owner=$2 AND lower(intent->>'wallet')=$3
+       AND state='ready_for_review' AND proof IS NOT NULL`,[naira,owner,wallet])
+    check(order&&typeof order.amount==='string'&&/^\d{1,10}(\.\d{1,6})?$/.test(order.amount))
+    const settled=parseUnits(order.amount,6)
+    check(settled>=1000000n&&settled<=BigInt(Number.MAX_SAFE_INTEGER)&&String(settled)===b.budget)
+    const [used]=await sql("SELECT id,state,credit,fee,hash,source_chain FROM pocket_gateway_deposit_v1 WHERE owner=$1 AND minimum_source=$2 AND state IN ('creating','approval','settling','completed')",[owner,'ngn:'+naira])
+    if(used?.state==='completed')return {id:used.id,state:'completed',receipt:{
+     credit:used.credit,fee:used.fee,txHash:used.hash,chain:used.source_chain,fast:true
+    }}
+    if(used)return {id:used.id,state:used.state}
+    const [pending,dest]=await Promise.all([current(owner),arcLink()])
+    if(pending)throw Error('Existing deposit in progress')
+    let credit=settled/2n
+    for(let attempt=0;attempt<4;attempt++){
+     const quote=await d.fastReview(input,dest.arc,dest.arcId,String(credit))
+     if(quote.code)return {state:quote.code}
+     const fee=BigInt(quote.fee)
+     check(fee>0n&&fee<settled&&quote.credit===String(credit)&&BigInt(quote.debit)===credit+fee)
+     if(credit+fee!==settled){credit=settled-fee;continue}
+     const expires=Math.min(Date.now()+quote.validMs,quote.plan.expiry-30000)
+     check(expires>Date.now())
+     const id=randomUUID()
+     // The existing partial unique index claims this source atomically on
+     // confirmation. Cancelled or expired reviews do not consume it.
+     await sql(`INSERT INTO pocket_gateway_deposit_v1(id,owner,wallet,wallet_id,credit,fee,recipient,expires,state,source_chain,fast_plan,minimum_source)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,to_timestamp($8::double precision/1000),'review','base',$9,$10)`,
+       [id,owner,wallet,input.walletId,quote.credit,quote.fee,recipient(),expires,JSON.stringify(quote.plan),'ngn:'+naira])
+     return {state:'review',id,fast:true,credit:quote.credit,fee:quote.fee,debit:quote.debit,validMs:expires-Date.now()}
+    }
+    throw Object.assign(Error('Quote changed'),{code:'DEPOSIT_FEE_UNSTABLE'})
+   }
    const fixed=chain==='arc'&&typeof b.budget==='string'
    const units=fixed?b.budget:b.credit
    const ref=b.fundingRef
