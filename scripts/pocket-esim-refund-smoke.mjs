@@ -10,10 +10,10 @@ const supplier={order:async()=> 'supplier-order',profiles:async()=>[{iccid:'123'
 const options={storage,treasury,encryptionKey:'ab'.repeat(32),purchaseEnabled:()=>true,now:()=>time,
   catalog:{balance:async()=>100000,price:async()=>({public:{subtotal:'5',platformFee:'.0125',total:'5.0125',currency:'USD',days:7},supplierAmount:20000,supplierUnitPrice:20000,daily:false})},
   supplier,readPayer:async()=>payer,verifyTransfer:async()=>({ok:true}),
-  refund:async(item)=>{refundCalls++;keys.push(item.refundKey);assert.equal(item.asset,'USDT');assert.equal(item.payer,payer);assert.equal(item.price.total,'5.0125');return {transactionId:'refund-1',txHash:refundCalls>1?'0x'+'2'.repeat(64):'',confirmed:refundCalls>1}}}
+  refund:async(item)=>{refundCalls++;keys.push(item.refundKey);assert.equal(item.asset,'USDC');assert.equal(item.payer,payer);assert.equal(item.price.total,'5.0125');return {transactionId:'refund-1',txHash:refundCalls>1?'0x'+'2'.repeat(64):'',confirmed:refundCalls>1}}}
 const service=createEsimOrderService(options)
-await assert.rejects(service.quote({ownerId:'a',requestKey:'request-invalid-01',asset:'USDT',packageCode:'p',days:NaN}),/INVALID_REQUEST/)
-const quote=await service.quote({ownerId:'a',requestKey:'request-valid-001',asset:'USDT',packageCode:'p',days:7})
+await assert.rejects(service.quote({ownerId:'a',requestKey:'request-invalid-01',asset:'USDC',packageCode:'p',days:NaN}),/INVALID_REQUEST/)
+const quote=await service.quote({ownerId:'a',requestKey:'request-valid-001',asset:'USDC',packageCode:'p',days:7})
 await service.prepare('a',quote.id)
 await service.confirm('a',quote.id,'0x'+'1'.repeat(64))
 await service.reconcile('a',quote.id)
@@ -33,7 +33,7 @@ for(const state of ['provisioning','order_unknown','refund_eligible','refunding'
 assert.equal(pocketEsimStatus('ready').state,'successful')
 assert.equal(pocketEsimStatus('refunded').state,'reversed')
 // An earlier profile response must not roll a canceled order back to ready.
-const race=await service.quote({ownerId:'a',requestKey:'request-race-0001',asset:'USDT',packageCode:'p',days:7})
+const race=await service.quote({ownerId:'a',requestKey:'request-race-0001',asset:'USDC',packageCode:'p',days:7})
 await service.prepare('a',race.id)
 await service.confirm('a',race.id,'0x'+'3'.repeat(64))
 let releaseProfile, profileRequested

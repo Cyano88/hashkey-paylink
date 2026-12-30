@@ -425,12 +425,24 @@ export function createPocketBillsQuoteHandler(dependencies: BillsDependencies) {
 
 export async function confirmPocketBillPayment(dependencies: BillsDependencies, ownerId: string, intentId: string, txHash: string) {
   const current = await dependencies.store.getOwnedIntent(ownerId, intentId)
-  if (!current.txHash && (current.state !== 'awaiting_payment' || !current.submittedTxHash || current.submittedTxHash !== txHash)) {
+  let cashFeeUsdc:string|undefined
+  if (current.serviceCash) {
+    const {serviceEvidence}=await import('./gateway-service-payment.js')
+    const evidence=await serviceEvidence({kind:'bill',item:current})
+    if(!evidence){
+      const {serviceNeverSent}=await import('./gateway-service-payment.js')
+      if(current.state==='awaiting_payment'&&await serviceNeverSent({kind:'bill',item:current}))
+        return dependencies.store.retireUnsentCash(ownerId,intentId,current.serviceCash.revision)
+      return current
+    }
+    txHash=evidence.tx
+    if(evidence.fee!=null)cashFeeUsdc=(await import('viem')).formatUnits(BigInt(evidence.fee),6)
+  } else if (!current.txHash && (current.state !== 'awaiting_payment' || !current.submittedTxHash || current.submittedTxHash !== txHash)) {
     await dependencies.store.recordSubmittedPayment(ownerId, intentId, txHash)
   }
   let confirmedAt: string | undefined
   let paymentAmountUsdc: string | undefined
-  if (!current.txHash) {
+  if (!current.txHash && !current.serviceCash) {
     try {
       const verification = await dependencies.verifyTransfer({
         chain: 'base',
@@ -460,7 +472,7 @@ export async function confirmPocketBillPayment(dependencies: BillsDependencies, 
       throw failure
     }
   }
-  const paid = await dependencies.store.recordVerifiedPayment({ ownerId: ownerId, intentId, txHash, paymentAmountUsdc, confirmedAt })
+  const paid = await dependencies.store.recordVerifiedPayment({ ownerId: ownerId, intentId, txHash, paymentAmountUsdc, confirmedAt, serviceRevision:current.serviceCash?.revision,cashFeeUsdc })
   if (paid.state !== 'payment_confirmed') return paid
   if (!dependencies.config.canVend) {
     const review = await dependencies.store.markNeedsReview(ownerId, intentId, 'Provider vending was disabled after on-chain payment confirmation.')
@@ -542,6 +554,26 @@ export function createPocketBillsPayHandler(dependencies: BillsDependencies) {
       const intentId = cleanText(req.body?.intent_id, 100)
       if (!intentId) return respond.fail(new PocketBillsStoreError('BILLS_MISSING_INTENT', 'Bill payment ID is required.'), 'intentId')
 
+      if (action === 'cash-prepare' || action === 'cash-confirm') {
+        if (!dependencies.config.canVend || !dependencies.config.refundsReady || dependencies.config.environment!=='live')
+          return respond.fail(new PocketBillsStoreError('BILLS_DISABLED','Payment unavailable.',503))
+        const owner=identity.userId
+        const read=async()=>({kind:'bill' as const,item:await dependencies.store.getOwnedIntent(owner,intentId)})
+        const {servicePayment}=await import('./gateway-service-payment.js')
+        const {readCircleTreasuryConfig,createCircleDeveloperTreasuryClient}=await import('../circle-developer-treasury.js')
+        const config=readCircleTreasuryConfig()
+        if(config.treasuryAddress.toLowerCase()!==dependencies.config.treasuryAddress.toLowerCase())throw Error('Invalid treasury')
+        const result=await servicePayment(owner,req.body,config.treasuryAddress,read,async cash=>{
+          await Promise.all([createCircleDeveloperTreasuryClient({config}).verifyConfiguredWallet(),assertProviderReserve(dependencies,(await read()).item.amountNgn)])
+          await dependencies.store.markAwaitingPayment(owner,intentId,cash)
+        })
+        return respond.success({review:result})
+      }
+      if (action === 'cash-review' && process.env.POCKET_SERVICE_CASH_REVIEW === 'true' && dependencies.config.canVend) {
+        const current = await dependencies.store.getOwnedIntent(identity.userId, intentId)
+        const {reviewServiceCash} = await import('./gateway-services.js')
+        return respond.success({ review: await reviewServiceCash(identity.userId, {kind:'bill',item:current}, dependencies.config.treasuryAddress) })
+      }
       if (action === 'prepare') {
         if (!dependencies.config.canVend) return respond.fail(new PocketBillsStoreError('BILLS_DISABLED', 'Bill payments are not enabled on this server.', 503))
         const current = await dependencies.store.getOwnedIntent(identity.userId, intentId)
@@ -557,6 +589,8 @@ export function createPocketBillsPayHandler(dependencies: BillsDependencies) {
 
       if (action === 'status') {
         let intent = await dependencies.store.getOwnedIntent(identity.userId, intentId)
+        if(intent.serviceCash&&['awaiting_payment','payment_confirmed'].includes(intent.state))
+          intent=await confirmPocketBillPayment(dependencies,identity.userId,intentId,'')
         let refreshed = false
         let refreshError = ''
         const refresh = req.body?.refresh !== false
@@ -710,7 +744,9 @@ export async function readPocketBillsLimitUsage(ownerId: string) {
 export async function reconcilePocketBillExecutionByResource(intentId: string) {
   const dependencies = getDefaultHandlers().dependencies
   let intent = await dependencies.store.getIntentById(intentId)
-  if (!intent.txHash && intent.submittedTxHash) {
+  if (intent.serviceCash&&['awaiting_payment','payment_confirmed'].includes(intent.state)) {
+    intent=await confirmPocketBillPayment(dependencies,intent.ownerId,intent.id,'')
+  } else if (!intent.txHash && intent.submittedTxHash) {
     intent = await confirmPocketBillPayment(dependencies, intent.ownerId, intent.id, intent.submittedTxHash)
   }
   if (intent.refundCircleTransactionId && ['refunding', 'refund_submitted'].includes(intent.state)) {

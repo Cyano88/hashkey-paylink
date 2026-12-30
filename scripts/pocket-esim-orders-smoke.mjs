@@ -16,10 +16,11 @@ const storage={ready:()=>true,read:async()=>structuredClone(stored),mutate:async
 const payer='0x1111111111111111111111111111111111111111',treasury='0x2222222222222222222222222222222222222222'
 const supplier={order:async x=>{orders++;assert.equal(x.transactionId.startsWith('esim_'),true);if(timeout)throw Error('timeout');return 'order-1'},profiles:async()=>[{iccid:'12345',activationCode:'LPA:1$example.invalid$secret-install-code',status:'NEW',totalVolume:1000,usedVolume:0,expiresAt:''}]}
 const catalog={price:async(p,days)=>({...priced,public:{...priced.public,days},daily:false,packageCode:p}),balance:async()=>balance}
-const service=createEsimOrderService({catalog,supplier,storage,treasury,encryptionKey:'ab'.repeat(32),purchaseEnabled:()=>enabled,readPayer:async()=>payer,now:()=>time,uuid:()=>String(++ids),verifyTransfer:async input=>{verifications++;assert.equal(input.exactAmount,true);assert.equal(input.token,'USDT');assert.equal(input.minAmount,'5.0125');assert.equal(input.payer,payer);assert.equal(input.recipient,treasury);if(verifyFailure)throw Error('not verified');return {ok:true,amountUnits:'5012500',amount:'5.0125',confirmedAt:new Date(time).toISOString()}}})
-const input={ownerId:'owner',requestKey:'unique-request-key-01',packageCode:'NG_1',days:7,asset:'USDT'}
+const service=createEsimOrderService({catalog,supplier,storage,treasury,encryptionKey:'ab'.repeat(32),purchaseEnabled:()=>enabled,readPayer:async()=>payer,now:()=>time,uuid:()=>String(++ids),verifyTransfer:async input=>{verifications++;assert.equal(input.exactAmount,true);assert.equal(input.token,'USDC');assert.equal(input.minAmount,'5.0125');assert.equal(input.payer,payer);assert.equal(input.recipient,treasury);if(verifyFailure)throw Error('not verified');return {ok:true,amountUnits:'5012500',amount:'5.0125',confirmedAt:new Date(time).toISOString()}}})
+const input={ownerId:'owner',requestKey:'unique-request-key-01',packageCode:'NG_1',days:7,asset:'USDC'}
 const [a,b]=await Promise.all([service.quote(input),service.quote(input)]);assert.equal(a.id,b.id);assert.equal(orders,0)
-await assert.rejects(service.quote({...input,asset:'USDC'}),/IDEMPOTENCY/)
+await assert.rejects(service.quote({...input,asset:'USDT'}),/INVALID_REQUEST/)
+await assert.rejects(service.quote({...input,days:6}),/IDEMPOTENCY/)
 await assert.rejects(service.get('stranger',a.id),/NOT_FOUND/)
 assert.equal(JSON.stringify(publicEsimIntent(a)).includes('supplier'),false)
 assert.equal(JSON.stringify(publicEsimIntent(a)).includes(payer),false)

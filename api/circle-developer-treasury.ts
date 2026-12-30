@@ -371,6 +371,21 @@ export function createCircleDeveloperTreasuryClient(options: {
     return { id }
   }
 
+  async function createServiceRefund(input:{idempotencyKey:string;refId:string;depositor:string;amount:string}) {
+    if(!UUID_V4_PATTERN.test(input.idempotencyKey)||!/^cash-refund:(bill|esim):[a-zA-Z0-9_-]{1,70}$/.test(input.refId)||
+      input.depositor.toLowerCase()===config.treasuryAddress.toLowerCase())throw Error('Invalid refund')
+    const wallet=await verifyConfiguredWallet()
+    if(wallet.accountType!=='SCA'||wallet.blockchain!=='BASE')throw Error('Invalid refund treasury')
+    const {refundBatch}=await import('./pocket/gateway-service-refund.js')
+    const body=await request('/v1/w3s/developer/transactions/contractExecution',{method:'POST',body:JSON.stringify({
+      walletId:wallet.id,contractAddress:wallet.address,callData:refundBatch(input.depositor,input.amount),
+      entitySecretCiphertext:await freshEntitySecretCiphertext(),idempotencyKey:input.idempotencyKey,refId:input.refId,feeLevel:'MEDIUM'
+    })})
+    const id=clean(body?.data?.id)
+    if(!UUID_PATTERN.test(id))throw Error('Invalid refund response')
+    return {id}
+  }
+
   async function getTransaction(transactionId: string) {
     if (!UUID_PATTERN.test(transactionId)) {
       throw new CircleTreasuryError('CIRCLE_TRANSACTION_ID_INVALID', 'Circle transaction ID is invalid.', 400)
@@ -420,6 +435,7 @@ export function createCircleDeveloperTreasuryClient(options: {
     getWallet,
     verifyConfiguredWallet,
     createUsdcTransfer,
+    createServiceRefund,
     getTransaction,
   }
 }

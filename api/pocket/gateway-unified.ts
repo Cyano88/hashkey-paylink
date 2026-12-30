@@ -207,6 +207,15 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
 }
 
 
+// Read-only. Always price delivery to the configured service treasury on Base.
+export async function serviceEstimate(sources:Source[],funding:'gateway-bill'|'gateway-esim',total:string,recipient:string,request:typeof fetch=fetch){
+ check(isAddress(recipient)&&recipient!==zeroAddress&&!sources.some(s=>s.domain!==5&&s.depositor.toLowerCase()===recipient.toLowerCase()))
+ const result=await plan({sources,total,funding},{request},recipient)
+ if(result.state!=='estimate')return result
+ const {estimatedFee,maxDebit,credit}=result
+ return {state:result.state,estimatedFee,maxDebit,credit}
+}
+
 export async function unifiedEstimate(...args:Parameters<typeof prepareUnified>){
  const result=await prepareUnified(...args)
  if(result.state!=='estimate')return result

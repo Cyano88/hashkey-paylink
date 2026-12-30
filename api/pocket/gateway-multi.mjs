@@ -32,9 +32,10 @@ function verifySol(intent,signature){
 }
 
 export function multiAuthorization({pilotOwner,secret,readPayment,
- recordBankFee,bankPayment=false,sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
+ recordBankFee,servicePayment=false,bankPayment=false,sendOnly=true,sourceDomain=6,readLink,readWallet,clients,authorize,journal,request,now=Date.now}){
  check((sourceDomain===6||sourceDomain===26)&&sendOnly===true&&typeof pilotOwner==='string'&&pilotOwner&&Buffer.isBuffer(secret)&&secret.length>=32&&typeof request==='function')
- const mac=body=>createHmac('sha256',secret).update((bankPayment?'pocket-bank-direct-v1.':sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
+ check(!servicePayment||!bankPayment)
+ const mac=body=>createHmac('sha256',secret).update((servicePayment?'pocket-service-v1.':bankPayment?'pocket-bank-direct-v1.':sendOnly?'pocket-base-send-v1.':'pocket-gateway-multi-v1.')+body).digest()
  async function context(owner,payment,review=false,expected){
   check(owner===pilotOwner&&typeof payment==='string'&&payment)
   const links={}
@@ -50,7 +51,9 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    return link
   })])
   check(base&&quote.owner===owner&&quote.payment===payment&&quote.state==='review'&&quote.payer===base.depositor&&
-   (bankPayment?quote.kind==='bank'&&payment.startsWith('bank-direct:'):sendOnly?quote.kind==='send'&&payment.startsWith('cash-send:'):['bank','bill'].includes(quote.kind))&&typeof quote.revision==='string'&&quote.revision&&
+   (servicePayment?['bill','esim'].includes(quote.kind)&&payment.startsWith('service:'+quote.kind+':')&&
+      quote.destinationDomain===6&&!quote.receiver&&!quote.ownWallet&&!quote.withdrawMax:
+    bankPayment?quote.kind==='bank'&&payment.startsWith('bank-direct:'):sendOnly?quote.kind==='send'&&payment.startsWith('cash-send:'):['bank','bill'].includes(quote.kind))&&typeof quote.revision==='string'&&quote.revision&&
    Number.isSafeInteger(quote.expiresAt)&&quote.expiresAt>now())
   const sources=all.filter(s=>s.domain===6||s.domain===sourceDomain)
   const selected=sources.find(s=>s.domain===sourceDomain)
@@ -122,7 +125,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    stage='network'
    const destinationClient=clients[chains[to]]
    const withdrawal=timedWithdrawal
-   const parallelDestination=bankPayment||(withdrawal&&to!==5)
+   const parallelDestination=bankPayment||servicePayment||(withdrawal&&to!==5)
    let cursor=null
    if(bankPayment){
     check(to===6&&batch.length===1)
@@ -168,7 +171,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
      height=await client.getBlockHeight('confirmed')
      check(Number.isSafeInteger(height))
     }else{
-     check(await checkGatewaySignature({owner,link,wallet,digest:signing(intent).digest,signature},client,chain,bankPayment||withdrawal))
+     check(await checkGatewaySignature({owner,link,wallet,digest:signing(intent).digest,signature},client,chain,bankPayment||servicePayment||withdrawal))
      height=await client.getBlockNumber({cacheTime:0})
      check(typeof height==='bigint')
     }
@@ -184,6 +187,11 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    if(withdrawal)check(final.ownWallet===true)
    check(final.owner===owner&&final.payment===payment&&final.state==='review'&&final.revision===binding.revision&&
     final.total===binding.total&&final.kind===binding.kind&&final.expiresAt===binding.expires&&(sendOnly?final.payer===binding.payer&&final.recipient===binding.recipient&&final.recipient===(to===5?intents[0].spec.destinationRecipient:address(intents[0].spec.destinationRecipient)):final.payer===address(intents[0].spec.destinationRecipient)))
+   if(servicePayment){
+    check(proofs.length===1&&to===6)
+    proofs[0].serviceRevision=binding.revision
+    proofs[0].serviceMaxDebit=String(BigInt(binding.total)+BigInt(intents[0].maxFee))
+   }
    if(!bankPayment&&sendOnly&&final.receiver&&proofs.length===1){
     const intent=intents[0]
     proofs[0].sendReceipt={...(final.ownWallet===true?{ownWallet:true}:{externalSend:true}),recipient:final.receiver,credit:final.total,
@@ -200,7 +208,7 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    }
   },submit:async()=>{
    const beforeDeadline=now()<expiresAt
-   if(!beforeDeadline&&payment.startsWith('cash-send:'))return expiredBeforeDispatch
+   if(!beforeDeadline&&(servicePayment||payment.startsWith('cash-send:')))return expiredBeforeDispatch
    check(beforeDeadline)
    mark('journal')
    const response=await request('https://gateway-api.circle.com/v1/transfer?enableForwarder=true',{

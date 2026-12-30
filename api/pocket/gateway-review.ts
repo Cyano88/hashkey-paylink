@@ -28,6 +28,9 @@ export async function drainGatewayRecovery(){
   ])
   if(key.status!=='fulfilled'||chain.status!=='fulfilled'||chain.value!==8453||sends.status!=='fulfilled'||deposits.status!=='fulfilled')throw Error()
   lastRun=Date.now()
+  if(process.env.POCKET_SERVICE_CASH_OWNER_SHA256||process.env.POCKET_SERVICE_CASH_RECOVERY==='true'||sends.value.funded){
+   void import('./gateway-service-payment.js').then(m=>m.recoverServiceBills()).catch(()=>console.warn('[gateway] bill recovery deferred'))
+  }
   if(sends.value.deferred||sends.value.overdue)console.warn('[gateway] checking transfers',sends.value)
  }catch{console.warn('[gateway] recovery check deferred')}
  finally{running=false}

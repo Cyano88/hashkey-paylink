@@ -134,6 +134,16 @@ async function processPocketBillsRefund(dependencies: RefundDependencies, intent
     }
   }
 
+  if(intent.serviceCash){
+    const {serviceRefund}=await import('./gateway-service-refund.js')
+    const result=await serviceRefund({kind:'bill',item:intent},dependencies.circle,async circleTransactionId=>{
+      await dependencies.store.recordCircleRefundSubmission({intentId,circleTransactionId})
+    })
+    intent=await dependencies.store.recordCircleRefundStatus({intentId,circleState:result.state,refundTxHash:result.txHash||undefined})
+    if(result.confirmed)intent=await dependencies.store.markRefunded(intent.ownerId,intent.id)
+    else if(TERMINAL_FAILURES.has(result.state))intent=await dependencies.store.markNeedsReview(intent.ownerId,intent.id,'Refund requires review.')
+    return {status:result.confirmed?200:202,state:intent.state,intent:publicPocketBillsIntent(intent)}
+  }
   const refId = `pocket-bills-refund:${intent.id}`
   const refundAmount = intent.paymentAmountUsdc || intent.amountUsdc
   if (!intent.refundCircleTransactionId) {

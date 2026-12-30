@@ -30,6 +30,10 @@ export function createEsimRefundAdapter(config: ReturnType<typeof esimTreasuryCo
   return async (item: EsimIntent) => {
     if (item.network !== 'base' || item.treasury.toLowerCase() !== config.treasuryAddress.toLowerCase() || !item.refundKey) throw Error('ESIM_REFUND_UNAVAILABLE')
     await circle.verifyConfiguredWallet()
+    if(item.serviceCash){
+      const {serviceRefund}=await import('./gateway-service-refund.js')
+      return serviceRefund({kind:'esim',item},circle)
+    }
     const transactionId = item.refundTransactionId || (await circle.createUsdcTransfer({ idempotencyKey: item.refundKey, destinationAddress: item.payer, amount: item.price.total, refId: item.id, tokenAddress: BASE_STABLECOINS[item.asset].address })).id
     const transaction = await circle.getTransaction(transactionId)
     if (transaction.walletId && transaction.walletId !== config.walletId) throw Error('ESIM_REFUND_MISMATCH')
@@ -82,6 +86,19 @@ export async function pocketEsimOrdersHandler(req: Request, res: Response) {
     if (typeof body.id !== 'string' || !/^esim_[a-zA-Z0-9-]{1,64}$/.test(body.id)) return res.status(400).json({ error: 'Choose an eSIM order.' })
     let item = await service.get(owner, body.id)
     if (body.action === 'topup-options') return res.json({ destinations: await service.topUpOptions(owner, item.id) })
+    if ((body.action==='cash-prepare'||body.action==='cash-confirm')&&req.method==='POST'&&esimPurchaseConfigured()){
+      const {servicePayment}=await import('./gateway-service-payment.js')
+      const review=await servicePayment(owner,body,esimTreasuryConfig().treasuryAddress,
+        async()=>({kind:'esim',item:await service.get(owner,item.id)}),async cash=>{
+          await circle.verifyConfiguredWallet()
+          await service.prepare(owner,item.id,cash)
+        })
+      return res.json({review})
+    }
+    if (body.action === 'cash-review' && req.method === 'POST' && process.env.POCKET_SERVICE_CASH_REVIEW === 'true' && esimPurchaseConfigured()) {
+      const {reviewServiceCash} = await import('./gateway-services.js')
+      return res.json({ review: await reviewServiceCash(owner, {kind:'esim',item}, esimTreasuryConfig(process.env).treasuryAddress) })
+    }
     if (body.action === 'fees') {
       const link = await readCircleLink(circleLinkKey(owner, 'base'))
       if (!link || link.circleWalletAddress.toLowerCase() !== item.payer.toLowerCase()) throw Error('ESIM_WALLET_UNAVAILABLE')
@@ -97,6 +114,9 @@ export async function pocketEsimOrdersHandler(req: Request, res: Response) {
     else if (body.action === 'installation') return res.json({ installation: await service.installation(owner, body.id) })
     else if (body.action === 'refund') item = await service.refund(owner, body.id)
     else if (body.action !== 'status' && body.action !== 'confirm') return res.status(400).json({ error: 'Unsupported eSIM action.' })
+    if (item.serviceCash && item.state==='awaiting_payment') {
+      item=await service.reconcileCash(owner,item.id)
+    }
     if (body.txHash && item.state === 'awaiting_payment') item = await service.track(owner, item.id, { txHash: body.txHash })
     if (!item.txHash && item.challengeId && typeof body.circleUserToken === 'string') {
       const link = await readCircleLink(circleLinkKey(owner, 'base'))
@@ -122,7 +142,9 @@ export async function drainPocketEsimOrders() {
     const { service } = current()
     for (let item of await service.pending()) {
       try {
-        if (item.state === 'awaiting_payment' && item.txHash) item = await service.confirm(item.ownerId, item.id, item.txHash)
+        if(item.serviceCash&&item.state==='awaiting_payment'){
+          item=await service.reconcileCash(item.ownerId,item.id)
+        }else if (item.state === 'awaiting_payment' && item.txHash) item = await service.confirm(item.ownerId, item.id, item.txHash)
         item = await service.reconcile(item.ownerId, item.id)
         if (['refund_eligible', 'refunding'].includes(item.state)) await service.refund(item.ownerId, item.id)
       } catch { /* Preserve unresolved records for the next reconciliation pass. */ }

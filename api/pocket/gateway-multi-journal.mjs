@@ -5,13 +5,18 @@ import {deliveryBatch} from './gateway-delivery.mjs'
 
 // Only a matching, single-intent Circle response can price a cash transfer receipt.
 export function withdrawalFee(proof,fees){
- const r=proof?.sendReceipt,part=fees?.perIntent?.[0]
- if(!(r?.ownWallet===true||r?.externalSend===true)||r.credit!==proof.units||fees?.token!=='USDC'||!Array.isArray(fees.perIntent)||fees.perIntent.length!==1||
+ const r=proof?.sendReceipt
+ if(!(r?.ownWallet===true||r?.externalSend===true)||r.credit!==proof.units)return
+ return singleIntentFee(proof,fees,r.maxDebit)
+}
+function singleIntentFee(proof,fees,maxDebit){
+ const part=fees?.perIntent?.[0]
+ if(fees?.token!=='USDC'||!Array.isArray(fees.perIntent)||fees.perIntent.length!==1||
     part?.domain!==proof.domain||typeof part?.transferSpecHash!=='string'||part.transferSpecHash.toLowerCase()!==proof.hash||
     typeof fees.total!=='string'||!/^\d{1,18}(?:\.\d{1,6})?$/.test(fees.total))return
  const [whole,fraction='']=fees.total.split('.')
  const units=BigInt(whole+fraction.padEnd(6,'0'))
- if(BigInt(r.credit)+units<=BigInt(r.maxDebit))return String(units)
+ if(BigInt(proof.units)+units<=BigInt(maxDebit))return String(units)
 }
 
 // Auto-commit pool only. Never store signatures, PIN tokens or replayable requests.
@@ -79,9 +84,10 @@ export function multiJournal(query,notify){
    VALUES ($1,$2,$3,$2,$4,$5,$6,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING claim`,
    [payment,owner,claim,key(6),key(26),key(5)])
   if(!inserted.length)return await lookup(owner,payment)??{state:'busy'}
-  let cashProof
+  let cashProof,serviceProof
   try{
    const {proofs,total,expiresAt}=await review()
+   if(payment.startsWith('service:')&&proofs.length===1&&proofs[0].serviceRevision)serviceProof=proofs[0]
    if(payment.startsWith('cash-send:')&&proofs.length===1&&proofs[0].sendReceipt)cashProof=proofs[0]
    const marked=await sql(`UPDATE pocket_gateway_multi_v1 SET dispatched=now(),due=now(),expires=NULL,proofs=$2,total=$3
     WHERE claim=$1 AND dispatched IS NULL AND expires>now() AND to_timestamp($4::double precision/1000)>clock_timestamp() RETURNING claim`,
@@ -97,12 +103,16 @@ export function multiJournal(query,notify){
   // Even an interrupted or ambiguous dispatch must never be automatically replayed.
   let fees
   try{fees=await submit()}catch{return {state:'checking',needsReview:true}}
-  if(fees===expiredBeforeDispatch&&payment.startsWith('cash-send:')){
+  if(fees===expiredBeforeDispatch&&(payment.startsWith('cash-send:')||payment.startsWith('service:'))){
    // Only this claim's submitter knows the HTTP call was never made.
    const removed=await sql('DELETE FROM pocket_gateway_multi_v1 WHERE claim=$1 AND active_owner=$2 AND payment=$3 AND transactions IS NULL RETURNING claim',[claim,owner,payment])
    if(removed.length===1)throw Object.assign(new Error('Cash send not submitted'),{unsubmittedPayment:payment,reason:'review'})
    return {state:'checking',needsReview:true}
   }
+  if(serviceProof)try{
+   const fee=singleIntentFee(serviceProof,fees,serviceProof.serviceMaxDebit)
+   if(fee!==undefined)await sql("UPDATE pocket_gateway_multi_v1 SET proofs=jsonb_set(proofs,'{0,serviceFee}',to_jsonb($2::text)) WHERE claim=$1 AND dispatched IS NOT NULL AND proofs->0->>'hash'=$3",[claim,fee,serviceProof.hash])
+  }catch{console.warn('[gateway] service fee unavailable')}
   if(cashProof)try{
    const fee=withdrawalFee(cashProof,fees)
    if(fee!==undefined)await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=jsonb_set(proofs,'{0,sendReceipt,actualFee}',to_jsonb($2::text))
@@ -159,7 +169,8 @@ export function multiJournal(query,notify){
     }
     const proofs=job.proofs.map(p=>({...p,cursor:result.cursors[p.hash]??p.cursor}))
     const [scheduled]=await sql(`UPDATE pocket_gateway_multi_v1 SET proofs=CASE WHEN proofs->0->'sendReceipt' ? 'actualFee'
-     THEN jsonb_set($3::jsonb,'{0,sendReceipt}',proofs->0->'sendReceipt') ELSE $3::jsonb END,due=now()+CASE
+     THEN jsonb_set($3::jsonb,'{0,sendReceipt}',proofs->0->'sendReceipt')
+     WHEN proofs->0 ? 'serviceFee' THEN jsonb_set($3::jsonb,'{0,serviceFee}',proofs->0->'serviceFee') ELSE $3::jsonb END,due=now()+CASE
      WHEN payment LIKE 'cash-send:%' AND attempts<4 AND dispatched>now()-interval '45 seconds'
      THEN CASE WHEN $4::boolean THEN
        CASE attempts WHEN 1 THEN interval '2 seconds'
