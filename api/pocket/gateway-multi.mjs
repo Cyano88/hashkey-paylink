@@ -80,7 +80,14 @@ export function multiAuthorization({pilotOwner,secret,readPayment,
    to===5?null:clients[chains[to]].getChainId(),
    to===5?null:clients[chains[to]].getBlockNumber({cacheTime:0})
   ]):null])
-  if(sendOnly&&estimate.state!=='estimate')throw Error('cash-'+estimate.state)
+  if(sendOnly&&estimate.state!=='estimate'){
+   const error=Error('cash-'+estimate.state)
+   if(servicePayment&&review&&estimate.state==='insufficient'&&estimate.shortfall){
+    // Display values only. No signing data or dispatch token for an unfunded payment.
+    error.shortfall={...estimate.shortfall,credit:binding.total,payment,expiresAt:Math.min(binding.expires,now()+60000)}
+   }
+   throw error
+  }
   check(estimate.state==='estimate')
   return {links,estimate,ownWallet:quote.ownWallet===true,binding,preflight}
  }

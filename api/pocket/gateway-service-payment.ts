@@ -78,17 +78,22 @@ export async function servicePayment(owner:string,b:Record<string,unknown>,treas
  if(b.action==='cash-prepare'&&b.domain===undefined){
   const {linkedSources}=await import('./gateway-unified.js')
   const {sources}=await linkedSources(owner)
+  let display:unknown
+  function insufficient(error:unknown){
+   if(!(error instanceof Error)||error.message!=='cash-insufficient')throw error
+   if('shortfall' in error)display=error.shortfall
+  }
   for(const domain of [26,6]){
    if((domain===26&&!arcEnabled)||!sources.some(s=>s.domain===domain))continue
    try{return await servicePayment(owner,{...b,domain},treasury,read,reserve)}
-   catch(error){if(!(error instanceof Error)||error.message!=='cash-insufficient')throw error}
+   catch(error){insufficient(error)}
   }
   if(b.allowSplit===true&&arcEnabled&&[26,6].every(d=>sources.some(s=>s.domain===d))&&
      sources.find(s=>s.domain===6)?.depositor===sources.find(s=>s.domain===26)?.depositor){
    try{return await servicePayment(owner,{...b,domain:26,split:true},treasury,read,reserve)}
-   catch(error){if(!(error instanceof Error)||error.message!=='cash-insufficient')throw error}
+   catch(error){insufficient(error)}
   }
-  return {state:'insufficient'}
+  return {state:'insufficient',display}
  }
  const split=b.split===true
  const domain=b.domain

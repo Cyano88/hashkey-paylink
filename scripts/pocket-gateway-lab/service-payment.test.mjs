@@ -28,7 +28,7 @@ test('service dispatch is bound to the quote, authorized once and recovered from
  for(const [domain,kind,split] of [[6,'bill'],[26,'esim'],[26,'bill'],[26,'bill',true],[26,'esim',true]]){
   const arcAddress=split?payer:arc
   const realSplit=split&&kind==='esim'
-  let rejectBase=false
+  let rejectBase=false,expensive=false
   const price=realSplit?'0.942350':'2'
   const item={id:kind+domain+(split?"split":""),ownerId:'u',payerWallet:payer,treasuryAddress:treasury,amountUsdc:price,quoteExpiresAt:Date.now()+120000,
     price:{total:price},expiresAt:Date.now()+120000,payer,treasury}
@@ -48,8 +48,8 @@ test('service dispatch is bound to the quote, authorized once and recovered from
    request:async(url,o)=>{
     const b=JSON.parse(o.body)
     if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:realSplit?(s.domain===26?'0.946504':'0.068539'):split?'1.1':'5'}))})
-    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:realSplit?'0.068368':'0.001',perIntent:b.map(x=>({domain:x.spec.sourceDomain,transferSpecHash:transferHash(x.spec)}))},
-      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:realSplit?(spec.sourceDomain===26?'58368':'11000'):'1000'}}))})
+    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:expensive?'0.081781':realSplit?'0.068368':'0.001',perIntent:b.map(x=>({domain:x.spec.sourceDomain,transferSpecHash:transferHash(x.spec)}))},
+      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:realSplit?(spec.sourceDomain===26?(expensive?'71781':'58368'):'11000'):'1000'}}))})
     posts++
     if(split){
      assert.equal(b.length,1)
@@ -59,6 +59,17 @@ test('service dispatch is bound to the quote, authorized once and recovered from
     assert.equal(b[0].burnIntent.spec.destinationRecipient,padHex(treasury))
     throw Error('lost response')
    }})
+  if(realSplit){
+   expensive=true
+   await assert.rejects(auth.prepare('u',order.payment),error=>{
+    assert.equal(error.message,'cash-insufficient')
+    assert.deepEqual(error.shortfall,{payment:order.payment,expiresAt:error.shortfall.expiresAt,estimatedFee:'81781',maxDebit:'1025131',credit:'942350'})
+    return true
+   })
+   assert.equal(posts,0)
+   assert.equal(authorized,0)
+   expensive=false
+  }
   const review=await auth.prepare('u',order.payment)
   digest=split?review.set.digest:review.legs[0].digest
   const confirm=()=>auth.confirm('u',order.payment,review.token,[{domain,signature:'0xab'}])

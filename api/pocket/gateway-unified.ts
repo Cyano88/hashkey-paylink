@@ -166,6 +166,7 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
   .filter(g=>(!splitOnly||g.length===2)&&g.reduce((sum,r)=>sum+r.cash,0n)>=target&&target>=BigInt(g.length))
   // Prefer EVM-only groups before adding a Solana leg, then fewer signatures.
   .sort((a,b)=>Number(a.some(r=>r.domain===5))-Number(b.some(r=>r.domain===5))||a.length-b.length)
+ let shortfall:{estimatedFee:string;maxDebit:string}|undefined
  let calls=0,overCap=false
  for(const group of groups){
   // Leave the largest balance room for the forwarding fee.
@@ -200,10 +201,11 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
     return {state:'estimate',intents,funding,total,credit:total,estimatedFee:String(cost),maxDebit:String(target+reviewed),
      sources:group.map((r,i)=>({domain:r.domain,credit:String(values[i]),maxFee:String(fees[i])}))} as const
    }
+   if(funding==='gateway-send')shortfall={estimatedFee:String(cost),maxDebit:String(target+maximum)}
    reserves=fees
   }
  }
- return {state:overCap?'cap':'insufficient'} as const
+ return {state:overCap?'cap':'insufficient',...(!overCap&&shortfall?{shortfall}:{})} as const
 }
 
 
