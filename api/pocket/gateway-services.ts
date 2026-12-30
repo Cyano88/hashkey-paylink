@@ -12,7 +12,7 @@ function units(s:string){
  return parseUnits(s,6)
 }
 
-export type ServiceReservation={revision:string; authorizedAt:number; domain:6|26}
+export type ServiceReservation={revision:string; authorizedAt:number; domain:6|26; split?:true}
 export function serviceTerms(owner:string,service:Service,treasury:string,now=Date.now()){
 // The caller supplies an authenticated owner's stored order and server configuration.
 // Quoting does not reserve money, authorize a transfer or trigger fulfilment.

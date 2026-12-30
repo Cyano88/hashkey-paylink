@@ -1,7 +1,7 @@
 import {expiredBeforeDispatch} from './gateway-dispatch.mjs'
 import {createHash,randomUUID} from 'node:crypto'
 import {scanSolana,solanaDelivery} from './gateway-solana-delivery.mjs'
-import {deliveryBatch,serviceTransfer} from './gateway-delivery.mjs'
+import {deliveryBatch,serviceBatch} from './gateway-delivery.mjs'
 
 // Only the existing authenticated Bills pilot may vend before finality by default.
 export function earlyServiceReceipt(owner,payment){
@@ -25,6 +25,13 @@ function singleIntentFee(proof,fees,maxDebit){
  const [whole,fraction='']=fees.total.split('.')
  const units=BigInt(whole+fraction.padEnd(6,'0'))
  if(BigInt(proof.units)+units<=BigInt(maxDebit))return String(units)
+}
+
+function serviceBatchFee(proofs,fees){
+ if(!Array.isArray(fees?.perIntent)||fees.perIntent.length!==proofs.length||
+  !proofs.every((p,i)=>fees.perIntent[i]?.domain===p.domain&&fees.perIntent[i]?.transferSpecHash?.toLowerCase()===p.hash))return
+ const units=String(proofs.reduce((sum,p)=>sum+BigInt(p.units),0n))
+ return singleIntentFee({...proofs[0],units},{...fees,perIntent:[fees.perIntent[0]]},proofs[0].serviceMaxDebit)
 }
 
 // Auto-commit pool only. Never store signatures, PIN tokens or replayable requests.
@@ -95,7 +102,7 @@ export function multiJournal(query,notify){
   let cashProof,serviceProof
   try{
    const {proofs,total,expiresAt}=await review()
-   if(payment.startsWith('service:')&&proofs.length===1&&proofs[0].serviceRevision)serviceProof=proofs[0]
+   if(payment.startsWith('service:')&&serviceBatch(proofs))serviceProof=proofs
    if(payment.startsWith('cash-send:')&&proofs.length===1&&proofs[0].sendReceipt)cashProof=proofs[0]
    const marked=await sql(`UPDATE pocket_gateway_multi_v1 SET dispatched=now(),due=now(),expires=NULL,proofs=$2,total=$3
     WHERE claim=$1 AND dispatched IS NULL AND expires>now() AND to_timestamp($4::double precision/1000)>clock_timestamp() RETURNING claim`,
@@ -118,8 +125,8 @@ export function multiJournal(query,notify){
    return {state:'checking',needsReview:true}
   }
   if(serviceProof)try{
-   const fee=singleIntentFee(serviceProof,fees,serviceProof.serviceMaxDebit)
-   if(fee!==undefined)await sql("UPDATE pocket_gateway_multi_v1 SET proofs=jsonb_set(proofs,'{0,serviceFee}',to_jsonb($2::text)) WHERE claim=$1 AND dispatched IS NOT NULL AND proofs->0->>'hash'=$3",[claim,fee,serviceProof.hash])
+   const fee=serviceBatchFee(serviceProof,fees)
+   if(fee!==undefined)await sql("UPDATE pocket_gateway_multi_v1 SET proofs=jsonb_set(proofs,'{0,serviceFee}',to_jsonb($2::text)) WHERE claim=$1 AND dispatched IS NOT NULL AND proofs->0->>'hash'=$3",[claim,fee,serviceProof[0].hash])
   }catch{console.warn('[gateway] service fee unavailable')}
   if(cashProof)try{
    const fee=withdrawalFee(cashProof,fees)
@@ -147,7 +154,7 @@ export function multiJournal(query,notify){
     const network=job.proofs[0]?.destinationDomain
     const receipt=job.proofs[0]?.sendReceipt
     const cash=job.payment.startsWith('cash-send:')&&job.proofs.length===1&&(receipt?.ownWallet===true||receipt?.externalSend===true)
-    const service=earlyServiceReceipt(job.owner,job.payment)&&job.proofs.length===1&&serviceTransfer(job.proofs[0])
+    const service=earlyServiceReceipt(job.owner,job.payment)&&serviceBatch(job.proofs)
     const early=(cash||service)&&!job.transactions&&!job.overdue
     const scan=network===5?(rows,total)=>scanSolana(rows,total,solana,early):network===26?scanArc:scanBase
     if(!scan)throw Error('Missing destination client')

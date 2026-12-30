@@ -59,11 +59,12 @@ export function deliveryBatch(client){
  }
  return (rows,total,observed,early=false)=>scanUnifiedDelivery(rows,total,base,observed,early)
 }
-// Only server-generated, single Base service proofs can use the fast receipt path.
+export const serviceBatch=rows=>[1,2].includes(rows?.length)&&rows.every(r=>serviceTransfer(r)&&r.serviceRevision===rows[0].serviceRevision)
+
 export const serviceTransfer=row=>/^[0-9a-f]{64}$/.test(row?.serviceRevision??'')&&
   !row.bankRevision&&!row.sendReceipt&&(row.destinationDomain??6)===6&&[6,26].includes(row.domain)
 const cashTransfer=row=>row.sendReceipt?.ownWallet===true||row.sendReceipt?.externalSend===true
-async function scanAt(row,base,blockTag,knownTx){
+async function scanAt(row,base,blockTag,knownTx,mintCount=1){
   let height,earlyReceipt
   if(blockTag==='latest'&&knownTx&&row.bankRevision&&base.getBlockNumber){
     const [chain,latest,receipt]=await Promise.all([
@@ -93,7 +94,7 @@ async function scanAt(row,base,blockTag,knownTx){
     const attestations=receipt.logs.filter(l=>matches(l,row))
     check(attestations.length===1&&attestations[0].transactionHash===knownTx&&
       attestations[0].blockHash===receipt.blockHash&&attestations[0].blockNumber===receipt.blockNumber)
-    return verifyReceipt(row,base,receipt)
+    return verifyReceipt(row,base,receipt,undefined,mintCount)
   }
   const toBlock=number<fromBlock+499n?number:fromBlock+499n
   const logs=await base.getLogs({address:row.minter,event,args:{transferSpecHash:row.hash},fromBlock,toBlock})
@@ -109,15 +110,15 @@ async function scanAt(row,base,blockTag,knownTx){
       blockTag==='latest'&&(cashTransfer(row)||serviceTransfer(row))?base.getBlock({blockNumber:log.blockNumber}):undefined])
     check(r.status==='success'&&r.transactionHash===log.transactionHash&&r.blockNumber===log.blockNumber&&
       r.blockHash===log.blockHash&&r.logs.some(l=>matches(l,row)&&l.logIndex===log.logIndex))
-    return verifyReceipt(row,base,r,block)
+    return verifyReceipt(row,base,r,block,mintCount)
   }
 }
-async function verifyReceipt(row,base,r,block){
+async function verifyReceipt(row,base,r,block,mintCount=1){
     if(row.bankRevision||cashTransfer(row)||serviceTransfer(row)){
       const transfer=keccak256(toHex('Transfer(address,address,uint256)'))
       check(r.logs.filter(l=>!l.removed&&same(l.address,row.token)&&l.topics.length===3&&
         l.topics[0]===transfer&&l.topics[1]===padHex('0x00')&&l.topics[2]===padHex(row.recipient)&&
-        l.blockNumber===r.blockNumber&&l.blockHash===r.blockHash&&l.transactionHash===r.transactionHash&&l.data===toHex(BigInt(row.units),{size:32})).length===1)
+        l.blockNumber===r.blockNumber&&l.blockHash===r.blockHash&&l.transactionHash===r.transactionHash&&l.data===toHex(BigInt(row.units),{size:32})).length===mintCount)
     }
     check((block??await base.getBlock({blockNumber:r.blockNumber})).hash===r.blockHash)
     return {tx:r.transactionHash}
@@ -130,7 +131,7 @@ export async function scanUnifiedDelivery(rows,total,base,observed=null,early=fa
   const r=rows?.[0],receipt=r?.sendReceipt
   const cash=rows?.length===1&&!r.bankRevision&&cashTransfer(r)&&
    receipt.recipient===r.recipient&&receipt.credit===total&&receipt.network===(r.destinationDomain===26?'arc':'base')
-  const service=rows?.length===1&&serviceTransfer(r)
+  const service=serviceBatch(rows)
   if(early)check((cash||service)&&!observed)
   check(Array.isArray(rows)&&rows.length>=1&&rows.length<=3&&typeof total==='string'&&/^[1-9]\d{0,17}$/.test(total))
   const seen=new Set(),domains=new Set()
@@ -148,14 +149,14 @@ export async function scanUnifiedDelivery(rows,total,base,observed=null,early=fa
   check(sum===BigInt(total))
   if(observed!==null){
     check(Array.isArray(observed)&&observed.length===1&&typeof observed[0]==='string'&&/^0x[a-f0-9]{64}$/.test(observed[0])&&
-      rows.length===1&&(rows[0].bankRevision||cash||service)&&[6,26].includes(rows[0].domain))
+      (service||rows.length===1&&(rows[0].bankRevision||cash))&&[6,26].includes(rows[0].domain))
   }
   const transactions=[],cursors={}
   for(const row of rows){
-    const result=await scanAt(row,base,early?'latest':'finalized',observed?.[0])
+    const result=await scanAt(row,base,early?'latest':'finalized',observed?.[0],service?rows.filter(p=>p.units===row.units).length:1)
     if(result.tx)transactions.push(result.tx)
     else if(!early&&result.cursor!==undefined)cursors[row.hash]=String(result.cursor)
   }
-  if(transactions.length!==rows.length)return {state:'checking',cursors}
+  if(transactions.length!==rows.length||(service&&new Set(transactions).size!==1))return {state:'checking',cursors}
   return {state:'funded',transactions:[...new Set(transactions)]}
 }

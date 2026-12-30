@@ -25,39 +25,55 @@ test('service dispatch is bound to the quote, authorized once and recovered from
  }})])
  assert.deepEqual(await pendingRefundIds('bills',query),['existing'])
  const journal=multiJournal(query)
- for(const [domain,kind] of [[6,'bill'],[26,'esim'],[26,'bill']]){
-  const item={id:kind+domain,ownerId:'u',payerWallet:payer,treasuryAddress:treasury,amountUsdc:'2',quoteExpiresAt:Date.now()+120000,
-    price:{total:'2'},expiresAt:Date.now()+120000,payer,treasury}
+ for(const [domain,kind,split] of [[6,'bill'],[26,'esim'],[26,'bill'],[26,'bill',true],[26,'esim',true]]){
+  const arcAddress=split?payer:arc
+  const realSplit=split&&kind==='esim'
+  let rejectBase=false
+  const price=realSplit?'0.942350':'2'
+  const item={id:kind+domain+(split?"split":""),ownerId:'u',payerWallet:payer,treasuryAddress:treasury,amountUsdc:price,quoteExpiresAt:Date.now()+120000,
+    price:{total:price},expiresAt:Date.now()+120000,payer,treasury}
   const service={kind,item}
   const order={...serviceDetails(service),owner:'u',state:'review',kind,destinationDomain:6}
   let digest='',pin=false,posts=0,authorized=0
   const client={getChainId:async()=>8453,getBlockNumber:async()=>100n,getCode:async()=>'0x12',
-    readContract:async({args})=>args[0]===digest?'0x1626ba7e':'0xffffffff'}
-  const auth=multiAuthorization({pilotOwner:'u',servicePayment:true,sourceDomain:domain,secret:randomBytes(32),journal,
-   clients:{base:client,arc:{...client,getChainId:async()=>5042}},readPayment:async()=>order,
+    readContract:async({args})=>!rejectBase&&args[0]===digest?'0x1626ba7e':'0xffffffff'}
+  const auth=multiAuthorization({pilotOwner:'u',servicePayment:true,serviceSplit:split,sourceDomain:domain,secret:randomBytes(32),journal,
+   clients:{base:client,arc:{...client,readContract:async({args})=>args[0]===digest?'0x1626ba7e':'0xffffffff',getChainId:async()=>5042}},readPayment:async()=>order,
    readLink:async key=>{
     const chain=key==='u:base'?'base':key==='u:arc-mainnet'?'arc':''
-    return chain?{chain,privyUserId:'u',purpose:'payment',circleWalletId:chain,circleBlockchain:chain.toUpperCase(),circleWalletAddress:chain==='arc'?arc:payer}:null
+    return chain?{chain,privyUserId:'u',purpose:'payment',circleWalletId:chain,circleBlockchain:chain.toUpperCase(),circleWalletAddress:chain==='arc'?arcAddress:payer}:null
    },
-   readWallet:async(_,id)=>({id,address:id==='arc'?arc:payer,blockchain:id.toUpperCase(),custodyType:'ENDUSER',state:'LIVE',accountType:'SCA'}),
-   authorize:async()=>{if(!pin)return false;authorized++;item.serviceCash={domain,revision:order.revision,authorizedAt:Date.now()};return true},
+   readWallet:async(_,id)=>({id,address:id==='arc'?arcAddress:payer,blockchain:id.toUpperCase(),custodyType:'ENDUSER',state:'LIVE',accountType:'SCA'}),
+   authorize:async()=>{if(!pin)return false;authorized++;item.serviceCash={domain,split,revision:order.revision,authorizedAt:Date.now()};return true},
    request:async(url,o)=>{
     const b=JSON.parse(o.body)
-    if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:'5'}))})
-    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:'0.001',perIntent:b.map(x=>({domain,transferSpecHash:transferHash(x.spec)}))},
-      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:'1000'}}))})
+    if(url.endsWith('/balances'))return Response.json({token:'USDC',balances:b.sources.map(s=>({...s,balance:realSplit?(s.domain===26?'0.946504':'0.068539'):split?'1.1':'5'}))})
+    if(url.includes('/estimate?'))return Response.json({fees:{token:'USDC',total:realSplit?'0.068368':'0.001',perIntent:b.map(x=>({domain:x.spec.sourceDomain,transferSpecHash:transferHash(x.spec)}))},
+      body:b.map(({spec})=>({burnIntent:{spec,maxBlockHeight:'130',maxFee:realSplit?(spec.sourceDomain===26?'58368':'11000'):'1000'}}))})
     posts++
+    if(split){
+     assert.equal(b.length,1)
+     assert.equal(b[0].burnIntentSet.intents.length,2)
+     return Response.json({fees:{token:'USDC',total:realSplit?'0.068368':'0.001',perIntent:b[0].burnIntentSet.intents.map(i=>({domain:i.spec.sourceDomain,transferSpecHash:transferHash(i.spec)}))}})
+    }
     assert.equal(b[0].burnIntent.spec.destinationRecipient,padHex(treasury))
     throw Error('lost response')
    }})
   const review=await auth.prepare('u',order.payment)
-  digest=review.legs[0].digest
+  digest=split?review.set.digest:review.legs[0].digest
   const confirm=()=>auth.confirm('u',order.payment,review.token,[{domain,signature:'0xab'}])
   await assert.rejects(confirm)
   pin=true
   order.total='3000000'
   await assert.rejects(confirm)
-  order.total='2000000'
+  order.total=realSplit?'942350':'2000000'
+  if(split){
+   rejectBase=true
+   await assert.rejects(confirm)
+   rejectBase=false
+   assert.equal(authorized,0)
+   if(realSplit)assert.equal(review.maxDebit,'1011718')
+  }
   assert.equal(posts,0)
   await Promise.all([confirm(),confirm()])
   await confirm()
@@ -66,7 +82,8 @@ test('service dispatch is bound to the quote, authorized once and recovered from
   item.state='awaiting_payment'
   assert.equal(await serviceNeverSent(service,query),false)
   assert.equal(await serviceDelivery(service,query),null)
-  const proof=(await query('select proofs from pocket_gateway_multi_v1 where payment=$1',[order.payment])).rows[0].proofs[0]
+  const proofs=(await query('select proofs from pocket_gateway_multi_v1 where payment=$1',[order.payment])).rows[0].proofs
+  const [proof,other]=proofs
   const blockNumber=BigInt(proof.cursor)+4n
   const commonLog={blockNumber,blockHash,transactionHash:hash}
   const att={...commonLog,address:proof.minter,logIndex:1,
@@ -77,7 +94,9 @@ test('service dispatch is bound to the quote, authorized once and recovered from
    topics:encodeEventTopics({abi:parseAbi(['event Transfer(address indexed from,address indexed to,uint256 value)']),eventName:'Transfer',args:{from:'0x'+'0'.repeat(40),to:proof.recipient}}),
    data:encodeAbiParameters([{type:'uint256'}],[BigInt(proof.units)])}
   let finalHeight=blockNumber-1n,logs=[att]
-  const base={...client,getBlockNumber:async()=>blockNumber+2n,getLogs:async()=>[att],
+  const second=split?{...att,topics:[...att.topics.slice(0,-1),other.hash],logIndex:3,
+    data:encodeAbiParameters([{type:'uint32'},{type:'bytes32'},{type:'bytes32'},{type:'uint256'}],[other.domain,other.source,other.source,BigInt(other.units)])}:null
+  const base={...client,getBlockNumber:async()=>blockNumber+2n,getLogs:async({args})=>args.transferSpecHash===proof.hash?[att]:[second],
     getBlock:async()=>({number:finalHeight,hash:blockHash}),
     getTransactionReceipt:async()=>({...commonLog,status:'success',logs})}
   const scan=async(target)=>{
@@ -95,14 +114,21 @@ test('service dispatch is bound to the quote, authorized once and recovered from
     if(kind==='esim')process.env.POCKET_SERVICE_FAST_RECEIPTS='true'
     assert.equal((await scan(target)).funded,0,'attestation alone cannot release a bill')
     logs=[att,mint]
+    if(split){
+     assert.equal((await scan(target)).funded,0,'partial payment')
+     logs.push(second)
+     assert.equal((await scan(target)).funded,0,'one mint cannot satisfy both credits')
+     logs.push({...mint,logIndex:4,data:encodeAbiParameters([{type:'uint256'}],[BigInt(other.units)])})
+    }
     assert.equal((await scan({...target,owner:'wrong'})).funded,0)
     const originalBlock=base.getBlock
     base.getBlock=async()=>({number:finalHeight,hash:'0x'+'a'.repeat(64)})
     assert.equal((await scan(target)).funded,0,'reject noncanonical mint')
     assert.equal(await serviceDelivery(service,query),null)
     base.getBlock=originalBlock
-    assert.equal((await scan(target)).funded,1)
+    assert.equal((await scan(split?undefined:target)).funded,1)
     assert.equal(await serviceDelivery(service,query),hash)
+    if(split)assert.equal((await serviceEvidence(service,query)).fee,realSplit?"68368":"1000")
     assert.equal(await serviceEvidence(service,query,true),null,'refund requires finality')
     assert.deepEqual(await claimBillHandoffs(query,'service:bill:other'),[])
     const claims=await Promise.all([claimBillHandoffs(query,target.payment),claimBillHandoffs(query)])

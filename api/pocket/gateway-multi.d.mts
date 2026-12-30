@@ -2,7 +2,7 @@ import type {Hex,PublicClient} from 'viem'
 import type {multiJournal} from './gateway-multi-journal.mjs'
 import type {readCircleLink} from '../privy-circle-link.js'
 export function multiAuthorization(options:{
- pilotOwner:string;secret:Buffer;sendOnly:true;servicePayment?:boolean;sourceDomain?:6|26;readLink:typeof readCircleLink;readWallet:(owner:string,id:string)=>Promise<unknown>
+ pilotOwner:string;secret:Buffer;sendOnly:true;serviceSplit?:boolean;servicePayment?:boolean;sourceDomain?:6|26;readLink:typeof readCircleLink;readWallet:(owner:string,id:string,network?:'base'|'arc')=>Promise<unknown>
  journal:ReturnType<typeof multiJournal>;request:typeof fetch;clients:{base:PublicClient;arc?:PublicClient}
  readPayment:(owner:string,payment:string,read?:typeof readCircleLink)=>Promise<{payer:string;recipient:string;total:string;revision:string;expiresAt:number}>
  authorize:()=>Promise<boolean>

@@ -146,7 +146,7 @@ export function prepareBaseSend(source:Source,recipient:string,total:string,requ
  check((source.domain===6||source.domain===26)&&(to===5?/^0x[0-9a-f]{64}$/.test(recipient):isAddress(recipient)&&recipient!==zeroAddress))
  return plan({sources:[source],total,funding:'gateway-send'},{request},recipient,bankReview,to,parallelExact)
 }
-async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview:boolean|'withdrawMax'=false,to:Domain=6,parallelExact=false){
+async function plan(input:{sources:Source[];total:string;funding:Funding|'gateway-send'},deps:{request?:typeof fetch},recipient?:string,bankReview:boolean|'withdrawMax'=false,to:Domain=6,parallelExact=false,splitOnly=false){
  const {sources,total,funding}=input,request=deps.request??fetch
  const base=sources.find(s=>s.domain===6)?.depositor
  check(((funding==='gateway-send'&&recipient&&sources.length===1&&isAddress(sources[0].depositor)&&sources[0].depositor!==zeroAddress)||(base&&isAddress(base)&&base!==zeroAddress))&&/^[1-9]\d{0,17}$/.test(total))
@@ -163,7 +163,7 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
  if(snapshot.total<target)return {state:'insufficient'} as const
  const active=snapshot.rows.filter(r=>r.cash>0n).sort((a,b)=>[26,6,5].indexOf(a.domain)-[26,6,5].indexOf(b.domain))
  const groups=Array.from({length:(1<<active.length)-1},(_,i)=>active.filter((_,j)=>(i+1)&(1<<j)))
-  .filter(g=>g.reduce((sum,r)=>sum+r.cash,0n)>=target&&target>=BigInt(g.length))
+  .filter(g=>(!splitOnly||g.length===2)&&g.reduce((sum,r)=>sum+r.cash,0n)>=target&&target>=BigInt(g.length))
   // Prefer EVM-only groups before adding a Solana leg, then fewer signatures.
   .sort((a,b)=>Number(a.some(r=>r.domain===5))-Number(b.some(r=>r.domain===5))||a.length-b.length)
  let calls=0,overCap=false
@@ -208,6 +208,24 @@ async function plan(input:{sources:Source[];total:string;funding:Funding|'gatewa
 
 
 // Read-only. Always price delivery to the configured service treasury on Base.
+// Keep both reviewed credits fixed when repricing a split. Never shift value
+// between accounts after the user has signed.
+export async function prepareServiceSplit(sources:Source[],total:string,recipient:string,request:typeof fetch,
+ reviewed?:Array<{spec:{sourceDomain:Domain;value:string}}>){
+ check(sources.length===2&&sources.some(s=>s.domain===6)&&sources.some(s=>s.domain===26))
+ check(isAddress(recipient)&&recipient!==zeroAddress&&sources.every(s=>s.depositor!==recipient.toLowerCase()))
+ check(/^[1-9]\d{0,17}$/.test(total)&&BigInt(total)<=limit)
+ if(!reviewed)return plan({sources,total,funding:'gateway-send'},{request},recipient,false,6,false,true)
+ check(reviewed.length===2&&new Set(reviewed.map(i=>i.spec.sourceDomain)).size===2)
+ const group=reviewed.map(i=>sources.find(s=>s.domain===i.spec.sourceDomain)!)
+ const values=reviewed.map(i=>BigInt(i.spec.value))
+ check(group.every(Boolean)&&values.every(v=>v>0n)&&values[0]+values[1]===BigInt(total))
+ const signal=AbortSignal.timeout(6500)
+ const [snapshot,quote]=await Promise.all([holdings(group,request,signal),price(group,values,recipient,request,signal,6)])
+ check(!snapshot.pending&&snapshot.rows.every((r,i)=>values[i]+quote.fees[i]<=r.cash))
+ return {state:'estimate',intents:quote.intents}
+}
+
 export async function serviceEstimate(sources:Source[],funding:'gateway-bill'|'gateway-esim',total:string,recipient:string,request:typeof fetch=fetch){
  check(isAddress(recipient)&&recipient!==zeroAddress&&!sources.some(s=>s.domain!==5&&s.depositor.toLowerCase()===recipient.toLowerCase()))
  const result=await plan({sources,total,funding},{request},recipient)

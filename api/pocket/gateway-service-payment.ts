@@ -32,11 +32,17 @@ export async function serviceEvidence(service:Service,query=queryDurablePostgres
  const {rows}=await query<{tx:string;fee?:string}>(`SELECT transactions->>0 AS tx,proofs->0->>'serviceFee' AS fee FROM pocket_gateway_multi_v1
   WHERE owner=$1 AND payment=$2 AND dispatched IS NOT NULL AND total=$3
   AND (due IS NULL OR ($8::boolean AND proofs->0->>'serviceObserved'='true' AND dispatched>now()-interval '15 minutes'))
-  AND jsonb_array_length(transactions)=1 AND jsonb_array_length(proofs)=1
+  AND jsonb_array_length(transactions)=1
   AND proofs->0->>'serviceRevision'=$4 AND proofs->0->>'recipient'=$5
-  AND proofs->0->>'domain'=$6 AND (proofs->0->>'units')::bigint=$3
+  AND ((NOT $9::boolean AND jsonb_array_length(proofs)=1 AND proofs->0->>'domain'=$6 AND (proofs->0->>'units')::bigint=$3)
+    OR ($9::boolean AND jsonb_array_length(proofs)=2
+     AND proofs->1->>'serviceRevision'=$4 AND proofs->1->>'recipient'=$5
+     AND (proofs->0->>'domain',proofs->1->>'domain') IN (('6','26'),('26','6'))
+     AND proofs->0->>'hash'<>proofs->1->>'hash'
+     AND (proofs->0->>'units')::bigint>0 AND (proofs->1->>'units')::bigint>0
+     AND (proofs->0->>'units')::bigint+(proofs->1->>'units')::bigint=$3))
   AND dispatched<to_timestamp($7::double precision/1000)`,
-  [service.item.ownerId,payment,total,revision,recipient,String(cash.domain),expiresAt,!finalOnly&&earlyServiceReceipt(service.item.ownerId,payment)])
+  [service.item.ownerId,payment,total,revision,recipient,String(cash.domain),expiresAt,!finalOnly&&earlyServiceReceipt(service.item.ownerId,payment),cash.split===true])
  if(!rows.length)return null
  check(rows.length===1&&/^0x[a-f0-9]{64}$/.test(rows[0].tx))
  return rows[0]
@@ -55,10 +61,10 @@ export async function pendingServiceStatus(service:Service,query=queryDurablePos
  const {payment,revision}=serviceDetails(service)
  check(cash&&cash.revision===revision&&service.item.state==='awaiting_payment'&&!service.item.txHash)
  const {rows}=await query<{fee:string|null}>(`SELECT CASE WHEN dispatched IS NOT NULL
-   AND owner=$2 AND proofs->0->>'serviceRevision'=$3 AND jsonb_array_length(proofs)=1
+   AND owner=$2 AND proofs->0->>'serviceRevision'=$3 AND jsonb_array_length(proofs)=$4
    THEN proofs->0->>'serviceFee' END AS fee
    FROM pocket_gateway_multi_v1 WHERE payment=$1 AND (dispatched IS NOT NULL OR expires>clock_timestamp())`,
-   [payment,service.item.ownerId,revision])
+   [payment,service.item.ownerId,revision,cash.split?2:1])
  const fee=rows.length===1?rows[0].fee:null
  return {unsent:rows.length===0,fee:fee&&/^\d{1,18}$/.test(fee)?fee:undefined}
 }
@@ -82,9 +88,16 @@ export async function servicePayment(owner:string,b:Record<string,unknown>,treas
    try{return await servicePayment(owner,{...b,domain},treasury,read,reserve)}
    catch(error){if(!(error instanceof Error)||error.message!=='cash-insufficient')throw error}
   }
+  if(b.allowSplit===true&&arcEnabled&&[26,6].every(d=>sources.some(s=>s.domain===d))&&
+     sources.find(s=>s.domain===6)?.depositor===sources.find(s=>s.domain===26)?.depositor){
+   try{return await servicePayment(owner,{...b,domain:26,split:true},treasury,read,reserve)}
+   catch(error){if(!(error instanceof Error)||error.message!=='cash-insufficient')throw error}
+  }
   return {state:'insufficient'}
  }
+ const split=b.split===true
  const domain=b.domain
+ check(!split||domain===26)
  check(domain===6||(domain===26&&arcEnabled))
  const chain=domain===6?'base':'arc'
  async function current(){
@@ -95,28 +108,30 @@ export async function servicePayment(owner:string,b:Record<string,unknown>,treas
  const order=await current()
  const known=await journal.lookup(owner,order.payment)
  check(!known)
- const auth=multiAuthorization({pilotOwner:owner,servicePayment:true,sendOnly:true,sourceDomain:domain,
+ const auth=multiAuthorization({pilotOwner:owner,servicePayment:true,serviceSplit:split,sendOnly:true,sourceDomain:domain,
    secret:await cashReviewKey(),readLink:readCircleLink,clients:{base:clients.base,arc:clients.arc},request:fetch,journal,
    readPayment:current,
-   readWallet:async(_,id)=>{
+   readWallet:async(_,id,network=chain)=>{
      check(typeof b.userToken==='string'&&b.userToken)
-     return (await import('../circle-solana-email.js')).readCircleUserWallet(b.userToken,chain,id)
+     return (await import('../circle-solana-email.js')).readCircleUserWallet(b.userToken,network,id)
    },
    authorize:async()=>{
      check(typeof b.approval==='string'&&await consumePocketPaymentApproval(b.approval,owner))
-     await reserve({revision:order.revision,domain,authorizedAt:Date.now()})
+     await reserve({revision:order.revision,domain,...(split?{split:true as const}:{}),authorizedAt:Date.now()})
      return true
    }})
  if(b.action==='cash-prepare'){
   const prepared=await auth.prepare(owner,order.payment)
-  check(prepared.legs.length===1&&prepared.legs[0].domain===domain)
+  if(split)check(prepared.legs.length===2&&[26,6].every(d=>prepared.legs.some(l=>l.domain===d)))
+  else check(prepared.legs.length===1&&prepared.legs[0].domain===domain)
   const reviewed=await read()
   check(serviceDetails(reviewed).revision===order.revision)
   const {subtotal,platform}=serviceTerms(owner,reviewed,treasury)
-  return {...prepared,domain,subtotal:String(subtotal),fee:String(platform+BigInt(prepared.estimatedFee)),
+  return {...prepared,domain,...(split?{split:true}:{}),subtotal:String(subtotal),fee:String(platform+BigInt(prepared.estimatedFee)),
    total:String(BigInt(order.total)+BigInt(prepared.estimatedFee)),currency:'USDC',decimals:6}
  }
- check(b.action==='cash-confirm'&&typeof b.token==='string'&&typeof b.signature==='string'&&/^0x(?:[a-f0-9]{2}){1,8192}$/i.test(b.signature))
+ check(b.action==='cash-confirm'&&typeof b.token==='string')
+ check(typeof b.signature==='string'&&/^0x(?:[a-f0-9]{2}){1,8192}$/.test(b.signature))
  const result=await auth.confirm(owner,order.payment,b.token,[{domain,signature:b.signature}])
  // The journal lease serializes this bounded wake-up with background recovery.
  // It only reads settlement proofs and never calls confirm again.
