@@ -109,7 +109,7 @@ const movePushes=[]
 await runPocketMoneyPushWorker({configured:()=>true,listOwners:async()=>['moves'],readWallets:async()=>[],listActions:async()=>[],listRequests:async()=>[],readActivity:async()=>[row({txHash:sourceHash,direction:'out'}),row({txHash:mintHash,direction:'in'}),row({txHash:billHash,direction:'out'}),row({txHash:billHash,direction:'in'})],readContext:async()=>[
  {...row({txHash:sourceHash,direction:'out'}),source:'wallet-bridge',chain:'arc',destination:'base',destinationTxHash:mintHash,paycrestStatus:'completed'},
  {...row({txHash:billHash,direction:'out'}),source:'wallet-swap',chain:'arc',contextLabel:'1 USDC to 1 token',paycrestStatus:'completed'}],sendPush:async(owner,event,input)=>movePushes.push(input),now:()=>now})
-assert.deepEqual(movePushes.map(n=>n.title).sort(),['Bridge successful','Swap successful'])
+assert.deepEqual(movePushes.map(n=>n.title).sort(),['Converted','Converted'])
 console.log('PASS standalone bridge and swap each send one scoped push; all underlying sends and receipts remain silent.')
 
 const giftPushes=[],giftHash='0x'+'f'.repeat(64)
@@ -172,7 +172,7 @@ let crossHeld=[];const crossPushes=[];
 const crossDeps={...eventDeps,readEventPushes:async()=>[],readActivity:async()=>[row({txHash:mintHash,chain:'arbitrum',assetSymbol:'USDT',amount:'0.177184',direction:'in'})],readContext:async()=>[crossContext],readDeferred:async()=>crossHeld,saveDeferred:async(owner,rows)=>{crossHeld=rows},sendPush:async(owner,id,n)=>{crossPushes.push(n);return true}};
 await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,0);assert.equal(crossHeld.length,1);
 crossContext={...crossContext,paycrestStatus:'completed',receivedAmount:'0.177184',destinationTxHash:mintHash,statusUpdatedAt:now};
-await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,1);assert.equal(crossHeld.length,0);assert.equal(crossPushes[0].title,'Bridge successful');assert.match(crossPushes[0].body,/0.177184 USDT on Arbitrum/);
+await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,1);assert.equal(crossHeld.length,0);assert.equal(crossPushes[0].title,'Converted');assert.match(crossPushes[0].body,/0.177184 USDT received on Arbitrum/);
 console.log('PASS cross-journal arrival deferred and replaced by one verified bridge completion notification.');
 
 for(const state of ['settling','completed']){

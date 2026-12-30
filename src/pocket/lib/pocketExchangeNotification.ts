@@ -49,6 +49,17 @@ export function pocketExchangeNotification(row:PocketActivityRow){
  if(refunded){title=kind+' refunded';body=`Your ${paid} ${kind.toLowerCase()} was refunded. Open for details.`
   if(!swap&&valid(row.refundAmount)&&row.refundAsset&&networks[row.refundNetwork||''])body=`${quantity(row.refundAmount!,row.refundAsset)} returned to your ${networks[row.refundNetwork!]} wallet from your ${row.assetSymbol} bridge.`
  }
+ if(!swap&&!row.cashFunding&&!['Stock Cash funding','Cash top-up','Cash funding'].includes(row.activityLabel||'')){
+  title=refunded?'Conversion refunded':failed?'Conversion failed':'Converted'
+  if(refunded)body=valid(row.refundAmount)&&row.refundAsset&&networks[row.refundNetwork||'']?
+    quantity(row.refundAmount!,row.refundAsset)+' returned to your '+networks[row.refundNetwork!]+' wallet.':'Your conversion was refunded. Open for details.'
+  else if(failed)body='Your conversion was not completed. Open for details.'
+  else if(row.destinationAsset&&valid(row.receivedAmount)){
+   // Never substitute the provider's pre-fee input for the wallet debit.
+   const credit=new Intl.NumberFormat('en-US',{maximumFractionDigits:6}).format(Number(row.receivedAmount))
+   body=(credit==='0'?'<0.000001':credit)+' '+row.destinationAsset+' received on '+destination+'.'
+  }else body='Conversion from '+network+' to '+destination+' completed.'
+ }
  const status=refunded?'refunded':failed?'failed':'completed',tag='pocket-payment:'+(swap?'wallet-swap':'wallet-bridge')+':'+row.eventId
  return {eventId:tag+':'+status,title,body,path:'/activity?receipt='+encodeURIComponent(row.eventId),tag,occurredAt:row.statusUpdatedAt||row.ts}
 }
