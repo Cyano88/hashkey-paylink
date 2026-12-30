@@ -285,6 +285,11 @@ export function createEsimOrderService(options: {
       const existing = await get(ownerId, id)
       if (existing.state === 'refunded') return existing
       if (!['refund_eligible', 'refunding'].includes(existing.state) || !existing.txHash || (!existing.orderNo && !existing.topUpFor)) return fail('ESIM_REFUND_NOT_ELIGIBLE')
+      if (existing.serviceCash && existing.state === 'refund_eligible') {
+        const { serviceEvidence } = await import('./gateway-service-payment.js')
+        const final = await serviceEvidence({ kind: 'esim', item: existing }, undefined, true)
+        if (!final || final.tx !== existing.txHash) return existing
+      }
       if (existing.topUpFor) {
         if (existing.supplierAttemptedAt) return fail('ESIM_REFUND_NOT_ELIGIBLE')
       } else {

@@ -86,6 +86,14 @@ async function processPocketBillsRefund(dependencies: RefundDependencies, intent
     throw new PocketBillsStoreError('BILLS_REFUND_TREASURY_MISMATCH', 'Legacy or unrelated treasury payments cannot be automated.', 409)
   }
 
+  // Do not reserve a refund against a provisional service credit.
+  if (intent.serviceCash && intent.state === 'refund_eligible') {
+    const { serviceEvidence } = await import('./gateway-service-payment.js')
+    const final = await serviceEvidence({ kind: 'bill', item: intent }, undefined, true)
+    if (!final || final.tx !== intent.txHash) {
+      throw new PocketBillsStoreError('BILLS_REFUND_SETTLING', 'Payment is still settling. Try again shortly.', 409)
+    }
+  }
   await dependencies.circle.verifyConfiguredWallet()
   const claim = await dependencies.store.claimRefund({
     intentId,
@@ -322,6 +330,7 @@ export async function reconcileSubmittedPocketBillRefund(intentId: string) {
   const dependencies = defaultDependencies()
   const intent = await dependencies.store.getIntentById(intentId)
   if (!intent.refundCircleTransactionId || !['refunding', 'refund_submitted'].includes(intent.state)) return intent
-  await processPocketBillsRefund({ ...dependencies, circle: { ...dependencies.circle, createUsdcTransfer: async () => { throw new Error('A refund must already be submitted before background reconciliation.') } } }, intentId, intent.ownerId)
+  await processPocketBillsRefund({ ...dependencies, circle: { ...dependencies.circle, createServiceRefund: async () => { throw new Error('Background reconciliation cannot submit refunds.') },
+    createUsdcTransfer: async () => { throw new Error('A refund must already be submitted before background reconciliation.') } } }, intentId, intent.ownerId)
   return dependencies.store.getIntentById(intentId)
 }

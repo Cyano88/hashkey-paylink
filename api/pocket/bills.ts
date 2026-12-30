@@ -430,9 +430,12 @@ export async function confirmPocketBillPayment(dependencies: BillsDependencies, 
     const {serviceEvidence}=await import('./gateway-service-payment.js')
     const evidence=await serviceEvidence({kind:'bill',item:current})
     if(!evidence){
-      const {serviceNeverSent}=await import('./gateway-service-payment.js')
-      if(current.state==='awaiting_payment'&&await serviceNeverSent({kind:'bill',item:current}))
-        return dependencies.store.retireUnsentCash(ownerId,intentId,current.serviceCash.revision)
+      if(current.state==='awaiting_payment'){
+        const {pendingServiceStatus}=await import('./gateway-service-payment.js')
+        const pending=await pendingServiceStatus({kind:'bill',item:current})
+        if(pending.unsent)return dependencies.store.retireUnsentCash(ownerId,intentId,current.serviceCash.revision)
+        if(pending.fee!==undefined)return {...current,cashFeeUsdc:(await import('viem')).formatUnits(BigInt(pending.fee),6)}
+      }
       return current
     }
     txHash=evidence.tx

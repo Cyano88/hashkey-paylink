@@ -21,8 +21,8 @@ export async function serviceRefund(service:Service,circle:Client,save?:(id:stri
    ?[service.item.payerWallet,service.item.treasuryAddress,service.item.amountUsdc,service.item.refundIdempotencyKey,service.item.refundCircleTransactionId]
    :[service.item.payer,service.item.treasury,service.item.price.total,service.item.refundKey,service.item.refundTransactionId]
  if(!item.serviceCash||!key||!item.txHash||!['refunding','refund_submitted'].includes(item.state))throw Error('Refund unavailable')
- const {serviceDelivery}=await import('./gateway-service-payment.js')
- if(await serviceDelivery(service)!==item.txHash)throw Error('Payment mismatch')
+ const {serviceEvidence}=await import('./gateway-service-payment.js')
+ if((await serviceEvidence(service,undefined,true))?.tx!==item.txHash)throw Error('Payment mismatch')
  const wallet=await circle.verifyConfiguredWallet()
  if(wallet.address.toLowerCase()!==treasury.toLowerCase()||wallet.accountType!=='SCA'||wallet.blockchain!=='BASE')throw Error('Refund treasury mismatch')
  const refId='cash-refund:'+service.kind+':'+item.id

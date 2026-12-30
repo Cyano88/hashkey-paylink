@@ -5,7 +5,7 @@ import {decodeFunctionData,parseAbi,encodeEventTopics,encodeAbiParameters,padHex
 import {multiAuthorization} from '../../api/pocket/gateway-multi.mjs'
 import {multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
 import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
-import {serviceCashAllowed,serviceDetails,serviceDelivery,serviceNeverSent} from '../../api/pocket/gateway-service-payment.ts'
+import {claimBillHandoffs,serviceEvidence,pendingRefundIds,serviceCashAllowed,serviceDetails,serviceDelivery,serviceNeverSent} from '../../api/pocket/gateway-service-payment.ts'
 import {refundBatch} from '../../api/pocket/gateway-service-refund.ts'
 import {verifyServiceRefund} from '../../api/pocket/gateway-deposit-proof.ts'
 import {token,gateway} from '../../api/pocket/gateway-fast-base.ts'
@@ -17,6 +17,13 @@ test('service dispatch is bound to the quote, authorized once and recovered from
  const db=new PGlite()
  try{
  const query=(sql,args)=>db.query(sql,args)
+ await query('create table render_durable_kv (store_key text primary key,value jsonb)')
+ const pending={state:'refund_submitted',updatedAt:1,serviceCash:{revision:'valid'},refundCircleTransactionId:'submitted'}
+ await query('insert into render_durable_kv values ($1,$2)',['bills',JSON.stringify({intents:{
+   existing:pending,unclaimed:{...pending,state:'refund_eligible'},missing:{...pending,refundCircleTransactionId:''},
+   recent:{...pending,updatedAt:Date.now()},done:{...pending,state:'refunded'}
+ }})])
+ assert.deepEqual(await pendingRefundIds('bills',query),['existing'])
  const journal=multiJournal(query)
  for(const domain of [6,26]){
   const kind=domain===26?'esim':'bill'
@@ -60,7 +67,47 @@ test('service dispatch is bound to the quote, authorized once and recovered from
   item.state='awaiting_payment'
   assert.equal(await serviceNeverSent(service,query),false)
   assert.equal(await serviceDelivery(service,query),null)
-  await query('UPDATE pocket_gateway_multi_v1 SET due=NULL,transactions=$1,active_owner=NULL,base_lock=NULL,arc_lock=NULL WHERE payment=$2',[JSON.stringify([hash]),order.payment])
+  const proof=(await query('select proofs from pocket_gateway_multi_v1 where payment=$1',[order.payment])).rows[0].proofs[0]
+  const blockNumber=BigInt(proof.cursor)+4n
+  const commonLog={blockNumber,blockHash,transactionHash:hash}
+  const att={...commonLog,address:proof.minter,logIndex:1,
+   topics:encodeEventTopics({abi:parseAbi(['event AttestationUsed(address indexed token,address indexed recipient,bytes32 indexed transferSpecHash,uint32 sourceDomain,bytes32 sourceDepositor,bytes32 sourceSigner,uint256 value)']),
+    eventName:'AttestationUsed',args:{token:proof.token,recipient:proof.recipient,transferSpecHash:proof.hash}}),
+   data:encodeAbiParameters([{type:'uint32'},{type:'bytes32'},{type:'bytes32'},{type:'uint256'}],[domain,proof.source,proof.source,BigInt(proof.units)])}
+  const mint={...commonLog,address:proof.token,logIndex:2,
+   topics:encodeEventTopics({abi:parseAbi(['event Transfer(address indexed from,address indexed to,uint256 value)']),eventName:'Transfer',args:{from:'0x'+'0'.repeat(40),to:proof.recipient}}),
+   data:encodeAbiParameters([{type:'uint256'}],[BigInt(proof.units)])}
+  let finalHeight=blockNumber-1n,logs=[att]
+  const base={...client,getBlockNumber:async()=>blockNumber+2n,getLogs:async()=>[att],
+    getBlock:async()=>({number:finalHeight,hash:blockHash}),
+    getTransactionReceipt:async()=>({...commonLog,status:'success',logs})}
+  const scan=async(target)=>{
+    await query('update pocket_gateway_multi_v1 set due=now() where payment=$1',[order.payment])
+    return journal.drain(base,null,undefined,target)
+  }
+  const target={owner:'u',payment:order.payment}
+  const previous=process.env.POCKET_SERVICE_FAST_RECEIPTS
+  try{
+    process.env.POCKET_SERVICE_FAST_RECEIPTS='true'
+    assert.equal((await scan(target)).funded,0,'attestation alone cannot release a bill')
+    logs=[att,mint]
+    assert.equal((await scan({...target,owner:'wrong'})).funded,0)
+    assert.equal((await scan(target)).funded,1)
+    assert.equal(await serviceDelivery(service,query),hash)
+    assert.equal(await serviceEvidence(service,query,true),null,'refund requires finality')
+    assert.deepEqual((await claimBillHandoffs(query)).map(r=>r.payment),kind==='bill'?[target.payment]:[])
+    assert.deepEqual(await claimBillHandoffs(query),[],'handoff lease excludes concurrent checks')
+    process.env.POCKET_SERVICE_FAST_RECEIPTS='false'
+    assert.equal(await serviceDelivery(service,query),null,'unfinalized evidence gated')
+    assert.equal((await scan()).funded,0)
+    finalHeight=blockNumber
+    assert.equal((await scan()).funded,1)
+    assert.equal((await serviceEvidence(service,query,true)).tx,hash)
+    assert.equal(posts,1)
+  }finally{
+    if(previous===undefined)delete process.env.POCKET_SERVICE_FAST_RECEIPTS
+    else process.env.POCKET_SERVICE_FAST_RECEIPTS=previous
+  }
   assert.equal(await serviceDelivery(service,query),hash)
   item.ownerId='other'
   await assert.rejects(serviceDelivery(service,query))

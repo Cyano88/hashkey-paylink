@@ -33,6 +33,7 @@ export type PocketBillsIntentState =
 
 export type PocketBillsIntent = {
   cashFeeUsdc?:string
+  statusUpdatedAt?:number
   serviceCash?: import('./gateway-services.js').ServiceReservation
   asset?: 'USDC' | 'USDT'
   id: string
@@ -604,7 +605,10 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
     return mutate(store => {
       const intent = assertOwner(store.intents[intentId], ownerId)
       const timestamp = now()
+      const previous = intent.state
       fn(intent, store, timestamp)
+      // Requerying a receipt must not turn old outcomes into fresh push events.
+      if (previous !== intent.state) intent.statusUpdatedAt = timestamp
       intent.updatedAt = timestamp
       return intent
     })

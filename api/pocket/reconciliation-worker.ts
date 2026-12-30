@@ -151,7 +151,9 @@ async function reconcileExecution(intent: PaymentExecutionIntent, dependencies: 
   if (intent.kind === 'bill_payment') {
     if (!intent.resourceId) return { id: intent.id, kind: intent.kind, result: 'review', message: 'Missing VTpass intent reference.' }
     const result = await dependencies.reconcileBill(intent.resourceId)
-    if (['quoted', 'awaiting_payment'].includes(result.intent.state) && result.intent.quoteExpiresAt <= dependencies.now()) {
+    // Quote expiry applies to unused quotes only. Dispatched orders can settle later.
+    if (!result.intent.serviceCash && !result.intent.txHash && !result.intent.submittedTxHash &&
+        ['quoted', 'awaiting_payment'].includes(result.intent.state) && result.intent.quoteExpiresAt <= dependencies.now()) {
       await advance(dependencies.executions, intent, 'expired', { failureCode: 'BILL_QUOTE_EXPIRED' })
     }
     return { id: intent.id, kind: intent.kind, result: 'reconciled' }

@@ -1,3 +1,4 @@
+import { formatUnits, parseUnits } from 'viem'
 import {arcGiftActivity,mergeArcGiftActivity} from './gifts/arc-activity.js'
 import {readMarketEvents,mergeMarketEvents} from './polymarket-activity.js'
 import {queryDurablePostgres} from '../render-durable-store.js'
@@ -227,8 +228,10 @@ function closedBankPayoutActivityRow(intent: PaymentExecutionIntent): PocketActi
   }
 }
 
-function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabled: boolean; treasuryAddress: string }): PocketActivityRow | undefined {
+export function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabled: boolean; treasuryAddress: string }): PocketActivityRow | undefined {
   if (!intent.txHash && !intent.submittedTxHash) return undefined
+  // The quoted debit already includes the platform fee. Gateway reports its fee separately.
+  const addCashFee = (value: string) => formatUnits(parseUnits(value, 6) + parseUnits(intent.cashFeeUsdc || '0', 6), 6)
   const sandboxTest = intent.providerEnvironment === 'sandbox'
   const refundEligible = refundPolicy.enabled
     && Boolean(refundPolicy.treasuryAddress)
@@ -264,11 +267,13 @@ function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabled: boo
     chain: intent.network,
     payer: 'Circle Pocket',
     memo: intent.serviceName,
-    amount: intent.paymentAmountUsdc || intent.amountUsdc,
-    ...(intent.platformFeeUsdc ? { feeAmount: intent.platformFeeUsdc } : {}),
-    ...(intent.asset === 'USDT' ? {assetSymbol: 'USDT'} : {}),
+    amount: intent.serviceCash ? addCashFee(intent.amountUsdc) : intent.paymentAmountUsdc || intent.amountUsdc,
+    ...(intent.serviceCash ? { assetSymbol: 'USD', feeAmount: addCashFee(intent.platformFeeUsdc || '0') }
+      : { ...(intent.platformFeeUsdc ? { feeAmount: intent.platformFeeUsdc } : {}),
+          ...(intent.asset === 'USDT' ? { assetSymbol: 'USDT' } : {}) }),
     ts: intent.updatedAt,
     source: 'bills',
+    statusUpdatedAt: intent.statusUpdatedAt || intent.refundConfirmedAt || intent.providerAttemptedAt || intent.createdAt,
     merchantId: intent.id,
     contextLabel: `${intent.serviceName} · ${intent.phone.slice(0, 4)}***${intent.phone.slice(-4)}`,
     settlementType: 'bill_payment',

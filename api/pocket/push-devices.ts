@@ -65,7 +65,7 @@ export async function unregisterAllPocketPushDevices(ownerId: string) {
     for (const deliveryKey of Object.keys(store.delivered)) {
       if (deliveryKey.startsWith(ownerId + ':') && !timeBoundPayment(deliveryKey.slice(ownerId.length+1)) && !baseSendEvent(deliveryKey.slice(ownerId.length+1))) delete store.delivered[deliveryKey]
     }
-    for(const key of Object.keys(store.bankClaims))if(key.startsWith(ownerId+':')&&!marketTransferEvent(key.slice(ownerId.length+1))&&!baseSendEvent(key.slice(ownerId.length+1)))delete store.bankClaims[key]
+    for(const key of Object.keys(store.bankClaims))if(key.startsWith(ownerId+':')&&!timeBoundPayment(key.slice(ownerId.length+1))&&!baseSendEvent(key.slice(ownerId.length+1)))delete store.bankClaims[key]
     return store
   })
 }
@@ -207,7 +207,7 @@ type PushInput={ category?: PocketNoticeCategory; title: string; body: string; p
 const activePaymentPushes=new Map<string,Promise<boolean>>()
 const baseSendEvent=(id:string)=>id.startsWith('pocket-payment:wallet-withdrawal:base:')
 const marketTransferEvent=(id:string)=>/^polymarket:(?:fund|withdraw):0x[a-f0-9]{64}$/.test(id)
-const timeBoundPayment=(id:string)=>marketTransferEvent(id)||id.startsWith('pocket-payment:bank-withdraw:')||/^polymarket:order:0x[a-f0-9]{64}$/.test(id)
+const timeBoundPayment=(id:string)=>id.startsWith('pocket-payment:bills:')||marketTransferEvent(id)||id.startsWith('pocket-payment:bank-withdraw:')||/^polymarket:order:0x[a-f0-9]{64}$/.test(id)
 const paymentWindow=600_000
 function paymentSeconds(input:PushInput){
   return Math.floor(((input.occurredAt??0)+paymentWindow-Date.now())/1000)

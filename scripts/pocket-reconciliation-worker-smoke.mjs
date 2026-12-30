@@ -30,6 +30,7 @@ const recentBankRoute = { id: 'bank-route-recent', ownerId: 'owner-1', idempoten
 const ledger = []
 const actionUpdates = []
 let billCalls = 0
+intents.set('bill-cash',{...intents.get('bill'),id:'bill-cash',resourceId:'cash-pending',state:'authorized'})
 const result = await runPocketReconciliation({
   reconcileBscOutbound:async()=>({checked:0,errors:0}),
   executions: repository,
@@ -38,7 +39,8 @@ const result = await runPocketReconciliation({
     : resourceId === 'pc-expired-awaiting'
     ? ({ ok: true, found: true, order: { status: 'pending', paycrest_order_id: 'provider-expired-awaiting', valid_until: new Date(now - 1).toISOString() } })
     : ({ ok: true, found: true, order: { status: 'settled', paycrest_order_id: 'provider-1', tx_hash: `0x${'1'.repeat(64)}` } }),
-  reconcileBill: async () => {
+  reconcileBill: async id => {
+    if(id==='cash-pending')return {intent:{state:'awaiting_payment',serviceCash:{authorizedAt:now-1000},quoteExpiresAt:now-1}}
     billCalls += 1
     intents.set('bill', { ...intents.get('bill'), state: 'completed', updatedAt: now })
     return { intent: { state: 'delivered', quoteExpiresAt: now + 1 }, execution: intents.get('bill'), requeried: true }
@@ -70,7 +72,8 @@ assert.equal(intents.get('bill').state, 'completed')
 assert.equal(intents.get('wallet').state, 'submitted', 'unsupported wallet execution must never be guessed terminal')
 assert.equal(ledger.length, 1)
 assert.equal(ledger[0].state, 'completed')
-assert.equal(result.reconciled, 7)
+assert.equal(intents.get('bill-cash').state,'authorized','dispatched bill must survive quote expiry')
+assert.equal(result.reconciled, 8)
 assert.equal(intents.get('unused-checkout').state,'expired')
 assert.equal(intents.get('unused-checkout').failureCode,'CHECKOUT_EXPIRED_UNUSED')
 assert.equal(result.errors, 0)
