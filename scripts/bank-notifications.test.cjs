@@ -25,14 +25,14 @@ test('no false bank notifications, including after funding or expiry',()=>{
   assert.equal(notices.pocketMoneyNotification({...row,...invalid}),null)
  assert.equal(notices.pocketMoneyNotification({...row,bankSettlementStatus:'refunded'}).title,'Refund completed')
 })
-function env(){
+function env(overrides={}){
  let store,lock=Promise.resolve()
  const sends=[],apple=[],fail=new Set()
  const durable={readDurableJson:async()=>structuredClone(store),mutateDurableJson:(_,update)=>lock=lock.then(async()=>{store=await update(structuredClone(store));return structuredClone(store)})}
  const http={connect(){const c=new EventEmitter();c.close=c.setTimeout=()=>{}
-  c.request=headers=>{apple.push(headers);const r=new EventEmitter();r.end=()=>{r.emit('response',{':status':200});r.emit('end')};return r};return c}}
+  c.request=headers=>{apple.push(headers);const r=new EventEmitter();r.setEncoding=()=>r;r.end=()=>{r.emit('response',{':status':200});r.emit('end')};return r};return c}}
  const signing={createSign:()=>({update(){},sign(){return Buffer.from('mock')}})}
- const globals={process:{env:{FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({project_id:'fixture',client_email:'fixture',private_key:'fake'}),APPLE_APNS_KEY_ID:'AAAAAAAAAA',APPLE_TEAM_ID:'BBBBBBBBBB',APPLE_APNS_PRIVATE_KEY:'mock PRIVATE KEY'}},
+ const globals={process:{env:{FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({project_id:'fixture',client_email:'fixture',private_key:'fake'}),APPLE_APNS_KEY_ID:'AAAAAAAAAA',APPLE_TEAM_ID:'BBBBBBBBBB',APPLE_APNS_PRIVATE_KEY:'mock PRIVATE KEY',...overrides}},
   fetch:async(url,options)=>{
    if(url.includes('oauth2'))return Response.json({access_token:'mock',expires_in:3600})
    const {message}=JSON.parse(options.body);sends.push(message)
@@ -125,4 +125,18 @@ test('Base sender notification races with the scheduled scan without duplicate d
  e.fail.clear()
  assert.equal(await e.push(e.two,retry),true)
  assert.equal(e.sends.length,3)
+})
+
+test('incomplete APNs cannot block or duplicate Android bill refunds',async()=>{
+ const e=env({APPLE_APNS_PRIVATE_KEY:''})
+ await e.add('a');await e.add('b','ios')
+ const bill={...notice,eventId:'pocket-payment:bills:fixture:refunded',title:'Refund completed'}
+ await e.push(e.one,bill);await e.push(e.two,bill)
+ assert.equal(e.sends.length,1);assert.equal(e.apple.length,0)
+})
+test('invalid Firebase credentials do not block Apple delivery',async()=>{
+ const e=env({FIREBASE_SERVICE_ACCOUNT_JSON:'invalid'})
+ await e.add('a');await e.add('b','ios')
+ await e.push();await e.push(e.two)
+ assert.equal(e.apple.length,1);assert.equal(e.sends.length,0)
 })

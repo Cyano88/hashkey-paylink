@@ -225,10 +225,20 @@ export async function sendPocketPush(ownerId:string,eventId:string,input:PushInp
   activePaymentPushes.set(key,pending)
   return pending
 }
+const warnedPlatforms = new Set<string>()
+function warnPushConfig(platform: string) {
+  if (warnedPlatforms.has(platform)) return
+  warnedPlatforms.add(platform)
+  console.warn('[pocket-push]', platform, 'configuration unavailable')
+}
+
 async function deliverPocketPush(ownerId:string,eventId:string,input:PushInput,cash:boolean){
   if (isPocketInboxNotice(input)) await savePocketNotice(ownerId,eventId,input)
-  const serviceAccount = firebaseServiceAccount()
-  const appleCredentials = applePushCredentials()
+  // Configuration or delivery failure on one platform must not block the other.
+  let serviceAccount: FirebaseServiceAccount | null = null
+  let appleCredentials: ApplePushCredentials | null = null
+  try { serviceAccount = firebaseServiceAccount() } catch { warnPushConfig('Firebase') }
+  try { appleCredentials = applePushCredentials() } catch { warnPushConfig('APNs') }
   if (!serviceAccount && !appleCredentials) return false
   let snapshot = normalized(await readDurableJson<PocketPushStore>(STORE_KEY))
   // Allow delayed reconciliation to deliver once; bound how long FCM queues it offline.
@@ -256,8 +266,8 @@ async function deliverPocketPush(ownerId:string,eventId:string,input:PushInput,c
   }
   const devices = Object.values(snapshot.devices).filter(device => device.ownerId === ownerId).slice(0, 500)
   if (!devices.length&&!timeBound) return false
-  const trackDevices=cash||eventId.startsWith('cash-gift:')
-  const accessToken = serviceAccount && (!timeBound||devices.some(d=>d.platform==='android')) ? await firebaseAccessToken(serviceAccount).catch(error=>{if(!trackDevices)throw error;return ''}) : ''
+  const trackDevices=cash||timeBound||eventId.startsWith('cash-gift:')
+  const accessToken = serviceAccount && devices.some(d=>d.platform==='android') ? await firebaseAccessToken(serviceAccount).catch(()=>'') : ''
   const send=async (device:PocketPushDevice) => {
     const ttl=timeBound?paymentSeconds(input):600
     if((timeBound&&ttl<1)||(coordinated&&Date.now()>=claim))return {token:device.token,ok:false,body:''}
@@ -266,7 +276,7 @@ async function deliverPocketPush(ownerId:string,eventId:string,input:PushInput,c
       const result = await sendApplePushWithEnvironmentFallback(appleCredentials, device.token, eventId, input)
       return { token: device.token, ok: result.ok, body: result.body }
     }
-    if (!serviceAccount) return { token: device.token, ok: false, body: 'Firebase push is not configured.' }
+    if (!serviceAccount || !accessToken) return { token: device.token, ok: false, body: 'Firebase push is not configured.' }
     const response = await fetch(`https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`, {
       method: 'POST',signal:AbortSignal.timeout(10000),
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
@@ -281,7 +291,7 @@ async function deliverPocketPush(ownerId:string,eventId:string,input:PushInput,c
     return { token: device.token, ok: response.ok, body: response.ok ? '' : await response.text() }
   }
   const {results:responses,complete}=trackDevices?await deliverGiftDevices(deliveryKey,devices,snapshot.delivered,send)
-    :{results:await Promise.all(devices.map(send)),complete:false}
+    :{results:await Promise.all(devices.map(device=>send(device).catch(()=>({token:device.token,ok:false,body:''})))),complete:false}
   const delivered=trackDevices?complete:responses.some(result=>result.ok)
   await mutateDurableJson<PocketPushStore>(STORE_KEY, current => {
     const store = normalized(current)
