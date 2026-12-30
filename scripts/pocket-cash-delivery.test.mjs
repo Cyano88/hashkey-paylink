@@ -44,7 +44,7 @@ test('one withdrawal, no raw USDC mint and no days-old replay',async()=>{
  readWallets:async()=>[],listActions:async()=>[],listRequests:async()=>[],readContext:async()=>[],
  readEventPushes:async()=>[{...raw,txHash:'0x'+'d'.repeat(64),eventId:'old',ts:now-86400001}],
  readDeferred:async()=>deferred,saveDeferred:async(_,rows)=>{deferred=rows},acknowledgeEventPushes:async()=>{},
- cashEvents:async()=>[{...event,credited_ms:now-86400001}],cashSends:async()=>sends,
+ cashEvents:async()=>[{...event,credited_ms:now-11*3600000}],cashSends:async()=>sends,
  readActivity:async()=>[raw],now:()=>now,sendPush:async(o,id,n)=>{sent.push(n.title);return true}})
  const pending=await run([{...own,txHash:'',paycrestStatus:'processing'}])
  assert.equal(pending.errors,0)

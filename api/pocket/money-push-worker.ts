@@ -140,8 +140,10 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       }
       for(const row of context)if(row.source==='bank-withdraw'||row.source==='bills')await retryProviderNotice(pocketMoneyNotification(row))
       const since = dependencies.now() - 24 * 60 * 60_000
-      const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since && n.occurredAt<=dependencies.now())
-      for(const row of sends){const notice=cashTransferNotice(row);if(notice&&notice.occurredAt>=(row.activityLabel==='Cash withdrawal'?since:Math.max(cutoff,dependencies.now()-600_000))&&notice.occurredAt<=dependencies.now())cashNotices.push(notice)}
+      // Retain history to match wallet transfers, but never replay old cash alerts.
+      const cashSince = Math.max(cutoff,dependencies.now()-600_000)
+      const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= cashSince && n.occurredAt<=dependencies.now())
+      for(const row of sends){const notice=cashTransferNotice(row);if(notice&&notice.occurredAt>=cashSince&&notice.occurredAt<=dependencies.now())cashNotices.push(notice)}
       const cashSent = cashNotices.length && dependencies.sendPush === sendPocketPush
         ? await deliveredPocketPushEvents(ownerId,cashNotices.map(n=>n.eventId)) : new Set<string>()
       for (const notice of cashNotices) {
@@ -211,7 +213,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
         if(markets.hashes.has(row.txHash?.toLowerCase())||deferMarketPush(row,markets,dependencies.now()))continue
         const notice=pocketMoneyNotification(row)
         if(row.source==='bank-withdraw'||row.source==='bills'){await retryProviderNotice(notice);continue}
-        if(notice && !cashSent.has(notice.eventId) && notice.occurredAt>=cutoff && await sendNotice(notice))notifications++
+        if(notice && !cashSent.has(notice.eventId) && notice.occurredAt>=(notice.cashCredit?cashSince:cutoff) && await sendNotice(notice))notifications++
       }
       const isConfirmedMoney = (row: (typeof rows)[number]) => {
         const source = String(row.source ?? '').toLowerCase()

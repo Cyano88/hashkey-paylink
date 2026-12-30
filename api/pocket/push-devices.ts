@@ -207,17 +207,17 @@ type PushInput={ category?: PocketNoticeCategory; title: string; body: string; p
 const activePaymentPushes=new Map<string,Promise<boolean>>()
 const baseSendEvent=(id:string)=>id.startsWith('pocket-payment:wallet-withdrawal:base:')
 const marketTransferEvent=(id:string)=>/^polymarket:(?:fund|withdraw):0x[a-f0-9]{64}$/.test(id)
-const timeBoundPayment=(id:string)=>id.startsWith('pocket-payment:bills:')||marketTransferEvent(id)||id.startsWith('pocket-payment:bank-withdraw:')||/^polymarket:order:0x[a-f0-9]{64}$/.test(id)
+const gatewayPayment=(id:string)=>/^pocket-payment:(gateway|cash-send):/.test(id)
+const timeBoundPayment=(id:string)=>gatewayPayment(id)||id.startsWith('pocket-payment:bills:')||marketTransferEvent(id)||id.startsWith('pocket-payment:bank-withdraw:')||/^polymarket:order:0x[a-f0-9]{64}$/.test(id)
 const paymentWindow=600_000
 function paymentSeconds(input:PushInput){
   return Math.floor(((input.occurredAt??0)+paymentWindow-Date.now())/1000)
 }
 export async function sendPocketPush(ownerId:string,eventId:string,input:PushInput){
-  const cash=/^pocket-payment:(gateway|cash-send):/.test(eventId)
+  const cash=gatewayPayment(eventId)
   const timeBound=timeBoundPayment(eventId)
   if(!cash&&!timeBound)return deliverPocketPush(ownerId,eventId,input,false)
   if(timeBound&&(!input.occurredAt||!Number.isSafeInteger(input.occurredAt)||paymentSeconds(input)<1||input.occurredAt>Date.now()))return false
-  if(!input.occurredAt||!Number.isFinite(input.occurredAt)||input.occurredAt<Date.now()-86400000)return false
   const key=ownerId+':'+eventId
   const existing=activePaymentPushes.get(key)
   if(existing)return existing

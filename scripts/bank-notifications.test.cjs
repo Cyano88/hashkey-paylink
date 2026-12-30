@@ -140,3 +140,14 @@ test('invalid Firebase credentials do not block Apple delivery',async()=>{
  await e.push();await e.push(e.two)
  assert.equal(e.apple.length,1);assert.equal(e.sends.length,0)
 })
+
+test('a restart cannot replay old Pocket Cash credits or withdrawals',async()=>{
+ for(const event of ['gateway','cash-send']){
+  const e=env();await e.add('a')
+  const cash={...notice,eventId:'pocket-payment:'+event+':fixture:completed'}
+  for(const age of [11*3600000,600001,-10000])assert.equal(await e.push(e.one,{...cash,occurredAt:Date.now()-age}),false)
+  assert.equal(e.sends.length,0)
+  assert.equal(await e.push(e.one,{...cash,occurredAt:Date.now()-570000}),true)
+  assert(Number.parseInt(e.sends[0].android.ttl)<=30)
+ }
+})
