@@ -36,3 +36,11 @@ test('fee visibility cannot release a pending payment or permit retry',async()=>
   assert.equal(paid.amount,'0.123863')
   assert.equal(paid.feeAmount,'0.055494')
 })
+
+test('Pocket Cash keeps the refund separate from the full debit', () => {
+  const paid = {amountUsdc:'0.068539', platformFeeUsdc:'0.00017', serviceCash:{}, cashFeeUsdc:'0.055324'}
+  assert.equal(row(paid).refundAmount,undefined)
+  const refund=row({...paid,state:'refunded'})
+  assert.equal(refund.amount,'0.123863')
+  assert.equal(refund.refundAmount,'0.068539')
+})

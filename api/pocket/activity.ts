@@ -294,6 +294,8 @@ export function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabl
       ? { billToken: intent.purchasedCode }
       : {}),
     ...(refundAction ? { refundAction } : {}),
+    ...(intent.serviceCash && ['refund_eligible','refund_submitted','refunding','refunded'].includes(intent.state)
+      ? { refundAmount: intent.amountUsdc } : {}),
     ...(intent.refundTxHash ? { refundTxHash: intent.refundTxHash } : {}),
   }
 }
