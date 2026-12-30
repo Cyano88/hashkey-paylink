@@ -1,14 +1,13 @@
 import {expiredBeforeDispatch} from './gateway-dispatch.mjs'
-import {createHash,randomUUID} from 'node:crypto'
+import {randomUUID} from 'node:crypto'
 import {scanSolana,solanaDelivery} from './gateway-solana-delivery.mjs'
 import {deliveryBatch,serviceBatch} from './gateway-delivery.mjs'
 
-// Only the existing authenticated Bills pilot may vend before finality by default.
+// Bills can use verified inclusion by default. eSIM still waits for finality unless enabled.
 export function earlyServiceReceipt(owner,payment){
+ if(!owner)return false
  const mode=process.env.POCKET_SERVICE_FAST_RECEIPTS
- if(mode==='true')return /^service:(bill|esim):/.test(payment)
- return mode===undefined && payment.startsWith('service:bill:') && !!owner &&
-  createHash('sha256').update(owner).digest('hex')===process.env.POCKET_SERVICE_CASH_OWNER_SHA256
+ return mode==='true'?/^service:(bill|esim):/.test(payment):mode===undefined&&payment.startsWith('service:bill:')
 }
 
 // Only a matching, single-intent Circle response can price a cash transfer receipt.

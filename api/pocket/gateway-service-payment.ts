@@ -69,14 +69,9 @@ export async function pendingServiceStatus(service:Service,query=queryDurablePos
  return {unsent:rows.length===0,fee:fee&&/^\d{1,18}$/.test(fee)?fee:undefined}
 }
 
-// One authenticated account for the controlled release. No global or wildcard fallback.
-export function serviceCashAllowed(owner:string,target=process.env.POCKET_SERVICE_CASH_OWNER_SHA256){
- return !!owner&&!!target&&/^[a-f0-9]{64}$/.test(target)&&createHash('sha256').update(owner).digest('hex')===target
-}
-
 export async function servicePayment(owner:string,b:Record<string,unknown>,treasury:string,
  read:()=>Promise<Service>,reserve:(cash:ServiceReservation)=>Promise<unknown>):Promise<Record<string,unknown>>{
- check(serviceCashAllowed(owner))
+ check(typeof owner==='string'&&owner.trim().length>0)
  const {bankGatewayRuntime}=await import('./gateway-review.js')
  const {ready,clients,journal,arcEnabled}=bankGatewayRuntime()
  check(ready&&clients.base)

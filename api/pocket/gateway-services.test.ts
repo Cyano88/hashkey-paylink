@@ -52,3 +52,13 @@ test('refuse stale, mismatched, already started and wrongly priced orders',async
  await assert.rejects(reviewServiceCash('user',{kind:'bill',item:bill},treasury,{...deps,now:()=>clock+=60}))
  assert.equal(calls,1)
 })
+
+test('independent accounts can review their own Bills and eSIM quotes only',async()=>{
+ for(const owner of ['first','second']){
+  const deps={links,now:()=>100,estimate:async()=>({state:'estimate' as const,credit:'10025000',estimatedFee:'1000',maxDebit:'10026000'})}
+  for(const service of [{kind:'bill' as const,item:{...bill,ownerId:owner}},{kind:'esim' as const,item:{...esim,ownerId:owner}}]){
+   assert.equal((await reviewServiceCash(owner,service,treasury,deps)).state,'estimate')
+   await assert.rejects(reviewServiceCash(owner==='first'?'second':'first',service,treasury,deps))
+  }
+ }
+})

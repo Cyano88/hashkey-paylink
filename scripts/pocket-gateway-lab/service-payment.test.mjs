@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHash,randomBytes} from 'node:crypto'
+import {randomBytes} from 'node:crypto'
 import {decodeFunctionData,parseAbi,encodeEventTopics,encodeAbiParameters,padHex} from 'viem'
 import {multiAuthorization} from '../../api/pocket/gateway-multi.mjs'
 import {earlyServiceReceipt,multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
 import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
-import {claimBillHandoffs,serviceEvidence,pendingRefundIds,serviceCashAllowed,serviceDetails,serviceDelivery,serviceNeverSent} from '../../api/pocket/gateway-service-payment.ts'
+import {claimBillHandoffs,serviceEvidence,pendingRefundIds,servicePayment,serviceDetails,serviceDelivery,serviceNeverSent} from '../../api/pocket/gateway-service-payment.ts'
 import {refundBatch} from '../../api/pocket/gateway-service-refund.ts'
 import {verifyServiceRefund} from '../../api/pocket/gateway-deposit-proof.ts'
 import {token,gateway} from '../../api/pocket/gateway-fast-base.ts'
@@ -104,13 +104,11 @@ test('service dispatch is bound to the quote, authorized once and recovered from
     return journal.drain(base,null,undefined,target)
   }
   const target={owner:'u',payment:order.payment}
-  const pilot=process.env.POCKET_SERVICE_CASH_OWNER_SHA256
   const previous=process.env.POCKET_SERVICE_FAST_RECEIPTS
   try{
     delete process.env.POCKET_SERVICE_FAST_RECEIPTS
-    process.env.POCKET_SERVICE_CASH_OWNER_SHA256=createHash('sha256').update('u').digest('hex')
     assert.equal(earlyServiceReceipt('u',order.payment),kind==='bill')
-    assert.equal(earlyServiceReceipt('other',order.payment),false)
+    assert.equal(earlyServiceReceipt('other',order.payment),kind==='bill')
     if(kind==='esim')process.env.POCKET_SERVICE_FAST_RECEIPTS='true'
     assert.equal((await scan(target)).funded,0,'attestation alone cannot release a bill')
     logs=[att,mint]
@@ -142,8 +140,6 @@ test('service dispatch is bound to the quote, authorized once and recovered from
     assert.equal((await serviceEvidence(service,query,true)).tx,hash)
     assert.equal(posts,1)
   }finally{
-    if(pilot===undefined)delete process.env.POCKET_SERVICE_CASH_OWNER_SHA256
-    else process.env.POCKET_SERVICE_CASH_OWNER_SHA256=pilot
     if(previous===undefined)delete process.env.POCKET_SERVICE_FAST_RECEIPTS
     else process.env.POCKET_SERVICE_FAST_RECEIPTS=previous
   }
@@ -183,8 +179,8 @@ test('refund waits for the exact recipient, treasury, canonical block and Gatewa
  assert.equal(await check(),false)
 })
 
-test('pilot access requires the configured authenticated account',()=>{
- const hash=createHash('sha256').update('tester').digest('hex')
- assert.equal(serviceCashAllowed('tester',hash),true)
- for(const [user,selector] of [['other',hash],['',hash],['tester','*'],['tester',''],['tester',hash+','+hash]])assert.equal(serviceCashAllowed(user,selector),false)
+test('missing identity cannot prepare or submit a service payment',async()=>{
+ for(const action of ['cash-prepare','cash-confirm'])for(const owner of [undefined,'',' ']){
+  await assert.rejects(servicePayment(owner,{action},treasury,async()=>assert.fail('unauthorized read'),async()=>assert.fail('unauthorized reserve')),/Payment unavailable/)
+ }
 })
