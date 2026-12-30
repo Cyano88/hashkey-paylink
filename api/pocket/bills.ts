@@ -756,7 +756,9 @@ export async function reconcilePocketBillExecutionByResource(intentId: string) {
     const { reconcileSubmittedPocketBillRefund } = await import('./bills-refunds.js')
     intent = await reconcileSubmittedPocketBillRefund(intent.id)
   }
+  // A concurrent handoff may have just called VTpass. Let it finish before requerying.
   const canRequery = Boolean(intent.providerAttemptedAt)
+    && (!intent.serviceCash || (intent.state !== 'delivered' && Date.now()-Number(intent.providerAttemptedAt)>=15000))
     && ['vending', 'pending', 'delivered', 'provider_failed_unverified', 'refund_eligible', 'needs_review'].includes(intent.state)
   if (canRequery) {
     try {

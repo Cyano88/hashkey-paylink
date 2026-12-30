@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash,randomBytes} from 'node:crypto'
 import {decodeFunctionData,parseAbi,encodeEventTopics,encodeAbiParameters,padHex} from 'viem'
 import {multiAuthorization} from '../../api/pocket/gateway-multi.mjs'
-import {multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
+import {earlyServiceReceipt,multiJournal} from '../../api/pocket/gateway-multi-journal.mjs'
 import {transferHash} from '../../api/pocket/gateway-delivery.mjs'
 import {claimBillHandoffs,serviceEvidence,pendingRefundIds,serviceCashAllowed,serviceDetails,serviceDelivery,serviceNeverSent} from '../../api/pocket/gateway-service-payment.ts'
 import {refundBatch} from '../../api/pocket/gateway-service-refund.ts'
@@ -25,9 +25,8 @@ test('service dispatch is bound to the quote, authorized once and recovered from
  }})])
  assert.deepEqual(await pendingRefundIds('bills',query),['existing'])
  const journal=multiJournal(query)
- for(const domain of [6,26]){
-  const kind=domain===26?'esim':'bill'
-  const item={id:kind,ownerId:'u',payerWallet:payer,treasuryAddress:treasury,amountUsdc:'2',quoteExpiresAt:Date.now()+120000,
+ for(const [domain,kind] of [[6,'bill'],[26,'esim'],[26,'bill']]){
+  const item={id:kind+domain,ownerId:'u',payerWallet:payer,treasuryAddress:treasury,amountUsdc:'2',quoteExpiresAt:Date.now()+120000,
     price:{total:'2'},expiresAt:Date.now()+120000,payer,treasury}
   const service={kind,item}
   const order={...serviceDetails(service),owner:'u',state:'review',kind,destinationDomain:6}
@@ -86,16 +85,28 @@ test('service dispatch is bound to the quote, authorized once and recovered from
     return journal.drain(base,null,undefined,target)
   }
   const target={owner:'u',payment:order.payment}
+  const pilot=process.env.POCKET_SERVICE_CASH_OWNER_SHA256
   const previous=process.env.POCKET_SERVICE_FAST_RECEIPTS
   try{
-    process.env.POCKET_SERVICE_FAST_RECEIPTS='true'
+    delete process.env.POCKET_SERVICE_FAST_RECEIPTS
+    process.env.POCKET_SERVICE_CASH_OWNER_SHA256=createHash('sha256').update('u').digest('hex')
+    assert.equal(earlyServiceReceipt('u',order.payment),kind==='bill')
+    assert.equal(earlyServiceReceipt('other',order.payment),false)
+    if(kind==='esim')process.env.POCKET_SERVICE_FAST_RECEIPTS='true'
     assert.equal((await scan(target)).funded,0,'attestation alone cannot release a bill')
     logs=[att,mint]
     assert.equal((await scan({...target,owner:'wrong'})).funded,0)
+    const originalBlock=base.getBlock
+    base.getBlock=async()=>({number:finalHeight,hash:'0x'+'a'.repeat(64)})
+    assert.equal((await scan(target)).funded,0,'reject noncanonical mint')
+    assert.equal(await serviceDelivery(service,query),null)
+    base.getBlock=originalBlock
     assert.equal((await scan(target)).funded,1)
     assert.equal(await serviceDelivery(service,query),hash)
     assert.equal(await serviceEvidence(service,query,true),null,'refund requires finality')
-    assert.deepEqual((await claimBillHandoffs(query)).map(r=>r.payment),kind==='bill'?[target.payment]:[])
+    assert.deepEqual(await claimBillHandoffs(query,'service:bill:other'),[])
+    const claims=await Promise.all([claimBillHandoffs(query,target.payment),claimBillHandoffs(query)])
+    assert.deepEqual(claims.flat().map(r=>r.payment),kind==='bill'?[target.payment]:[])
     assert.deepEqual(await claimBillHandoffs(query),[],'handoff lease excludes concurrent checks')
     process.env.POCKET_SERVICE_FAST_RECEIPTS='false'
     assert.equal(await serviceDelivery(service,query),null,'unfinalized evidence gated')
@@ -105,6 +116,8 @@ test('service dispatch is bound to the quote, authorized once and recovered from
     assert.equal((await serviceEvidence(service,query,true)).tx,hash)
     assert.equal(posts,1)
   }finally{
+    if(pilot===undefined)delete process.env.POCKET_SERVICE_CASH_OWNER_SHA256
+    else process.env.POCKET_SERVICE_CASH_OWNER_SHA256=pilot
     if(previous===undefined)delete process.env.POCKET_SERVICE_FAST_RECEIPTS
     else process.env.POCKET_SERVICE_FAST_RECEIPTS=previous
   }

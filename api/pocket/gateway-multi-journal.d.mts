@@ -1,5 +1,6 @@
 import type {queryDurablePostgres} from '../render-durable-store.js'
 import type {PublicClient} from 'viem'
+export function earlyServiceReceipt(owner:string,payment:string):boolean
 // Only the read/recovery surface is exposed to the server.
 export function multiJournal(query:typeof queryDurablePostgres,notify?:(owner:string,id:string)=>void):{
   withArcGiftSource<T>(owner:string,address:string,run:()=>Promise<T>):Promise<T>

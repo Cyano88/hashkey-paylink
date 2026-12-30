@@ -4,6 +4,7 @@ import {readCircleLink} from '../privy-circle-link.js'
 import {queryDurablePostgres} from '../render-durable-store.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 import {cashReviewKey} from './gateway-send.js'
+import {earlyServiceReceipt} from './gateway-multi-journal.mjs'
 import {multiAuthorization} from './gateway-multi.mjs'
 import {serviceTerms,type Service,type ServiceReservation} from './gateway-services.js'
 
@@ -35,7 +36,7 @@ export async function serviceEvidence(service:Service,query=queryDurablePostgres
   AND proofs->0->>'serviceRevision'=$4 AND proofs->0->>'recipient'=$5
   AND proofs->0->>'domain'=$6 AND (proofs->0->>'units')::bigint=$3
   AND dispatched<to_timestamp($7::double precision/1000)`,
-  [service.item.ownerId,payment,total,revision,recipient,String(cash.domain),expiresAt,!finalOnly&&process.env.POCKET_SERVICE_FAST_RECEIPTS==='true'])
+  [service.item.ownerId,payment,total,revision,recipient,String(cash.domain),expiresAt,!finalOnly&&earlyServiceReceipt(service.item.ownerId,payment)])
  if(!rows.length)return null
  check(rows.length===1&&/^0x[a-f0-9]{64}$/.test(rows[0].tx))
  return rows[0]
@@ -119,11 +120,12 @@ export async function servicePayment(owner:string,b:Record<string,unknown>,treas
  const result=await auth.confirm(owner,order.payment,b.token,[{domain,signature:b.signature}])
  // The journal lease serializes this bounded wake-up with background recovery.
  // It only reads settlement proofs and never calls confirm again.
- if(result.state==='checking'&&process.env.POCKET_SERVICE_FAST_RECEIPTS==='true'){
+ if(result.state==='checking'&&earlyServiceReceipt(owner,order.payment)){
   const base=clients.base
   const observe=async()=>{
    for(let i=0;i<4;i++){
     const scan=await journal.drain(base,clients.arc,undefined,{owner,payment:order.payment})
+    if(scan.funded && order.kind==='bill')await handoffBills(order.payment)
     if(!scan.retryMs||scan.funded||i===3)break
     await new Promise(resolve=>setTimeout(resolve,scan.retryMs!+100))
    }
@@ -163,7 +165,11 @@ export async function recoverServiceBills(){
  if(Date.now()-lastBillCheck<15000)return
  lastBillCheck=Date.now()
  void recoverSubmittedRefunds().catch(()=>console.warn('[gateway] refund scan deferred'))
- const rows=await claimBillHandoffs()
+ await handoffBills()
+}
+
+async function handoffBills(payment?:string){
+ const rows=await claimBillHandoffs(queryDurablePostgres,payment)
  for(const row of rows){
   try{
    const {reconcilePocketBillExecutionByResource}=await import('./bills.js')
@@ -174,15 +180,15 @@ export async function recoverServiceBills(){
  }
 }
 
-export async function claimBillHandoffs(query=queryDurablePostgres){
+export async function claimBillHandoffs(query=queryDurablePostgres,payment?:string){
  const {rows}=await query<{payment:string;claim:string}>(`UPDATE pocket_gateway_multi_v1
   SET proofs=jsonb_set(proofs,'{0,serviceCheck}',to_jsonb(extract(epoch from now())::bigint))
   WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1
-   WHERE payment LIKE 'service:bill:%' AND transactions IS NOT NULL
+   WHERE payment LIKE 'service:bill:%' AND transactions IS NOT NULL AND ($2::text IS NULL OR payment=$2)
    AND (due IS NULL OR ($1::boolean AND proofs->0->>'serviceObserved'='true' AND dispatched>now()-interval '15 minutes'))
    AND proofs->0->>'serviceDone' IS NULL
    AND coalesce((proofs->0->>'serviceCheck')::bigint,0)<extract(epoch from now())-60
    ORDER BY coalesce((proofs->0->>'serviceCheck')::bigint,0),dispatched LIMIT 4 FOR UPDATE SKIP LOCKED)
-  RETURNING payment,claim`,[process.env.POCKET_SERVICE_FAST_RECEIPTS==='true'])
+  RETURNING payment,claim`,[process.env.POCKET_SERVICE_FAST_RECEIPTS!=='false',payment??null])
  return rows
 }

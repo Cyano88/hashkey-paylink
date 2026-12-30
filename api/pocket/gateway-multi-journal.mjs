@@ -1,7 +1,15 @@
 import {expiredBeforeDispatch} from './gateway-dispatch.mjs'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {scanSolana,solanaDelivery} from './gateway-solana-delivery.mjs'
 import {deliveryBatch,serviceTransfer} from './gateway-delivery.mjs'
+
+// Only the existing authenticated Bills pilot may vend before finality by default.
+export function earlyServiceReceipt(owner,payment){
+ const mode=process.env.POCKET_SERVICE_FAST_RECEIPTS
+ if(mode==='true')return /^service:(bill|esim):/.test(payment)
+ return mode===undefined && payment.startsWith('service:bill:') && !!owner &&
+  createHash('sha256').update(owner).digest('hex')===process.env.POCKET_SERVICE_CASH_OWNER_SHA256
+}
 
 // Only a matching, single-intent Circle response can price a cash transfer receipt.
 export function withdrawalFee(proof,fees){
@@ -122,15 +130,16 @@ export function multiJournal(query,notify){
  }
  async function drain(base,arc,solana=solanaDelivery,target){
   // User status reads and scheduled recovery share the same database lease.
-  const fastServices=process.env.POCKET_SERVICE_FAST_RECEIPTS==='true'
+  const fastServices=target?earlyServiceReceipt(target.owner,target.payment):false
   const filter=target?"AND owner=$1 AND payment=$2 AND (payment LIKE 'cash-send:%' OR ($3::boolean AND payment LIKE 'service:%')) AND dispatched>now()-interval '45 seconds' AND transactions IS NULL AND attempts<4":""
 
   const jobs=await sql(`UPDATE pocket_gateway_multi_v1 SET attempts=attempts+1,
    due=CASE WHEN transactions IS NULL THEN now()+interval '90 seconds'
+    WHEN proofs->0->>'serviceObserved'='true' AND dispatched>now()-interval '30 minutes' THEN now()+interval '2 minutes'
     ELSE now()+least(60,5*greatest(1,attempts))*interval '1 minute' END
    WHERE claim IN (SELECT claim FROM pocket_gateway_multi_v1 WHERE due<=now() ${filter}
     ORDER BY (transactions IS NOT NULL),due LIMIT 3 FOR UPDATE SKIP LOCKED)
-   RETURNING claim,payment,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`,target?[target.owner,target.payment,fastServices]:[])
+   RETURNING claim,owner,payment,proofs,total,attempts,transactions,dispatched<now()-interval '15 minutes' AS overdue`,target?[target.owner,target.payment,fastServices]:[])
   const counts={funded:0,deferred:0,overdue:0}
   const scanBase=deliveryBatch(base),scanArc=arc&&deliveryBatch(arc)
   for(const job of jobs){
@@ -138,7 +147,7 @@ export function multiJournal(query,notify){
     const network=job.proofs[0]?.destinationDomain
     const receipt=job.proofs[0]?.sendReceipt
     const cash=job.payment.startsWith('cash-send:')&&job.proofs.length===1&&(receipt?.ownWallet===true||receipt?.externalSend===true)
-    const service=fastServices&&/^service:(bill|esim):/.test(job.payment)&&job.proofs.length===1&&serviceTransfer(job.proofs[0])
+    const service=earlyServiceReceipt(job.owner,job.payment)&&job.proofs.length===1&&serviceTransfer(job.proofs[0])
     const early=(cash||service)&&!job.transactions&&!job.overdue
     const scan=network===5?(rows,total)=>scanSolana(rows,total,solana,early):network===26?scanArc:scanBase
     if(!scan)throw Error('Missing destination client')
