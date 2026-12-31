@@ -38,10 +38,18 @@ await service.reconcile('owner',a.id);assert.equal((await service.get('owner',a.
 assert.equal(JSON.stringify(stored).includes('secret-install-code'),false)
 assert.equal((await service.installation('owner',a.id)).iccid,'12345')
 await assert.rejects(service.installation('stranger',a.id),/NOT_FOUND/)
+const listed=async()=> (await service.publicList('owner')).find(item=>item.id===a.id)
+assert.equal((await listed()).planStatus,'uninstalled')
+assert.equal(JSON.stringify(await listed()).includes('secret-install-code'),false)
+assert.equal((await service.publicList('stranger')).length,0)
 const originalProfiles=supplier.profiles
+supplier.profiles=async()=>[{...(await originalProfiles())[0],status:'IN_USE',expiresAt:new Date(time-1).toISOString()}]
+await service.installation('owner',a.id)
+assert.equal((await listed()).planStatus,'expired')
 supplier.profiles=async()=>[{...(await originalProfiles())[0],apn:'plus',smdpStatus:'INSTALLATION',status:'IN_USE'}]
 assert.equal((await service.installation('owner',a.id)).apn,'plus')
 assert.equal((await service.installation('owner',a.id)).status,'IN_USE')
+assert.equal((await listed()).planStatus,'active')
 supplier.profiles=async()=>[{...(await originalProfiles())[0],iccid:'different-profile',apn:'wrong'}]
 assert.equal((await service.installation('owner',a.id)).apn,'plus','Never apply another profile settings')
 supplier.profiles=async()=>{throw Error('provider unavailable')}

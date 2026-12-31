@@ -306,6 +306,25 @@ export function createEsimOrderService(options: {
       const result = await options.refund(claim)
       return mutate(data => { const item = owned(data, ownerId, id); item.refundTransactionId = result.transactionId; item.refundTxHash = result.txHash; if (result.confirmed) item.state = 'refunded'; return item })
     },
+    async publicList(ownerId: string) {
+      // Read only the owner's last verified profiles. Never expose setup credentials
+      // or infer plan expiry from the payment quote deadline.
+      return (await this.list(ownerId)).map(item => {
+        const order = publicEsimIntent(item)
+        if (item.state !== 'ready' || !item.profileCipher || item.topUpFor) return order
+        try {
+          const profile = decryptProfile(item.profileCipher, item.id)
+          const status = String(profile.status || '').toUpperCase()
+          const expiry = Date.parse(String(profile.expiresAt || ''))
+          const planStatus = ['EXPIRED','USED_EXPIRED','UNUSED_EXPIRED'].includes(status) || expiry <= now() ? 'expired'
+            : ['USED_UP','USEDUP'].includes(status) || (Number(profile.totalVolume)>0 && Number(profile.usedVolume)>=Number(profile.totalVolume)) ? 'depleted'
+            : status === 'IN_USE' ? 'active'
+            : ['INSTALLATION','ENABLED','DISABLED'].includes(String(profile.smdpStatus || '').toUpperCase()) ? 'installed'
+            : ['NEW','GOT_RESOURCE'].includes(status) ? 'uninstalled' : undefined
+          return { ...order, planStatus }
+        } catch { return order }
+      })
+    },
     async list(ownerId: string) {
       return Object.values((await storage.read<Data>(key) ?? empty()).intents).filter(item => item.ownerId === ownerId && item.state !== 'quoted').sort((a, b) => b.createdAt - a.createdAt)
     },

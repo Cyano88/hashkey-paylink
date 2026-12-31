@@ -73,7 +73,7 @@ export async function pocketEsimOrdersHandler(req: Request, res: Response) {
   try { user = await verifiedPrivyUser(req) } catch { return res.status(401).json({ error: 'Sign in to view your eSIMs.' }) }
   try {
     const { service, circle } = current(), owner = user.userId
-    if (req.method === 'GET') return res.json({ orders: (await service.list(owner)).map(publicEsimIntent), purchaseEnabled: esimPurchaseConfigured() })
+    if (req.method === 'GET') return res.json({ orders: await service.publicList(owner), purchaseEnabled: esimPurchaseConfigured() })
     const body = req.body || {}
     if (body.action === 'quote') {
       if (!esimPurchaseConfigured()) throw Error('ESIM_PURCHASE_DISABLED')
