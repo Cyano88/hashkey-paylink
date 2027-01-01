@@ -31,7 +31,7 @@ function parse(token){
  requireGrant(typeof token==='string'&&/^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(token))
  return token.split('.')[0]
 }
-export function mountHosted(app,{read,mutate,verify,profiles,handler,assets,limit}){
+export function mountHosted(app,{read,listGrants,mutate,verify,profiles,handler,assets,limit}){
  function issue(id,g){
   const access=id+'.'+random(),refresh=id+'.'+random()
   const ttl=Math.min(3600,Math.floor((g.until-Date.now())/1000))
@@ -115,12 +115,33 @@ export function mountHosted(app,{read,mutate,verify,profiles,handler,assets,limi
    if(req.headers.origin&&req.headers.origin!==origin)return res.sendStatus(403)
    const {userId:owner}=await verify(req)
    const {action,id,profile}=req.body||{}
+   if(action==='connections'){
+    const [rows,choices,epoch]=await Promise.all([listGrants(owner,prefix),sandboxProfiles(owner),read(epochKey(owner))])
+    const names=new Map(choices.map(p=>[p.id,p.name]))
+    const connections=rows.filter(row=>row.epoch===(epoch??null)&&valid(row)).map(row=>({
+     id:row.id,name:row.name||'Local agent',profile:names.get(row.profile)||'Profile unavailable',expiresAt:Number(row.until)
+    }))
+    return res.json({connections})
+   }
    if(action==='disconnect'){
     await mutate(epochKey(owner),()=>random())
     return res.json({ok:true})
    }
    requireGrant(typeof id==='string'&&/^[a-f0-9]{64}$/.test(id))
+   if(action==='revoke'){
+    await mutate(grantKey(id),current=>{
+     requireGrant(valid(current)&&current.owner===owner&&current.refresh)
+     return {until:0}
+    })
+    return res.json({ok:true})
+   }
    const g=await read(grantKey(id))
+   if(action==='status'){
+    requireGrant(valid(g)&&g.owner===owner&&(g.code||g.refresh))
+    const epoch=await read(epochKey(owner))??null
+    requireGrant(epoch===g.epoch)
+    return res.json({connected:Boolean(g.refresh)})
+   }
    requireGrant(valid(g)&&g.state&&!g.code)
    const choices=await sandboxProfiles(owner)
    if(action==='review')return res.json({client:g.name,callback:g.redirect,profiles:choices})

@@ -12,8 +12,8 @@ test('hosted agent OAuth and test checkout',async t=>{
  const db=new Map(),app=express()
  app.use((req,res,next)=>{req.headers.host='developer.hashpaylink.com';next()})
  app.use(express.json())
- mountHosted(app,{read:async k=>structuredClone(db.get(k)),mutate:async(k,fn)=>{const v=fn(structuredClone(db.get(k)));db.set(k,v);return v},
- verify:async(req)=>{if(req.headers.authorization!=='Bearer owner')throw Object.assign(Error(),{status:401});return {userId:'test'}},
+ mountHosted(app,{listGrants:async(owner,prefix)=>[...db.entries()].filter(([key,g])=>key.startsWith(prefix+'grant:')&&g.owner===owner&&g.refresh).map(([key,g])=>({...g,id:key.split(':').pop(),name:db.get(prefix+'client:'+g.client).client_name})),read:async k=>structuredClone(db.get(k)),mutate:async(k,fn)=>{const v=fn(structuredClone(db.get(k)));db.set(k,v);return v},
+ verify:async(req)=>{if(req.headers.authorization==='Bearer other')return {userId:'other'};if(req.headers.authorization!=='Bearer owner')throw Object.assign(Error(),{status:401});return {userId:'test'}},
  profiles:async()=>[{id:'personal',name:'Personal'},{id:'business_ready123',type:'business',name:'Lunchroom'},
  {id:'business_legacy01',type:'business',name:'Business profile not set',needsSetup:true},
  {id:'business_legacy02',type:'business',name:'Business profile not set'}],handler:createDeveloperSandboxHandler,assets:SANDBOX_ASSETS,limit:(q,r,next)=>next()})
@@ -43,7 +43,10 @@ test('hosted agent OAuth and test checkout',async t=>{
  assert.equal((await consent('approve','business_legacy02')).status,400)
  const denied=await (await consent('deny','personal',await authorize())).json()
  assert.equal(new URL(denied.redirect).searchParams.get('error'),'access_denied')
+ const list=async()=> (await (await consent('connections')).json()).connections
  const url=new URL((await (await consent('approve')).json()).redirect)
+ assert.deepEqual(await list(),[])
+ assert.deepEqual(await (await consent('status')).json(),{connected:false})
  assert.equal(url.searchParams.get('state'),params.state)
  assert.equal((await consent('approve')).status,400)
  const token=body=>fetch(base+'/token',{method:'POST',body:new URLSearchParams({client_id,resource,...body})})
@@ -52,6 +55,19 @@ test('hosted agent OAuth and test checkout',async t=>{
  assert.equal((await token({...exchange,resource:'https://example.com'})).status,400)
  const {access_token,refresh_token}=await (await token(exchange)).json()
  assert.ok(access_token)
+ assert.deepEqual(await (await consent('status')).json(),{connected:true})
+ const [row]=await list()
+ assert.deepEqual(row,{id,name:'Codex',profile:'Personal',expiresAt:db.get('hashpaylink:mcp:v1:grant:'+id).until})
+ for(const action of ['status','revoke'])assert.equal((await post('/api/mcp/consent',{id,action},'Bearer other')).status,400)
+ const second=await authorize()
+ const redirect=new URL((await (await consent('approve','business_ready123',second)).json()).redirect)
+ const other=await (await token({...exchange,code:redirect.searchParams.get('code')})).json()
+ assert.ok(other.access_token)
+ assert.equal((await list()).length,2)
+ assert.equal((await consent('revoke','personal',second)).status,200)
+ assert.equal((await post('/api/mcp',{},'Bearer '+other.access_token)).status,401)
+ assert.equal((await token({grant_type:'refresh_token',refresh_token:other.refresh_token})).status,400)
+ assert.deepEqual(await list(),[row])
  assert.equal((await token(exchange)).status,400)
  const client=new Client({name:'demo',version:'1'})
  t.after(()=>client.close())
@@ -69,6 +85,8 @@ test('hosted agent OAuth and test checkout',async t=>{
  assert.equal((await token(refresh)).status,400)
  assert.equal((await post('/api/mcp',{},'Bearer '+access_token)).status,401)
  await consent('disconnect')
+ assert.deepEqual(await list(),[])
+ assert.equal((await consent('status')).status,400)
  assert.equal((await post('/api/mcp',{},'Bearer '+next.access_token)).status,401)
  assert.equal((await token({...refresh,refresh_token:next.refresh_token})).status,400)
 })

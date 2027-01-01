@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import {useState} from 'react'
+import {useState,useRef} from 'react'
 import {ChevronDown, Copy, Check} from 'lucide-react'
 import {copyToClipboard} from '../lib/utils'
 import codex from './agent-icons/codex-color.svg'
@@ -48,21 +48,46 @@ function RenderSetup({app}:{app:App}){
 }
 export default function ConnectAgent({app}:{app?:App}){
  const [agent,select]=useState(0)
- const {getAccessToken}=usePrivy()
+ const {getAccessToken,user}=usePrivy()
+ type Connection={id:string;name:string;profile:string;expiresAt:number}
+ const [list,setList]=useState<{owner?:string;rows:Connection[]}>()
+ const [selected,setSelected]=useState('')
+ const [loading,setLoading]=useState(false)
+ const revision=useRef(0)
+ const rows=list?.owner===user?.id?list?.rows:undefined
+ async function refresh(){
+  const current=++revision.current
+  setLoading(true)
+  setSelected('')
+  setStatus('')
+  try{
+   const data=await manage({action:'connections'})
+   if(!Array.isArray(data.connections))throw Error()
+   if(current===revision.current)setList({owner:user?.id,rows:data.connections})
+  }catch{if(current===revision.current){setList(undefined);setStatus('Could not load connections. Try again.')}}
+  finally{if(current===revision.current)setLoading(false)}
+ }
  const [status,setStatus]=useState('')
  const config=['codex mcp add hashpaylink --url '+endpoint,'claude mcp add --transport http hashpaylink '+endpoint,JSON.stringify({mcpServers:{hashpaylink:{url:endpoint}}},null,2)][agent]
  const cursorLink='cursor://anysphere.cursor-deeplink/mcp/install?name=hashpaylink&config='+encodeURIComponent(btoa(JSON.stringify({url:endpoint})))
- async function disconnect(){
+ async function manage(body:{action:string;id?:string}){
+  const token=await getAccessToken()
+  if(!token)throw Error()
+  const res=await fetch('/api/mcp/consent',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)})
+  if(!res.ok)throw Error()
+  return res.json()
+ }
+ async function disconnect(id?:string){
   setStatus('Disconnecting...')
   try{
-   const token=await getAccessToken()
-   if(!token)throw Error()
-   const res=await fetch('/api/mcp/consent',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({action:'disconnect'})})
-   if(!res.ok||!(await res.json()).ok)throw Error()
-   setStatus('All agents disconnected.')
+   if(!(await manage(id?{action:'revoke',id}:{action:'disconnect'})).ok)throw Error()
+   setList({owner:user?.id,rows:id?(rows||[]).filter(row=>row.id!==id):[]})
+   setSelected('')
+   setStatus(id?'Agent disconnected.':'All agents disconnected.')
   }catch{setStatus('Could not disconnect. Try again.')}
  }
- return <details className="group mb-5 rounded-2xl border border-gray-200 bg-white text-gray-950 dark:border-white/10 dark:bg-white/[.03] dark:text-white">
+ const busy=loading||status==='Disconnecting...'
+ return <details onToggle={e=>{if(e.currentTarget.open&&!busy)void refresh()}} className="group mb-5 rounded-2xl border border-gray-200 bg-white text-gray-950 dark:border-white/10 dark:bg-white/[.03] dark:text-white">
   <summary className="flex min-h-16 cursor-pointer list-none items-center gap-3 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
    <span className="flex -space-x-1 group-open:hidden">{agents.map(([name],i)=><span key={name} className="grid h-8 w-8 place-items-center rounded-full border border-gray-100 bg-white dark:border-white/10 dark:bg-neutral-900"><Icon index={i}/></span>)}</span>
    Connect AI agent<ChevronDown size={17} className="ml-auto transition-transform group-open:rotate-180"/>
@@ -77,14 +102,27 @@ export default function ConnectAgent({app}:{app?:App}){
     <Snippet key={config} text={config} label="agent setup"/>
    </div>}
    <p className="text-gray-600 dark:text-gray-400">{['If sign-in does not open, run codex mcp login hashpaylink.','Open /mcp in Claude Code and select hashpaylink.','Enable Hash PayLink in Cursor MCP settings.'][agent]} Choose a sandbox profile and approve access.</p>
+   <section className="border-t border-gray-200 pt-2 dark:border-white/10">
+    <div className="flex items-center justify-between"><h3 className="font-semibold">Connected agents</h3>
+     <button type="button" className="min-h-11 text-xs" disabled={busy} onClick={()=>void refresh()}>{loading?'Loading?':'Refresh'}</button></div>
+    {!loading&&rows?.length===0&&<p className="text-gray-500">No agents connected.</p>}
+    {rows?.map(row=><div key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 py-3 dark:border-white/10">
+     <div className="min-w-0 flex-1"><p className="truncate font-semibold" dir="auto">{row.name}</p>
+      <p className="break-words text-xs leading-5 text-gray-600 dark:text-gray-400">{row.profile} ? Expires {new Date(row.expiresAt).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}</p></div>
+     {selected===row.id?<div className="flex w-full items-center gap-5">
+       <button type="button" disabled={busy} className="min-h-11 text-red-600 dark:text-red-400" onClick={()=>void disconnect(row.id)}>Confirm disconnect</button>
+       <button type="button" disabled={busy} onClick={()=>setSelected('')}>Cancel</button></div>:
+      <button type="button" disabled={busy} className="min-h-11 text-xs font-medium" onClick={()=>{setStatus('');setSelected(row.id)}}>Disconnect</button>}
+    </div>)}
+    {status!=='confirm'&&<p role="status">{status}</p>}
+   </section>
    {app&&<RenderSetup key={app.id} app={app}/>}
    <details><summary className="cursor-pointer font-medium">Advanced</summary>
     <Snippet label="server URL" text={endpoint}/>
     {agent===2&&<><p className="mt-3">Manual Cursor configuration</p><Snippet text={config} label="agent setup"/></>}
     {status==='confirm'?<div className="mt-4"><p>Disconnect agents from all your sandbox profiles?</p>
      <button type="button" className="mr-5 min-h-11 text-red-600" onClick={()=>void disconnect()}>Disconnect all</button>
-     <button type="button" onClick={()=>setStatus('')}>Cancel</button></div>:<button type="button" className="min-h-11" disabled={status==='Disconnecting...'} onClick={()=>setStatus('confirm')}>Disconnect all agents</button>}
-    {status!=='confirm'&&<p role="status">{status}</p>}
+     <button type="button" onClick={()=>setStatus('')}>Cancel</button></div>:<button type="button" className="min-h-11" disabled={busy} onClick={()=>{setSelected('');setStatus('confirm')}}>Disconnect all agents</button>}
    </details>
   </div>
  </details>

@@ -191,7 +191,7 @@ import partnerAccessHandler from './api/partner-access.js'
 import {mountHosted} from './packages/mcp/hosted.mjs'
 import {createDeveloperSandboxHandler} from './api/developer-sandbox.js'
 import {SANDBOX_ASSETS} from './src/lib/developerSandbox.js'
-import {readDurableJson,mutateDurableJson} from './api/render-durable-store.js'
+import {readDurableJson,mutateDurableJson,withDurablePostgresTransaction} from './api/render-durable-store.js'
 import developerProjectsHandler,{verifyDeveloper,developerProfilesForOwner} from './api/developer-projects.js'
 import operationsSessionHandler from './api/operations-access.js'
 import operationsTeamHandler from './api/operations-team.js'
@@ -325,6 +325,19 @@ app.use('/api', (req, res, next) => {
 
 const qrLimiter = createQrRateLimit()
 mountHosted(app,{
+ listGrants:(owner:string,prefix:string)=>withDurablePostgresTransaction(async db=>{
+   // Include grants issued before connection management was introduced.
+   const {rows}=await db.query(`
+     select substr(g.store_key,length($2::text)+1) as id, g.value->>'profile' as profile,
+            g.value->>'epoch' as epoch, g.value->>'until' as until, c.value->>'client_name' as name
+     from render_durable_kv g
+     left join render_durable_kv c on c.store_key=$3::text || (g.value->>'client')
+     where g.store_key like ($2::text || '%') and g.value->>'owner'=$1
+       and g.value ? 'refresh' and (g.value->>'until')::bigint > $4
+     order by (g.value->>'until')::bigint desc
+   `,[owner,prefix+'grant:',prefix+'client:',Date.now()])
+   return rows
+ }),
  read:readDurableJson,mutate:mutateDurableJson,verify:verifyDeveloper,profiles:developerProfilesForOwner,
  handler:createDeveloperSandboxHandler,assets:SANDBOX_ASSETS,
  limit:rateLimit({name:'developer-mcp',windowMs:60_000,max:100})

@@ -12,7 +12,8 @@ Cursor: open the install link in the developer portal or use the server URL.
 Use a local public OAuth client with PKCE S256, a loopback HTTP callback with
 an explicit port and state. Sign in on the developer domain and choose a
 sandbox profile. Access tokens expire within an hour. Rotated refresh tokens
-expire with the original grant after 30 days. Advanced > Disconnect all agents
+expire with the original grant after 30 days. Connected agents lists sandbox connections across the signed-in owner's profiles.
+Disconnect removes one grant including its refresh token. Advanced > Disconnect all agents
 invalidates existing hosted grants across profiles. No live payment access.
 Keep request bodies, authorization headers and callback URLs out of logs.
 
