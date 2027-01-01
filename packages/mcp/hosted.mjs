@@ -45,6 +45,11 @@ export function mountHosted(app,{read,mutate,verify,profiles,handler,assets,limi
   requireGrant((await read(epochKey(g.owner))??null)===g.epoch)
   return g
  }
+ async function sandboxProfiles(owner){
+  return (await profiles(owner)).filter(p=>p.id==='personal'||(
+   p.type==='business'&&!p.needsSetup&&typeof p.name==='string'&&p.name.trim()&&p.name.trim()!=='Business profile not set'
+  )).map(({id,name})=>({id,name}))
+ }
  const provider={
   clientsStore:{
    async registerClient(client){
@@ -117,7 +122,7 @@ export function mountHosted(app,{read,mutate,verify,profiles,handler,assets,limi
    requireGrant(typeof id==='string'&&/^[a-f0-9]{64}$/.test(id))
    const g=await read(grantKey(id))
    requireGrant(valid(g)&&g.state&&!g.code)
-   const choices=(await profiles(owner)).map(({id,name})=>({id,name}))
+   const choices=await sandboxProfiles(owner)
    if(action==='review')return res.json({client:g.name,callback:g.redirect,profiles:choices})
    requireGrant(action==='deny'||action==='approve'&&choices.some(p=>p.id===profile))
    const epoch=await read(epochKey(owner))??null
@@ -149,7 +154,7 @@ export function mountHosted(app,{read,mutate,verify,profiles,handler,assets,limi
   const {owner,profile}=info.extra
   let allowed
   async function request(query,body,reference){
-   allowed??=(await profiles(owner)).some(p=>p.id===profile)
+   allowed??=(await sandboxProfiles(owner)).some(p=>p.id===profile)
    if(!allowed)throw new SandboxError('Reconnect to an available profile.')
    if(query.view==='capabilities')return {businessSimulation:1}
    const response={status(){return this},json(data){this.data=data}}

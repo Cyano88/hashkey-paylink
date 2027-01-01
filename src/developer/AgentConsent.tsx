@@ -1,10 +1,11 @@
 import {useEffect,useState} from 'react'
+import {Building2,Check,UserRound,Plug} from 'lucide-react'
 import {usePrivy} from '@privy-io/react-auth'
 import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
 
 type Review={client:string;callback:string;profiles:{id:string;name:string}[]}
 export default function AgentConsent(){
- const {ready,authenticated,getAccessToken}=usePrivy()
+ const {ready,authenticated,getAccessToken,user}=usePrivy()
  const id=new URLSearchParams(location.search).get('id')
  const [review,setReview]=useState<Review>()
  const [profile,setProfile]=useState('')
@@ -27,7 +28,7 @@ export default function AgentConsent(){
    setProfile(data.profiles.length===1?data.profiles[0].id:'')
   }).catch(()=>{if(active)setError('Request unavailable. Connect again from your agent.')})
   return ()=>{active=false}
- },[id,ready,authenticated])
+ },[id,ready,authenticated,user?.id])
  async function respond(action:'approve'|'deny'){
   setBusy(true)
   try{
@@ -37,19 +38,31 @@ export default function AgentConsent(){
    location.assign(url.href)
   }catch{setError('Could not complete this request. Connect again from your agent.');setBusy(false)}
  }
- return <main className="mx-auto max-w-md px-5 py-12 text-gray-950 dark:text-white">
-  <h1 className="mb-5 text-2xl font-semibold">Connect AI agent</h1>
-  {!ready?<p>Loading sign-in...</p>:!authenticated?<PocketEmailLogin context="developer"/>:error?<p role="alert">{error}</p>:!review?<p>Loading request...</p>:<>
-   <p className="break-words text-lg font-medium">{review.client}</p>
-   <p className="mt-2 text-sm leading-6">Allow this agent to read and simulate payments, earnings and withdrawals in one sandbox. Live payments, wallets and keys stay private.</p>
-   <label className="mt-6 block text-sm font-medium">Sandbox profile</label>
-   {review.profiles.map(p=><label key={p.id} className="mt-2 flex cursor-pointer items-center gap-3 rounded-xl border border-gray-200 p-4 text-sm dark:border-white/10">
-    <input type="radio" name="profile" checked={profile===p.id} onChange={()=>setProfile(p.id)}/>{p.name}
-   </label>)}
-   <p className="my-5 text-sm leading-6 text-gray-500 dark:text-gray-400">Only approve a connection you started on this computer. The agent supplied its name. Access lasts up to 30 days.</p>
-   <code className="block break-all text-xs">{review.callback}</code>
-   <button disabled={busy||!profile} onClick={()=>void respond('approve')} className="developer-primary mt-6 w-full disabled:opacity-50">Allow sandbox access</button>
-   <button disabled={busy} className="mt-2 min-h-12 w-full text-sm" onClick={()=>void respond('deny')}>Cancel</button>
-  </>}
+ return <main className="portal-console min-h-screen px-5 py-8 text-gray-950 dark:text-white sm:py-16">
+  <div className="mx-auto max-w-md">
+   <div className="mb-7 flex items-center justify-center gap-2 text-sm font-semibold"><img src="/hash-logo-transparent.png" alt="" className="h-7 w-7 dark:invert"/>Hash PayLink</div>
+   {!ready?<p>Loading sign-in...</p>:!authenticated?<PocketEmailLogin context="developer"/>:error?<p role="alert">{error}</p>:!review?<p>Loading request...</p>:<>
+    <div className="mb-4 flex justify-center"><Plug size={24} aria-hidden/></div>
+    <h1 className="break-words text-center text-2xl font-semibold tracking-tight">Connect {review.client}</h1>
+    <p className="mt-3 text-center text-sm leading-6 text-gray-600 dark:text-gray-300">Allow this agent to read and simulate payments, earnings and withdrawals for up to 30 days. Live funds and API keys stay private.</p>
+    <fieldset disabled={busy} className="mt-7">
+     <legend className="mb-3 text-sm font-semibold">Choose a sandbox profile</legend>
+     <div className="divide-y divide-gray-200 overflow-hidden rounded-xl border border-gray-200 dark:divide-white/10 dark:border-white/10">
+      {review.profiles.map(p=>{
+       const Icon=p.id==='personal'?UserRound:Building2
+       return <label key={p.id} className="flex min-h-14 cursor-pointer items-center gap-3 px-4 py-3 text-sm font-medium focus-within:ring-2 focus-within:ring-inset hover:bg-gray-50 dark:hover:bg-white/5">
+        <input type="radio" name="profile" className="sr-only" checked={profile===p.id} onChange={()=>setProfile(p.id)}/>
+        <Icon size={18} className="shrink-0" aria-hidden/><span className="min-w-0 flex-1 break-words">{p.name}</span>
+        {profile===p.id&&<Check size={18} aria-hidden/>}
+       </label>
+      })}
+     </div>
+    </fieldset>
+    <p className="mt-5 text-sm leading-5 text-gray-600 dark:text-gray-400">The agent provided its name. Only approve a request you started on this computer.</p>
+    <details className="mt-2 text-xs"><summary className="cursor-pointer py-2">Connection details</summary><code className="block break-all">{review.callback}</code></details>
+    <button disabled={busy||!profile} onClick={()=>void respond('approve')} className="developer-primary mt-5 w-full disabled:opacity-50">Allow sandbox access</button>
+    <button disabled={busy} className="mt-2 min-h-12 w-full text-sm font-medium" onClick={()=>void respond('deny')}>Cancel</button>
+   </>}
+  </div>
  </main>
 }

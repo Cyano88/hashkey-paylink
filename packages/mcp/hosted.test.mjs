@@ -14,7 +14,9 @@ test('hosted agent OAuth and test checkout',async t=>{
  app.use(express.json())
  mountHosted(app,{read:async k=>structuredClone(db.get(k)),mutate:async(k,fn)=>{const v=fn(structuredClone(db.get(k)));db.set(k,v);return v},
  verify:async(req)=>{if(req.headers.authorization!=='Bearer owner')throw Object.assign(Error(),{status:401});return {userId:'test'}},
- profiles:async()=>[{id:'personal',name:'Personal'}],handler:createDeveloperSandboxHandler,assets:SANDBOX_ASSETS,limit:(q,r,next)=>next()})
+ profiles:async()=>[{id:'personal',name:'Personal'},{id:'business_ready123',type:'business',name:'Lunchroom'},
+ {id:'business_legacy01',type:'business',name:'Business profile not set',needsSetup:true},
+ {id:'business_legacy02',type:'business',name:'Business profile not set'}],handler:createDeveloperSandboxHandler,assets:SANDBOX_ASSETS,limit:(q,r,next)=>next()})
  const listen=app.listen(0,'127.0.0.1')
  t.after(()=>listen.close())
  await new Promise(resolve=>listen.once('listening',resolve))
@@ -36,7 +38,9 @@ test('hosted agent OAuth and test checkout',async t=>{
  const consent=(action,profile='personal',requestId=id)=>post('/api/mcp/consent',{id:requestId,action,profile},'Bearer owner')
  assert.equal((await post('/api/mcp/consent',{action:'review',id})).status,401)
  assert.equal((await consent('approve','other')).status,400)
- assert.equal((await consent('review')).status,200)
+ assert.deepEqual((await (await consent('review')).json()).profiles.map(p=>p.name),['Personal','Lunchroom'])
+ assert.equal((await consent('approve','business_legacy01')).status,400)
+ assert.equal((await consent('approve','business_legacy02')).status,400)
  const denied=await (await consent('deny','personal',await authorize())).json()
  assert.equal(new URL(denied.redirect).searchParams.get('error'),'access_denied')
  const url=new URL((await (await consent('approve')).json()).redirect)
