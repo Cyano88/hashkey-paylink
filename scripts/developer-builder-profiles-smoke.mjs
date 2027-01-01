@@ -1,9 +1,21 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import {createDeveloperProjectsHandler} from '../api/developer-projects.ts'
 import {createDeveloperSandboxHandler} from '../api/developer-sandbox.ts'
 import {builderProfilesForProjects,projectBuilderProfileId} from '../src/lib/builderProfiles.ts'
 const stores=new Map();let owner='owner-a',sequence=0
 const deps={hasStore:()=>true,portalSecret:()=> 'builder-profile-test-secret-at-least-32-characters',read:async k=>structuredClone(stores.get(k)),mutate:async(k,fn)=>{const value=fn(structuredClone(stores.get(k)));stores.set(k,value);return value},verify:async()=>({userId:owner,email:'builder@example.test'}),requireVerification:()=>true,now:()=>new Date(),createProjectId:()=>`dev_profile${++sequence}12345678`,createKeyId:()=>`key_${++sequence}`,createSecret:p=>p+'_'+sequence,receivingWallets:async()=>({}),validateWebhook:async()=>{},adminEmails:()=>'',adminUserIds:()=>''}
+const images=new Map(),index=new Map()
+deps.logos={
+ list:async id=>index.get(id)||{},image:async id=>images.get(id),
+ change:async(id,key,expected,png)=>{
+  const record=index.get(id)||{}
+  if((record[key]||'')!==expected)throw Object.assign(Error('Changed'),{status:409})
+  images.delete(expected)
+  record[key]=png?crypto.randomUUID():''
+  if(png)images.set(record[key],png)
+  index.set(id,record);return record[key]
+ }
+}
 const handler=createDeveloperProjectsHandler(deps)
 const recorder=()=>({statusCode:200,setHeader(){},status(n){this.statusCode=n;return this},json(b){this.body=b;return this}})
 async function call(body,query={}){const r=recorder();await handler({method:body?'POST':'GET',body,query,headers:{}},r);return r}
@@ -23,6 +35,59 @@ assert.equal(business.type,'business')
 const businessApp=(await app('Business app',{accountType:'business',builderProfileId:business.id})).body.project
 assert.equal(businessApp.builderProfileId,business.id)
 assert.equal(businessApp.businessVerification.status,'not_started')
+{
+ const pixels=Buffer.alloc(192*192*4,127).toString('base64')
+ const logo=async(overrides={})=>{
+  const res=recorder()
+  await handler({method:'PUT',headers:{},query:{},body:{action:'update-logo',scope:'app',pixels,builderProfileId:business.id,projectId:businessApp.id,expectedLogoId:'',...overrides}},res)
+  return res
+ }
+ assert.equal((await logo({pixels:'not an image'})).statusCode,400)
+ assert.equal((await logo({builderProfileId:'personal'})).statusCode,409)
+ owner='owner-b'
+ assert.equal((await logo()).statusCode,404)
+ assert.equal((await logo({scope:'profile'})).statusCode,404)
+ owner='owner-a'
+ const saved=(await logo({scope:'profile',projectId:undefined})).body.logoId
+ const appLogo=(await logo()).body.logoId
+ assert.ok(saved&&appLogo&&saved!==appLogo)
+ assert.equal((await logo()).statusCode,409)
+ const directory=(await call()).body
+ assert.equal(directory.projects.find(p=>p.id===businessApp.id).logoId,appLogo)
+ assert.equal(directory.builderProfiles.find(p=>p.id===business.id).logoId,saved)
+ const img=recorder();img.send=b=>{img.bytes=b}
+ await handler({method:'GET',headers:{},query:{resource:'logo',id:appLogo}},img)
+ assert.equal(img.bytes.subarray(1,4).toString(),'PNG')
+ assert.equal(img.bytes.readUInt32BE(16),192)
+ assert.equal((await logo({pixels:null,expectedLogoId:appLogo})).statusCode,200)
+ assert.ok(!images.has(appLogo)&&images.has(saved))
+ const single=await logo({projectId:personal.id,builderProfileId:'personal'})
+ assert.equal(single.statusCode,200)
+ assert.equal((await logo({scope:'profile',pixels:null,expectedLogoId:saved})).statusCode,200)
+ console.log('Logo upload, app/profile separation, individual ownership, cross-owner denial, stale changes, PNG output and removal passed.')
+}
+{
+ const edit=async(extra={})=>{
+  const r=recorder()
+  await handler({method:'PUT',body:{action:'update-app-details',projectId:businessApp.id,builderProfileId:business.id,
+   expectedUpdatedAt:businessApp.updatedAt,name:businessApp.name,supportEmail:'help@example.org',...extra},query:{},headers:{}},r)
+  return r
+ }
+ assert.equal((await edit({builderProfileId:'personal'})).statusCode,409)
+ assert.equal((await edit({supportEmail:'bad'})).statusCode,400)
+ owner='owner-b'
+ assert.equal((await edit()).statusCode,404)
+ owner='owner-a'
+ const result=await edit({name:'Preview merchant',productionAccess:true,webhookUrl:'https://example.org',capabilities:['marketplace_payments']})
+ assert.equal(result.statusCode,200)
+ assert.equal(result.body.project.name,'Preview merchant')
+ assert.equal(result.body.project.supportEmail,'help@example.org')
+ assert.equal((await edit()).statusCode,409)
+ const after=(await call()).body.projects.find(p=>p.id===businessApp.id)
+ for(const k of ['productionAccess','webhookUrl','capabilities','settlementMode','businessVerification','networks','recipients','keys'])assert.deepEqual(after[k],businessApp[k])
+ assert.equal(after.receiptEmails.enabled,true)
+ assert.equal((await edit({expectedUpdatedAt:after.updatedAt,supportEmail:''})).statusCode,200)
+}
 assert.equal((await app('Mismatched type',{accountType:'individual',builderProfileId:business.id})).statusCode,400)
 response=await call(undefined,{profileId:business.id});assert.deepEqual(response.body.projects.map(p=>p.id),[businessApp.id])
 response=await call(undefined,{profileId:'personal'});assert.deepEqual(response.body.projects.map(p=>p.id),[early.body.project.id,personal.id])
@@ -51,7 +116,7 @@ response=await call();assert.ok(response.body.builderProfiles.some(p=>p.id===leg
 const isolated=new Map()
 const sandbox=createDeveloperSandboxHandler(deps.verify,{read:async k=>structuredClone(isolated.get(k)),mutate:async(k,fn)=>{const next=fn(structuredClone(isolated.get(k)));isolated.set(k,next);return next},resolveProfile:async(actor,id)=>{const profiles=builderProfilesForProjects(Object.values(projectStore.projects).filter(p=>p.ownerId===actor),Object.values(stores.get('hashpaylink:developer-business-profiles:v1').businessProfiles).filter(p=>p.ownerId===actor));if(!profiles.some(p=>p.id===id))throw Object.assign(Error('Profile not found'),{status:404});return id}})
 async function simulation(body,profileId='personal',headers={}){const r=recorder();await sandbox({method:body?'POST':'GET',body,headers,query:profileId===undefined?{}:{profileId}},r);return r}
-const sample={action:'create-checkout',amount:'1.50',network:'xlayer',asset:'USDT',title:'Test',reference:'order-1'}
+const sample={action:'create-checkout',amount:'1.50',network:'base',asset:'USDC',title:'Test',reference:'order-1'}
 assert.equal((await simulation(sample,'personal',{'idempotency-key':'order-1234'})).statusCode,201)
 assert.equal((await simulation(undefined,business.id)).body.payments.length,0)
 assert.equal((await simulation(sample,business.id,{'idempotency-key':'order-1234'})).statusCode,201)

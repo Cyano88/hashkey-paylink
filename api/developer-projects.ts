@@ -182,7 +182,9 @@ export type DeveloperCheckoutPolicy = {
 }
 
 type VerifiedDeveloper = { userId: string; email: string }
+import {businessLogos,logoPixels} from './business-logos.js'
 type Dependencies = {
+  logos?:typeof businessLogos
   marketplaceQuoteRead?:()=>Promise<import('./marketplace/bank-quote-service.js').BankQuoteRequests|undefined>
   marketplaceRead?:()=>Promise<import('./marketplace/repository.js').MarketplaceStore|undefined>
   receivingWallets?: typeof developerReceivingWallets
@@ -313,6 +315,7 @@ async function postPublicWebhook(value: string, payload: string, headers: Record
 }
 
 const defaults: Dependencies = {
+  logos:businessLogos,
   readIdentity: readPocketKycLevel,
   requireVerification: () => true,
   operationsEnv: () => process.env,
@@ -690,6 +693,16 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
       if (!dependencies.hasStore()) return res.status(503).json({ ok: false, error: 'Developer projects are temporarily unavailable.' })
       const secret = dependencies.portalSecret()
       if (secret.length < 32) return res.status(503).json({ ok: false, error: 'Developer project security is not configured.' })
+      if(req.method==='GET'&&req.query?.resource==='logo'){
+        const id=req.query.id
+        if(typeof id!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))return res.status(404).end()
+        const image=await dependencies.logos?.image(id)
+        if(!image)return res.status(404).end()
+        res.setHeader('X-Content-Type-Options','nosniff')
+        res.setHeader('Content-Type','image/png')
+        res.setHeader('Cache-Control','public, max-age=3600')
+        return res.send(Buffer.from(image,'base64'))
+      }
       if (req.query?.resource === 'sandbox') return sandboxHandler(req,res)
       const identity = await dependencies.verify(req)
 
@@ -765,7 +778,7 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           const scope = requireDeveloperAdmin(identity, dependencies, req)
           return res.json(adminProjectIndex(scope ? { projects: Object.fromEntries(Object.entries(store?.projects || {}).filter(([id]) => scope.projectIds.includes(id))) } : store))
         }
-        const profiles=await profilesForOwner(identity.userId)
+        const [profiles,logos]=await Promise.all([profilesForOwner(identity.userId),dependencies.logos?.list(identity.userId)??{} as Record<string,string>])
         const selected=req.query?.profileId
         if(selected!==undefined){if(!validBuilderProfileId(selected)||!profiles.some(p=>p.id===selected))return res.status(404).json({ok:false,error:'Profile not found for this account.'})}
         const projects = Object.values(store?.projects ?? {}).filter(project => project.ownerId === identity.userId && !project.businessPausedAt && project.removal?.status!=='deleted' && (selected===undefined||projectBuilderProfileId(project)===selected))
@@ -773,10 +786,10 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         const identityCheck=await personalResult(identity.userId,projects)
         if(personal&&identityCheck?.level&&identityCheck.level!=='none'&&identityCheck.legalName)personal.fullName=identityCheck.legalName
         return res.json({ok:true,projects:projects.map(project=>{
-          if(project.accountType!=='individual'||!dependencies.readIdentity)return projectPublic(project)
           const verified=identityCheck?.level==='basic'||identityCheck?.level==='advanced'
-          return projectPublic({...project,personalKycVerified:verified})
-        }),builderProfiles:profiles})
+          const record=project.accountType==='individual'&&dependencies.readIdentity?{...project,personalKycVerified:verified}:project
+          return {...projectPublic(record),logoId:logos['app:'+project.id]}
+        }),builderProfiles:profiles.map(p=>logos['profile:'+p.id]?{...p,logoId:logos['profile:'+p.id]}:p)})
       }
 
       if (req.method !== 'POST' && req.method !== 'PUT') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
@@ -852,6 +865,15 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
           return {projects:{},businessProfiles:{...current?.businessProfiles,[profile.id]:{...profile,ownerId:identity.userId}}}
         })
         return res.status(201).json({ok:true,builderProfile:profile})
+      }
+      if(req.method==='PUT'&&action==='update-logo'&&req.body?.scope==='profile'){
+        const {builderProfileId,expectedLogoId,pixels}=req.body
+        if(!dependencies.logos)return res.status(503).json({ok:false})
+        if(typeof expectedLogoId!=='string'||!validBuilderProfileId(builderProfileId))return res.status(400).json({ok:false})
+        const profile=await ownedProfile(identity.userId,builderProfileId)
+        if(profile.needsSetup)return res.status(403).json({ok:false})
+        const id=await dependencies.logos.change(identity.userId,'profile:'+profile.id,expectedLogoId,pixels===null?null:logoPixels(pixels))
+        return res.json({ok:true,logoId:id})
       }
       if (req.method === 'PUT' && action === 'update-profile') {
         const name = clean(req.body?.name, 100)
@@ -1173,6 +1195,37 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
       if (!currentProject) return res.status(404).json({ ok: false, error: 'Developer project not found.' })
 
       if (req.method === 'POST' && action === 'directory-profile') return res.status(410).json({ok:false,error:'Business directory retired.'})
+
+      if(req.method==='PUT'&&action==='update-logo'){
+        const {scope,builderProfileId,expectedLogoId,pixels}=req.body
+        if(!dependencies.logos)return res.status(503).json({ok:false})
+        if(scope!=='app'||typeof expectedLogoId!=='string'||!validBuilderProfileId(builderProfileId))return res.status(400).json({ok:false})
+        const profile=await ownedProfile(identity.userId,builderProfileId)
+        if(profile.needsSetup||currentProject.businessPausedAt||currentProject.operationalStatus==='suspended')return res.status(403).json({ok:false})
+        const id=await dependencies.logos.change(identity.userId,'app:'+currentProject.id,expectedLogoId,pixels===null?null:logoPixels(pixels))
+        return res.json({ok:true,logoId:id})
+      }
+      if(req.method==='PUT' && action==='update-app-details'){
+        const {builderProfileId,expectedUpdatedAt,name,supportEmail}=req.body
+        if(typeof builderProfileId!=='string'||!builderProfileId||typeof expectedUpdatedAt!=='string'||!expectedUpdatedAt||
+          typeof name!=='string'||name.trim().length<2||name.length>100||/[\u0000-\u001f\u007f]/.test(name)||typeof supportEmail!=='string')
+          return res.status(400).json({ok:false,error:'Check the app name and support email.'})
+        const store=await dependencies.mutate(STORE_KEY,current=>{
+          const latest=findOwnedProject(current,projectId,identity.userId)
+          if(!latest||latest.removal||latest.businessPausedAt||latest.operationalStatus==='suspended')throw Object.assign(Error('App unavailable.'),{status:403})
+          if(projectBuilderProfileId(latest)!==builderProfileId||latest.updatedAt!==expectedUpdatedAt)throw Object.assign(Error('Refresh the app before saving.'),{status:409})
+          const updatedAt=new Date(Math.max(dependencies.now().getTime(),Date.parse(latest.updatedAt)+1)).toISOString()
+          let normalized:ReceiptEmailSettings
+          try{
+            normalized=normalizeReceiptEmailSettings({supportEmail,timeZone:latest.receiptEmails?.timeZone},latest.receiptEmails,updatedAt,identity.userId)
+          }catch{throw Object.assign(Error('Check the receipt contact details.'),{status:400})}
+          const receiptEmails={...defaultReceiptEmailSettings,...latest.receiptEmails,enabled:true,supportEmail:normalized.supportEmail}
+          const next={...latest,name:name.trim(),receiptEmails,updatedAt}
+          return {projects:{...current?.projects,[projectId]:next}}
+        })
+        const saved=store.projects[projectId]
+        return res.json({ok:true,project:{id:projectId,builderProfileId,name:saved.name,supportEmail:saved.receiptEmails?.supportEmail,updatedAt:saved.updatedAt}})
+      }
 
       if (req.method === 'PUT' && action === 'configure') {
         const name = clean(req.body?.name, 100)
