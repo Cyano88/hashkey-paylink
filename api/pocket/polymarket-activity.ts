@@ -2,7 +2,7 @@ import {tradeKey,tradeRow,tradeNotice,rowTrade,type MarketTrade} from './polymar
 import {readDurableJson} from '../render-durable-store.js'
 import type {PocketActivityRow} from '../../src/pocket/lib/pocketSchemas.js'
 
-type Job={observed?:{at:number;txHash:string;creditedUnits:string};state:string;amount:string;credited?:string;source?:string;destination?:string;wallet?:string;base?:string;market:string;target?:string;sourceTime?:number;expires:number;creditedAt?:number}
+type Job={polygon?:boolean;polygonWallet?:string;debited?:string;observed?:{at:number;txHash:string;creditedUnits:string};state:string;amount:string;credited?:string;source?:string;destination?:string;wallet?:string;base?:string;market:string;target?:string;sourceTime?:number;expires:number;creditedAt?:number}
 type Journal={current?:Job;history?:Job[]}
 const valid=(s?:string):s is string=>!!s&&/^0x[\da-f]{64}$/i.test(s)&&!/^0x0+$/i.test(s)
 const address=(s?:string):s is string=>!!s&&/^0x[\da-f]{40}$/i.test(s)
@@ -25,7 +25,7 @@ export function marketEvents(funding?:Journal,withdrawal?:Journal){
    if(!seen&&job.state!=='credited')continue
    const j=seen?{...job,destination:seen.txHash,credited:seen.creditedUnits,creditedAt:seen.at}:job
    if(!valid(j.source)||!valid(j.destination)||!units(j.amount)||!units(j.credited))continue
-   const wallet=fund?j.wallet:j.base
+   const wallet=fund?j.wallet:j.polygon?j.polygonWallet:j.base
    if(!address(wallet)||!address(j.market))continue
    const hash=(fund?j.source:j.destination).toLowerCase()
    const ts=j.creditedAt??j.sourceTime??(j.expires-30000)
@@ -33,10 +33,10 @@ export function marketEvents(funding?:Journal,withdrawal?:Journal){
    hashes.add(hash)
    const eventId='polymarket:'+direction+':'+hash
    const label=fund?'Polymarket funded':'Polymarket withdrawal'
-   rows.push({eventId,ts,chain:'base',txHash:hash,assetSymbol:'USDC',amount:decimal(fund?j.amount:j.credited),
+   rows.push({eventId,ts,chain:j.polygon?'polygon':'base',txHash:hash,assetSymbol:'USDC',amount:decimal(fund?(j.debited??j.amount):j.credited),
     source:fund?'wallet-withdrawal':'wallet-deposit',direction:fund?'out':'in',paycrestStatus:seen?'processing':'confirmed',settlementType:'wallet_transfer',
     payer:fund?wallet:j.market,recipient:fund?j.market:wallet,activityLabel:label,memo:label,
-    marketTransfer:{...(seen&&{confirming:true}),direction,amountUnits:j.amount,creditedUnits:j.credited,sourceHash:j.source,txHash:j.destination,at:ts}
+    marketTransfer:{...(j.polygon?{polygon:true}:{}),...(seen&&{confirming:true}),direction,amountUnits:j.debited??j.amount,creditedUnits:j.credited,sourceHash:j.source,txHash:j.destination,at:ts}
    } as PocketActivityRow)
   }
  }
@@ -51,7 +51,7 @@ export async function readMarketEvents(owner:string){
 }
 type Events=ReturnType<typeof marketEvents>
 function walletRow(row:PocketActivityRow){
- return row.chain==='base'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&['wallet-withdrawal','wallet-deposit','wallet-transfer'].includes(row.source??'')
+ return (row.chain==='base'||row.chain==='polygon')&&(!row.assetSymbol||row.assetSymbol==='USDC')&&['wallet-withdrawal','wallet-deposit','wallet-transfer'].includes(row.source??'')
 }
 export function mergeMarketEvents(rows:PocketActivityRow[],events:Events){
  // Main Activity shows wallet movements only. Trades belong in Predict.
@@ -69,7 +69,7 @@ export function marketNotice(row:PocketActivityRow){
  const fund=transfer.direction==='fund'
  const cents=(BigInt(transfer.creditedUnits)+5000n)/10000n
  const amount=BigInt(transfer.creditedUnits)<10000n?'<0.01':String(cents/100n)+'.'+String(cents%100n).padStart(2,'0')
- return {occurredAt:row.ts,title:fund?'Polymarket funded':'Withdrawal received',body:fund?amount+' pUSD added to your Polymarket balance.':amount+' USDC received on Base.',
+ return {occurredAt:row.ts,title:fund?'Polymarket funded':'Withdrawal received',body:fund?amount+' pUSD added to your Polymarket balance.':amount+' USDC received on '+(row.chain==='polygon'?'Polygon':'Base')+'.',
   path:'/activity?receipt='+encodeURIComponent(row.eventId),tag:'pocket-'+row.eventId}
 }
 // Called after a matched observation or final credit is persisted. The worker uses the
@@ -87,10 +87,12 @@ export async function notifyMarketCredit(owner:string,direction:'fund'|'withdraw
 export function deferMarketPush(row:PocketActivityRow,events:Events,now:number){
  if(!walletRow(row))return false
  return events.pending.some(j=>{
+  if(row.chain!==(j.polygon?'polygon':'base'))return false
   if(j.wallet&&row.direction==='out'){
    if(valid(j.source))return j.source.toLowerCase()===row.txHash.toLowerCase()
    return !!j.target&&row.recipient?.toLowerCase()===j.target.toLowerCase()&&row.ts>=j.expires-60000&&now-j.expires<600000
   }
-  return !!j.base&&row.direction==='in'&&row.recipient?.toLowerCase()===j.base.toLowerCase()&&row.ts>=j.expires-60000&&now-j.expires<600000
+  const wallet=j.polygon?j.polygonWallet:j.base
+  return !!wallet&&row.direction==='in'&&row.recipient?.toLowerCase()===wallet.toLowerCase()&&row.ts>=j.expires-60000&&now-j.expires<600000
  })
 }

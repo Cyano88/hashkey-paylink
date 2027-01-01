@@ -1,3 +1,5 @@
+import {polygonCalls} from '../../src/pocket/lib/polygonPredict.js'
+import {polygonQuote,polygonSettlement} from './polymarket-polygon.js'
 import {splitCandidate,splitReceipt} from './polymarket-withdraw-split.js'
 import {randomUUID} from 'node:crypto'
 import {createPublicClient,http,parseAbi,encodeFunctionData,erc20Abi,getAddress,zeroAddress,recoverTypedDataAddress,type Address,type Hex} from 'viem'
@@ -9,9 +11,9 @@ import {followMarketDelivery,bridgePage,confirmedReceipt,creditCandidate,verifyM
 import {matchedHistory,reconcileSource} from './polymarket-funding-match.js'
 import {consumePocketPaymentApproval} from './payment-security.js'
 
-type Account={owner:Address;market:Address;base:Address}
+type Account={polygonWallet?:Address;owner:Address;market:Address;base:Address}
 type Stage='review'|'sign'|'submitting'|'submitted'|'sent'|'credited'|'failed'
-type Job=Account&{observed?:{at:number;txHash:Hex;creditedUnits:string};reads?:number;bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
+type Job=Account&{polygon?:boolean;observed?:{at:number;txHash:Hex;creditedUnits:string};reads?:number;bridgeId?:Hex;exitId?:Hex;reference?:Hex;failure?:'deadline'|'deadline_rejected';id:string;amount:string;feeUsdUnits?:string;minimumUnits?:string;estimate:string;expires:number;state:Stage;target?:Address;nonce?:string;deadline?:string;relayId?:string;source?:Hex;destination?:Hex;creditedAt?:number;credited?:string;after?:number}
 type DB={current?:Job;history:Job[]}
 const key=(id:string)=>'pocket:polymarket:withdraw:v1:'+id
 const relay='https://relayer-v2.polymarket.com'
@@ -89,14 +91,14 @@ function route(j:Job):FundingRoute{
 function history(db:DB){return db.history.filter(j=>j.state==='credited').map(j=>({...j,...route(j)}))}
 export function batch(j:Job){
  check(j.target&&j.deadline&&j.nonce)
- const calls=[{target:getAddress(cash.token),value:'0',data:encodeFunctionData({abi:erc20Abi,functionName:'transfer',args:[j.target,BigInt(j.amount)]})}]
+ const calls=j.polygon?polygonCalls(false,{...j,wallet:j.polygonWallet!,minimumUnits:j.minimumUnits!}):[{target:getAddress(cash.token),value:'0',data:encodeFunctionData({abi:erc20Abi,functionName:'transfer',args:[j.target,BigInt(j.amount)]})}]
  return {domain:{name:'DepositWallet',version:'1',chainId:137,verifyingContract:j.market},primaryType:'Batch' as const,
   types:{Call:[{name:'target',type:'address'},{name:'value',type:'uint256'},{name:'data',type:'bytes'}],
   Batch:[{name:'wallet',type:'address'},{name:'nonce',type:'uint256'},{name:'deadline',type:'uint256'},{name:'calls',type:'Call[]'}]},
   message:{wallet:j.market,nonce:j.nonce,deadline:j.deadline,calls}}
 }
 function presentWithdrawal(j:Job,now:number){
- return {id:j.id,state:j.state,amountUnits:j.amount,estimatedReceiveUnits:j.estimate,...(j.feeUsdUnits&&{feeUsdUnits:j.feeUsdUnits}),...(j.minimumUnits&&{minimumUnits:j.minimumUnits}),expires:j.expires,
+ return {...(j.polygon?{polygon:true}:{}),id:j.id,state:j.state,amountUnits:j.amount,estimatedReceiveUnits:j.estimate,...(j.feeUsdUnits&&{feeUsdUnits:j.feeUsdUnits}),...(j.minimumUnits&&{minimumUnits:j.minimumUnits}),expires:j.expires,
   ...((j.state==='submitted'||j.state==='sent')&&j.after!==undefined&&{retryAfterMs:Math.max(0,j.after-now)}),
   ...(j.state==='failed'&&j.failure&&{failure:j.failure}),
   ...(j.state==='credited'&&{at:j.creditedAt,creditedUnits:j.credited,txHash:j.destination,sourceHash:j.source,matchKind:'reconciled'})}
@@ -106,7 +108,7 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
  const view=(j:Job)=>presentWithdrawal(j,d.now())
  async function current(user:string,a:Account,id:string){
   const db=await d.read(user),j=db?.current
-  check(j&&j.id===id&&j.market===a.market&&j.base===a.base&&j.owner===a.owner)
+  check(j&&j.id===id&&j.market===a.market&&j.base===a.base&&(!j.polygon||!!j.polygonWallet&&j.polygonWallet===a.polygonWallet)&&j.owner===a.owner)
   return {db,j}
  }
  async function update(user:string,j:Job,patch:Partial<Job>){
@@ -122,8 +124,19 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
  }
  async function review(user:string,a:Account,amount:string){
   check(units(amount))
-  const [minimum,available]=await Promise.all([d.minimum(),d.balance(a.market)])
+  const [minimum,available]=await Promise.all([a.polygonWallet?1:d.minimum(),d.balance(a.market)])
   check(BigInt(amount)>=BigInt(Math.ceil(minimum*1e6))&&BigInt(available)>=BigInt(amount))
+  if(a.polygonWallet){
+   const quote=await polygonQuote(false,amount)
+   const job:Job={...a,...quote,amount,id:d.uuid(),state:'review'}
+   polygonCalls(false,{...job,wallet:a.polygonWallet,minimumUnits:quote.minimumUnits})
+   const result=await d.update(user,s=>{
+    const prev=s.current
+    check(!prev||['review','failed','credited','sign'].includes(prev.state))
+    return {current:job,history:prev?.state==='credited'?[prev,...s.history]:s.history}
+   })
+   return view(result.current!)
+  }
   const q=await d.quote(bridgeRequest('withdraw',amount,a))
   check(units(q.estToTokenBaseUnit)&&typeof q.quoteId==='string'&&q.quoteId.trim())
   const result=await d.update(user,s=>{
@@ -135,7 +148,13 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
  }
  async function authorize(user:string,a:Account,id:string,proof:string){
   const {db,j}=await current(user,a,id)
-  check(j.state==='review'&&j.expires>d.now()&&proof&&await d.approve(proof,user))
+  check(!!j.polygon===!!a.polygonWallet&&j.state==='review'&&j.expires>d.now()&&proof&&await d.approve(proof,user))
+  if(j.polygon){
+   const [available,nonce]=await Promise.all([d.balance(a.market),d.nonce(a.owner)])
+   check(BigInt(available)>=BigInt(j.amount)&&/^\d{1,78}$/.test(nonce)&&j.expires>d.now()+5000)
+   const signed=await update(user,j,{target:j.polygonWallet,nonce,deadline:String(Math.floor(j.expires/1000)),state:'sign'})
+   return {...view(signed),typedData:batch(signed),target:j.polygonWallet}
+  }
   // Start address resolution only after proof consumption. Keep all checks before signing.
   const [available,nonce,{target,page}]=await Promise.all([d.balance(a.market),d.nonce(a.owner),(async()=>{
    const target=getAddress(await d.address(a))
@@ -189,6 +208,14 @@ export function withdrawals(overrides:Partial<typeof deps>={}){
    if(['STATE_FAILED','STATE_INVALID'].includes(row.state))return view(await update(user,r,{state:'failed'}))
    if(row.state!=='STATE_CONFIRMED'||!/^0x[0-9a-f]{64}$/i.test(row.transactionHash))return view(r)
    source=row.transactionHash as Hex
+  }
+  if(r.polygon){
+   const result=await d.receipt('credit',source)
+   if(!result||result.provisional)return view(r)
+   if(result.receipt.status==='reverted')return view(await update(user,r,{state:'failed',source}))
+   check(!db.history.some(old=>old.source?.toLowerCase()===source.toLowerCase()))
+   const receipt=polygonSettlement(false,{...r,wallet:r.polygonWallet!,minimumUnits:r.minimumUnits!},source,result.receipt)
+   return view(await update(user,r,{state:'credited',source,destination:source,credited:receipt.credited,creditedAt:result.time}))
   }
   const path=route(r),proof=await d.receipt('credit',source)
   if(!proof||!verifyMovement(proof.receipt,source,path,'source'))return view(r)
