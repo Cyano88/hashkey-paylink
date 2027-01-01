@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js'
 import {resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {spawnSync} from 'node:child_process'
-const entry=resolve(process.env.MCP_TEST_ENTRY||'server.mjs')
+const entry=process.env.MCP_TEST_ENTRY?resolve(process.env.MCP_TEST_ENTRY):fileURLToPath(new URL('./server.mjs',import.meta.url))
 test('live credentials refused',()=>{
  const p=spawnSync(process.execPath,[entry,'--portal'],{env:{HASHPAYLINK_TEST_KEY:'hpl_live_example'},encoding:'utf8'})
  assert.equal(p.status,1)
