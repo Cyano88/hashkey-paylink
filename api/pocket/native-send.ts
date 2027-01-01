@@ -1,3 +1,4 @@
+import {pocketPolygonAccess} from './polygon-access.js'
 import {networkEnabled} from '../../src/lib/networkAvailability.js'
 import {POCKET_EURC} from '../../src/pocket/lib/pocketEurc.js'
 import {nativeSendPilotAllowed} from './native-send-pilot.js'
@@ -34,7 +35,7 @@ export function createNativeSendHandler(overrides:Partial<typeof defaults>={}){
   const network=(q?.network||req.body?.network) as NativeEvmNetwork
   if(!Object.hasOwn(nativeEvmNetworks,network))return res.status(400).json({ok:false,error:'Choose a supported network.'})
   if(action==='quote'||action==='execute'){
-   if(!networkEnabled(network))return res.status(409).json({ok:false,error:'Choose an active network.'})
+   if(!networkEnabled(network)&&!(network==='polygon'&&await pocketPolygonAccess(ownerId,d.readLink)))return res.status(409).json({ok:false,error:'Choose an active network.'})
    const asset=req.body.asset
    if(asset!==undefined&&asset!==(q?.asset??nativeEvmNetworks[network].symbol)&&!(action==='quote'&&network==='base'&&asset==='EURC'))return res.status(400).json({ok:false,error:'Choose the correct asset for this network.'})
   }

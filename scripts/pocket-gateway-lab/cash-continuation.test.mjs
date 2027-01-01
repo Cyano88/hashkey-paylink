@@ -23,3 +23,13 @@ for(const kind of ['stable','swap','sol'])test('Bound completion '+kind,async()=
  assert.equal(await authorize(auth,row,read,once),true)
  assert.equal(await authorize(auth,row,read,once),false)
 })
+
+test('Only an exact confirmed Polygon cash transfer to Arc can resume',async()=>{
+ const ref='0x'+'b'.repeat(64)
+ const row={ownerId:'owner',status:'completed',metadata:{gatewayFunding:'true',source:'polygon',destination:'arc',txHash:ref,amount:'1',destinationTxHash:'0x'+'a'.repeat(64)}}
+ const check=(overrides={},metadata={})=>verifiedCashSource('owner','wallet','arc',ref,'1000000',undefined,async(owner,key,action)=>
+  owner==='owner'&&action==='wallet.bridge'&&key==='pocket:bridge:polygon:'+ref?{...row,...overrides,metadata:{...row.metadata,...metadata}}:undefined)
+ assert.equal(await check(),true)
+ for(const bad of [{ownerId:'other'},{status:'submitted'}])assert.equal(await check(bad),false)
+ for(const bad of [{source:'base'},{destination:'base'},{gatewayFunding:'false'},{amount:'2'},{destinationTxHash:''}])assert.equal(await check({},bad),false)
+})

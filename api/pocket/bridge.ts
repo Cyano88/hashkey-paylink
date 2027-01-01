@@ -1,3 +1,4 @@
+import {pocketPolygonAccess} from './polygon-access.js'
 import {bridgeQuoteErrorFields} from './bridge-quote-error.js'
 import {listDirectCctpPending,acknowledgeDirectCctpDelivery} from './direct-cctp-reservation.js'
 import {listSolanaCctpPending,acknowledgeSolanaCctpDelivery} from './solana-cctp-reservation.js'
@@ -70,7 +71,7 @@ export function createPocketBridgeHandler(overrides: Partial<Dependencies> = {})
         const source = network(req.body?.source)
         const destination = network(req.body?.destination)
         const purpose=req.body?.purpose
-        const gatewayFunding=req.body?.gatewayFunding===true&&(source==='base'||source==='solana')&&destination==='arc'&&!purpose&&!req.body?.funding
+        const gatewayFunding=req.body?.gatewayFunding===true&&(source==='base'||source==='solana'||source==='polygon')&&destination==='arc'&&!purpose&&!req.body?.funding
         if(purpose!==undefined&&(purpose!=='cash'||destination!=='base'||req.body?.funding))throw Object.assign(new Error('Invalid Cash funding reference.'),{status:400})
         const amount = String(req.body?.amount ?? '').trim()
         parseUsdcAmount(amount)
@@ -124,6 +125,7 @@ export function createPocketBridgeHandler(overrides: Partial<Dependencies> = {})
       const destination = network(req.body?.destination)
       const purpose=req.body?.purpose
       if(purpose!==undefined&&(purpose!=='cash'||destination!=='base'||req.body?.funding))throw Object.assign(new Error('Invalid Cash funding reference.'),{status:400})
+      if((source==='polygon'||destination==='polygon')&&!await pocketPolygonAccess(identity.userId,dependencies.readLink))return res.status(409).json({ok:false,error:'Choose an active network.'})
       const transferUnits = parseUsdcAmount(String(req.body?.amount ?? ''))
       const [sourceLink, destinationLink] = await Promise.all([
         dependencies.readLink(circleLinkKey(identity.userId, source, 'payment')),

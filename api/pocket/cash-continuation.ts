@@ -27,13 +27,17 @@ async function readSource(owner:string,kind:string,id:string):Promise<Source|und
  return {binding:m.cashBinding,owner,wallet:m.walletAddress,network:'base',units:String(parseUnits(m.amountOut,6))}
 }
 // A fresh PIN may resume the exact settled proceeds, never an arbitrary small debit.
-export async function verifiedCashSource(owner:string,wallet:string,chain:'base'|'arc',ref:string,units:string,read=readSource){
+export async function verifiedCashSource(owner:string,wallet:string,chain:'base'|'arc',ref:string,units:string,read=readSource,lookup?:typeof import('../circle-pocket-action-journal.js').findCirclePocketAction){
  const match=chain==='base'?/^(swap|stable):([a-zA-Z0-9_-]{1,128})$/.exec(ref):null
  if(chain==='base'&&!match)return false
- const cctpSource=/^0x[a-fA-F0-9]{64}$/.test(ref)?'base':/^[1-9A-HJ-NP-Za-km-z]{87,88}$/.test(ref)?'solana':null
+ let cctpSource=/^0x[a-fA-F0-9]{64}$/.test(ref)?'base':/^[1-9A-HJ-NP-Za-km-z]{87,88}$/.test(ref)?'solana':null
  if(chain==='arc'&&cctpSource){
-  const {findCirclePocketAction}=await import('../circle-pocket-action-journal.js')
-  const row=await findCirclePocketAction(owner,'pocket:bridge:'+cctpSource+':'+ref,'wallet.bridge')
+  const findCirclePocketAction=lookup??(await import('../circle-pocket-action-journal.js')).findCirclePocketAction
+  let row=await findCirclePocketAction(owner,'pocket:bridge:'+cctpSource+':'+ref,'wallet.bridge')
+  if(!row&&cctpSource==='base'){
+   cctpSource='polygon'
+   row=await findCirclePocketAction(owner,'pocket:bridge:polygon:'+ref,'wallet.bridge')
+  }
   const m=row?.metadata
   return row?.ownerId===owner&&row.status==='completed'&&m?.gatewayFunding==='true'&&m.destination==='arc'&&m.source===cctpSource&&m.txHash===ref&&(cctpSource==='base'||!!m.destinationTxHash)&&
    /^\d{1,10}(?:\.\d{1,6})?$/.test(m.amount||'')&&String(parseUnits(m.amount,6))===units
