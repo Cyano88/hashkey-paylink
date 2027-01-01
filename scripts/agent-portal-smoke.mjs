@@ -1,7 +1,7 @@
 // Run against scripts/developer-portal-preview.mjs with the same DEVELOPER_PREVIEW_PORT.
 import assert from 'node:assert/strict'
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright')
-const browser=await chromium.launch({channel:'chrome',headless:true})
+const browser=await chromium.launch({channel:'chrome',headless:true,ignoreDefaultArgs:['--disable-popup-blocking']})
 try{
 const p=await browser.newPage()
 p.on('pageerror',e=>console.log(e.message.slice(0,90)))
@@ -9,8 +9,8 @@ p.setDefaultTimeout(5000)
 const home='http://127.0.0.1:'+(process.env.DEVELOPER_PREVIEW_PORT||'4319')+'/'
 let hits=0
 await p.context().route('http://127.0.0.1:4260/**',r=>{hits++;return r.fulfill({body:'Callback received'})})
-for(const mode of ['success','blocked','expired']){
-const before=hits;await p.setViewportSize({width:390,height:845})
+for(const mode of ['success','desktop','blocked','expired']){
+const before=hits;await p.setViewportSize({width:mode==='desktop'?1440:390,height:845})
 await p.goto(home+'mcp/authorize?id=demo')
 await p.getByText('Demo store',{exact:true}).click()
 await p.evaluate(mode=>{
@@ -23,7 +23,7 @@ await p.evaluate(mode=>{
  return Response.json({connected:++tries===2})
  }
 },mode)
-if(mode==='blocked')await p.frames().find(f=>f.url()==='about:srcdoc').evaluate(()=>window.open=()=>null)
+if(mode==='blocked')await p.evaluate(()=>{document.querySelector('iframe[title="Local agent callback"]').contentWindow.open=()=>null})
 await p.getByRole('button',{name:'Allow sandbox access'}).click()
 if(mode==='blocked')await p.waitForURL('http://127.0.0.1:4260/**')
 else if(mode==='expired')await p.getByRole('alert').waitFor()

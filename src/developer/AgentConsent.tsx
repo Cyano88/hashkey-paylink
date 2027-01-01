@@ -4,28 +4,6 @@ import {Building2,Check,UserRound,Plug} from 'lucide-react'
 import {usePrivy} from '@privy-io/react-auth'
 import PocketEmailLogin from '../pocket/components/PocketEmailLogin'
 
-// A local OAuth client must never have the authenticated portal as its opener.
-// The opaque sandbox can open and close its own popup but cannot navigate the portal.
-const callbackHost = `<script>
-addEventListener('message', event => {
- if(event.source!==parent || !event.ports[0])return
- const port=event.ports[0]
- const child=open('about:blank','_blank','popup,width=440,height=260')
- port.onmessage=({data})=>{
-  if(!data){child?.close();port.close();return}
-  if(!child||child.closed){port.postMessage(false);return}
-  try{child.location.replace(data);port.postMessage(true)}catch{child.close();port.postMessage(false)}
- }
-})
-</script>`
-function handoff(port:MessagePort,url:string){
- return new Promise<boolean>(resolve=>{
-  const timer=setTimeout(()=>resolve(false),2000)
-  port.onmessage=e=>{clearTimeout(timer);resolve(e.data===true)}
-  port.postMessage(url)
- })
-}
-
 type Review={client:string;callback:string;profiles:{id:string;name:string}[]}
 export default function AgentConsent(){
  const {ready,authenticated,getAccessToken,user}=usePrivy()
@@ -37,10 +15,10 @@ export default function AgentConsent(){
  const [connected,setConnected]=useState(false)
  const attempt=useRef(0)
  const host=useRef<HTMLIFrameElement>(null)
- const popup=useRef<MessagePort|null>(null)
+ const popup=useRef<Window|null>(null)
  useEffect(()=>()=>{
   attempt.current++
-  popup.current?.postMessage(null)
+  popup.current?.close()
   popup.current=null
  },[id,user?.id])
  async function request(action:string){
@@ -67,20 +45,19 @@ export default function AgentConsent(){
   if(busy)return
   setBusy(true)
   const current=++attempt.current
-  const channel=action==='approve'&&host.current?.contentWindow?new MessageChannel():null
-  const child=channel?.port1
-  if(channel){
-   popup.current=channel.port1
-   host.current?.contentWindow?.postMessage('open','*',[channel.port2])
-  }
+  // Open synchronously during the click. The callback inherits the frame's sandbox:
+  // no script execution or top-level navigation from the local response.
+  const child=action==='approve'
+   ?host.current?.contentWindow?.open('about:blank','_blank','popup,width=440,height=260')??null
+   :null
+  popup.current=child
   try{
    const result=await request(action)
    if(current!==attempt.current)return
    const url=new URL(result.redirect)
    if(!review||url.origin+url.pathname!==new URL(review.callback).origin+new URL(review.callback).pathname)throw Error()
-   const opened=child&&await handoff(child,url.href)
-   if(current!==attempt.current)return
-   if(!opened){child?.postMessage(null);location.replace(url.href);return}
+   if(!child||child.closed){location.replace(url.href);return}
+   child.location.replace(url.href)
    const deadline=Date.now()+60000
    for(let delay=350;Date.now()<deadline;delay=Math.min(4000,delay*2)){
     await new Promise(resolve=>setTimeout(resolve,delay))
@@ -88,7 +65,7 @@ export default function AgentConsent(){
     const status=await request('status')
     if(current!==attempt.current)return
     if(status.connected){
-     child?.postMessage(null)
+     child?.close()
      popup.current=null
      setConnected(true)
      return
@@ -96,14 +73,14 @@ export default function AgentConsent(){
    }
    throw Error()
   }catch{
-   child?.postMessage(null)
+   child?.close()
    if(current!==attempt.current)return
    setError('Connection unconfirmed. Check your agent before trying again.')
    setBusy(false)
   }
  }
  return <main className="portal-console min-h-screen px-5 py-8 text-gray-950 dark:text-white sm:py-16">
-  <iframe hidden title="Local agent callback" ref={host} sandbox="allow-scripts allow-popups" srcDoc={callbackHost}/>
+  <iframe hidden title="Local agent callback" ref={host} sandbox="allow-same-origin allow-popups"/>
   <div className="mx-auto max-w-md">
    <div className="mb-7 flex justify-center text-base"><HashPayLinkBrand/></div>
    {!ready?<p>Loading sign-in...</p>:!authenticated?<PocketEmailLogin context="developer"/>:error?<p role="alert">{error}</p>:!review?<p>Loading request...</p>:connected?<section role="status" className="pt-12 text-center">
