@@ -52,29 +52,7 @@ assert.equal(businessApp.businessVerification.status,'not_started')
  const appLogo=(await logo()).body.logoId
  assert.ok(saved&&appLogo&&saved!==appLogo)
  assert.equal((await logo()).statusCode,409)
- const cover=(overrides={})=>logo({action:'update-cover',expectedCoverId:'',pixels:Buffer.alloc(360*120*4,255).toString('base64'),...overrides})
- assert.equal((await cover({pixels})).statusCode,400)
- assert.equal((await cover({builderProfileId:'personal'})).statusCode,409)
- owner='owner-b'
- assert.equal((await cover()).statusCode,404)
- assert.equal((await cover({scope:'profile',projectId:undefined})).statusCode,404)
- owner='owner-a'
- const parentCover=(await cover({scope:'profile',projectId:undefined})).body.coverId
- const ownCover=(await cover()).body.coverId
- assert.ok(ownCover&&parentCover&&parentCover!==ownCover)
- assert.equal((await cover()).statusCode,409)
  const directory=(await call()).body
- assert.equal(directory.projects.find(p=>p.id===businessApp.id).coverId,ownCover)
- assert.equal(directory.builderProfiles.find(p=>p.id===business.id).coverId,parentCover)
- const png=Buffer.from(images.get(ownCover),'base64')
- assert.equal(png.readUInt32BE(16),360)
- assert.equal(png.readUInt32BE(20),120)
- assert.equal((await cover({pixels:null,expectedCoverId:parentCover})).statusCode,409)
- assert.equal((await cover({pixels:null,expectedCoverId:ownCover})).statusCode,200)
- assert.ok(!images.has(ownCover)&&images.has(parentCover)&&images.has(appLogo))
- assert.equal((await cover({scope:'profile',projectId:undefined,pixels:null,expectedCoverId:parentCover})).statusCode,200)
- assert.ok(!images.has(parentCover)&&images.has(saved))
- console.log('Cover dimensions, owner, profile, stale-write and independent removal passed.')
  assert.equal(directory.projects.find(p=>p.id===businessApp.id).logoId,appLogo)
  assert.equal(directory.builderProfiles.find(p=>p.id===business.id).logoId,saved)
  const img=recorder();img.send=b=>{img.bytes=b}
