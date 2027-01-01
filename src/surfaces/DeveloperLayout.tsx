@@ -1,3 +1,4 @@
+import HashPayLinkBrand from '../developer/HashPayLinkBrand'
 import DeveloperSignOut from '../developer/DeveloperSignOut'
 import DeveloperSupportWidget from '../components/DeveloperSupportWidget'
 import DeveloperTermsGate from '../developer/DeveloperTermsGate'
@@ -16,8 +17,7 @@ export default function DeveloperLayout() {
         <div className="flex min-w-0 items-center gap-2 sm:gap-4">
         {operations && <div id="operations-navigation-trigger" className="shrink-0" />}
         <Link to={operations?"/admin":"/"} aria-label={operations?"Hash PayLink admin home":"Hash PayLink developer home"} className="flex min-h-11 shrink-0 items-center gap-2.5">
-          <img src="/hash-logo-transparent.png" alt="" className="h-7 w-7 object-contain dark:invert" />
-          <span className="hidden text-sm font-semibold tracking-normal sm:inline sm:text-base">Hash PayLink</span>
+          <HashPayLinkBrand compact/>
         </Link>
         {operations && <div id="operations-workspace-title" className="min-w-0 truncate border-l border-gray-200 pl-3 text-xs text-gray-500 dark:border-white/10 dark:text-gray-400" />}
         </div>

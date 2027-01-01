@@ -1,3 +1,4 @@
+import HashPayLinkBrand from '../developer/HashPayLinkBrand'
 import {HistoryFilter} from '../developer/AssetMark'
 import {PortalAmount} from '../developer/PortalAmount'
 import {AssetMark} from '../developer/AssetMark'
@@ -455,8 +456,7 @@ export default function DeveloperPortalPage() {
         <section className="relative grid w-full min-w-0 max-w-md overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-sm dark:border-white/10 dark:bg-[#101114] lg:max-w-none lg:grid-cols-[1.05fr_.95fr] lg:rounded-[2rem] lg:shadow-[0_32px_100px_rgba(15,23,42,.12)]">
           <div className="px-5 pt-5 sm:px-10 sm:pt-8 lg:bg-[#050609] lg:p-12 lg:text-white">
             <div className="flex min-h-11 items-center gap-2 text-base font-semibold">
-              <img src="/hash-logo-transparent.png" alt="" className="h-8 w-8 object-contain dark:invert lg:invert"/>
-              Hash PayLink
+              <HashPayLinkBrand signIn/>
             </div>
             <div className="hidden lg:block">
               <p className="mt-16 text-xs font-bold uppercase tracking-[0.24em] text-blue-300">Developer platform</p>
@@ -541,7 +541,7 @@ export default function DeveloperPortalPage() {
   return (
     <main className={cn("portal-console min-h-dvh w-full lg:grid lg:grid-cols-[248px_minmax(0,1fr)]",compact&&"menu-compact",menuOpen&&"menu-open")}>
       <aside className="flex flex-col border-b lg:sticky lg:top-0 lg:h-dvh lg:overflow-y-auto lg:border-b-0 lg:border-r">
-        <div className="rail-brand"><a href="/" aria-label="Hash PayLink home" onClick={e=>{e.preventDefault();void openAccount('home')}}><img src="/hash-logo-transparent.png" alt="" className="h-7 w-7 dark:invert"/><span>Hash PayLink</span></a>
+        <div className="rail-brand"><a href="/" aria-label="Hash PayLink home" onClick={e=>{e.preventDefault();void openAccount('home')}}><HashPayLinkBrand/></a>
         <button type="button" className="menu-fold hidden lg:flex" aria-label={compact?'Expand menu':'Collapse menu'} aria-expanded={!compact} onClick={()=>{
           try{localStorage.setItem('hashpaylink:compact-menu',compact?'0':'1')}catch{}
           setCompact(!compact)

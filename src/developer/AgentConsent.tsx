@@ -1,3 +1,4 @@
+import HashPayLinkBrand from './HashPayLinkBrand'
 import {useEffect,useState} from 'react'
 import {Building2,Check,UserRound,Plug} from 'lucide-react'
 import {usePrivy} from '@privy-io/react-auth'
@@ -40,7 +41,7 @@ export default function AgentConsent(){
  }
  return <main className="portal-console min-h-screen px-5 py-8 text-gray-950 dark:text-white sm:py-16">
   <div className="mx-auto max-w-md">
-   <div className="mb-7 flex items-center justify-center gap-2 text-sm font-semibold"><img src="/hash-logo-transparent.png" alt="" className="h-7 w-7 dark:invert"/>Hash PayLink</div>
+   <div className="mb-7 flex justify-center text-base"><HashPayLinkBrand/></div>
    {!ready?<p>Loading sign-in...</p>:!authenticated?<PocketEmailLogin context="developer"/>:error?<p role="alert">{error}</p>:!review?<p>Loading request...</p>:<>
     <div className="mb-4 flex justify-center"><Plug size={24} aria-hidden/></div>
     <h1 className="break-words text-center text-2xl font-semibold tracking-tight">Connect {review.client}</h1>
