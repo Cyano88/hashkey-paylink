@@ -700,6 +700,10 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         if(!image)return res.status(404).end()
         res.setHeader('X-Content-Type-Options','nosniff')
         res.setHeader('Content-Type','image/png')
+        // Only this public, opaque image resource is readable by a logo colour sampler.
+        const origin=req.headers?.origin
+        if(origin==='https://app.hashpaylink.com'||origin==='capacitor://localhost')res.setHeader('Access-Control-Allow-Origin',origin)
+        res.setHeader('Vary','Origin')
         res.setHeader('Cache-Control','public, max-age=3600')
         return res.send(Buffer.from(image,'base64'))
       }
@@ -788,8 +792,11 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         return res.json({ok:true,projects:projects.map(project=>{
           const verified=identityCheck?.level==='basic'||identityCheck?.level==='advanced'
           const record=project.accountType==='individual'&&dependencies.readIdentity?{...project,personalKycVerified:verified}:project
-          return {...projectPublic(record),logoId:logos['app:'+project.id]}
-        }),builderProfiles:profiles.map(p=>logos['profile:'+p.id]?{...p,logoId:logos['profile:'+p.id]}:p)})
+          return {...projectPublic(record),logoId:logos['app:'+project.id],coverId:logos['cover:app:'+project.id]}
+        }),builderProfiles:profiles.map(p=>{
+          const logoId=logos['profile:'+p.id],coverId=logos['cover:profile:'+p.id]
+          return {...p,...(logoId?{logoId}:{}),...(coverId?{coverId}:{})}
+        })})
       }
 
       if (req.method !== 'POST' && req.method !== 'PUT') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
@@ -866,14 +873,15 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
         })
         return res.status(201).json({ok:true,builderProfile:profile})
       }
-      if(req.method==='PUT'&&action==='update-logo'&&req.body?.scope==='profile'){
-        const {builderProfileId,expectedLogoId,pixels}=req.body
+      if(req.method==='PUT'&&(action==='update-logo'||action==='update-cover')&&req.body?.scope==='profile'){
+        const {builderProfileId,pixels}=req.body
+        const cover=action==='update-cover',expectedLogoId=cover?req.body.expectedCoverId:req.body.expectedLogoId
         if(!dependencies.logos)return res.status(503).json({ok:false})
         if(typeof expectedLogoId!=='string'||!validBuilderProfileId(builderProfileId))return res.status(400).json({ok:false})
         const profile=await ownedProfile(identity.userId,builderProfileId)
         if(profile.needsSetup)return res.status(403).json({ok:false})
-        const id=await dependencies.logos.change(identity.userId,'profile:'+profile.id,expectedLogoId,pixels===null?null:logoPixels(pixels))
-        return res.json({ok:true,logoId:id})
+        const id=await dependencies.logos.change(identity.userId,(cover?'cover:profile:':'profile:')+profile.id,expectedLogoId,pixels===null?null:logoPixels(pixels,cover))
+        return res.json(cover?{ok:true,coverId:id}:{ok:true,logoId:id})
       }
       if (req.method === 'PUT' && action === 'update-profile') {
         const name = clean(req.body?.name, 100)
@@ -1196,14 +1204,15 @@ export function createDeveloperProjectsHandler(dependencies: Dependencies = defa
 
       if (req.method === 'POST' && action === 'directory-profile') return res.status(410).json({ok:false,error:'Business directory retired.'})
 
-      if(req.method==='PUT'&&action==='update-logo'){
-        const {scope,builderProfileId,expectedLogoId,pixels}=req.body
+      if(req.method==='PUT'&&(action==='update-logo'||action==='update-cover')){
+        const {scope,builderProfileId,pixels}=req.body
+        const cover=action==='update-cover',expectedLogoId=cover?req.body.expectedCoverId:req.body.expectedLogoId
         if(!dependencies.logos)return res.status(503).json({ok:false})
         if(scope!=='app'||typeof expectedLogoId!=='string'||!validBuilderProfileId(builderProfileId))return res.status(400).json({ok:false})
         const profile=await ownedProfile(identity.userId,builderProfileId)
         if(profile.needsSetup||currentProject.businessPausedAt||currentProject.operationalStatus==='suspended')return res.status(403).json({ok:false})
-        const id=await dependencies.logos.change(identity.userId,'app:'+currentProject.id,expectedLogoId,pixels===null?null:logoPixels(pixels))
-        return res.json({ok:true,logoId:id})
+        const id=await dependencies.logos.change(identity.userId,(cover?'cover:app:':'app:')+currentProject.id,expectedLogoId,pixels===null?null:logoPixels(pixels,cover))
+        return res.json(cover?{ok:true,coverId:id}:{ok:true,logoId:id})
       }
       if(req.method==='PUT' && action==='update-app-details'){
         const {builderProfileId,expectedUpdatedAt,name,supportEmail}=req.body

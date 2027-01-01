@@ -6,10 +6,11 @@ const {PNG}=createRequire(import.meta.url)('pngjs') as {PNG:{sync:{write:(data:{
 type Index=Record<string,string>
 const indexKey=(owner:string)=>'business-logos:v1:'+owner
 const imageKey=(id:string)=>'business-logo-png:v1:'+id
-export function logoPixels(value:unknown){
+export function logoPixels(value:unknown,cover=false){
+ const [width,height]=cover?[360,120]:[192,192]
  // Only fixed-size RGBA from the canvas. Never parse arbitrary image files here.
- if(typeof value!=='string'||value.length!==196608||/[^a-zA-Z0-9+/]/.test(value))throw Object.assign(Error('Choose a valid logo.'),{status:400})
- return PNG.sync.write({width:192,height:192,data:Buffer.from(value,'base64')}).toString('base64')
+ if(typeof value!=='string'||value.length!==width*height*4/3*4||/[^a-zA-Z0-9+/]/.test(value))throw Object.assign(Error('Choose a valid logo.'),{status:400})
+ return PNG.sync.write({width,height,data:Buffer.from(value,'base64')}).toString('base64')
 }
 export const businessLogos={
  async list(owner:string):Promise<Index>{return await readDurableJson<Index>(indexKey(owner))??{}},
