@@ -1,11 +1,11 @@
 import {ALLOWANCE_DAY_POLICY,allowanceDay,currentAllowanceCharge,nextAllowanceReset} from '../../src/lib/allowanceDay.js'
 import {createHash} from 'node:crypto'
 import {mutateDurableJson,readDurableJson} from '../render-durable-store.js'
-import {readPocketKycLevel,type PocketKycLevel} from './kyc-level.js'
+import {ADVANCED_DAILY_NGN,BASIC_DAILY_NGN,readPocketKycLevel,type PocketKycLevel} from './kyc-level.js'
 import {PERSONAL_BANK_DAILY_USD} from '../../src/lib/purchaseLimits.js'
 export const BASIC_BANK_DAILY_USD=PERSONAL_BANK_DAILY_USD.basic
 export const ADVANCED_BANK_DAILY_USD=PERSONAL_BANK_DAILY_USD.advanced
-type Charge={dayPolicy?:string;usdUnits?:number;id:string;day:string;amount:number;state:'reserved'|'released';createdAt:number;binding?:string;providerOrderId?:string}
+type Charge={kobo?:number;dayPolicy?:string;usdUnits?:number;id:string;day:string;amount:number;state:'reserved'|'released';createdAt:number;binding?:string;providerOrderId?:string}
 type Ledger={charges:Charge[]}
 const key=(owner:string)=>'hashpaylink:pocket-transfer-allowance:v1:'+createHash('sha256').update(owner).digest('hex')
 export const utcAllowanceDay=allowanceDay
@@ -22,15 +22,52 @@ function activeUsage(ledger:Ledger|undefined,now:number){
  if(active.some(c=>!Number.isSafeInteger(c.usdUnits)||!c.usdUnits))throw failure('KYC_LIMIT_UNAVAILABLE','Your previous transfers are being reconciled. Try again.')
  return active.reduce((sum,c)=>sum+c.usdUnits!,0)
 }
-export function reserveAllowance(ledger:Ledger|undefined,input:{id:string;amount:number;usdUnits:number;level:PocketKycLevel;now:number;binding?:string;providerOrderId?:string}) {
+async function nairaRate(){
+ const {readPocketPaycrestQuote}=await import('./fx-quote.js')
+ const quote=await readPocketPaycrestQuote('1','NGN','USDC')
+ if(quote.stale||!Number.isFinite(quote.expiresAt)||quote.expiresAt<=Date.now()||!Number.isFinite(quote.rate)||quote.rate<=0)throw failure('KYC_LIMIT_UNAVAILABLE','Refresh the transfer rate.')
+ return quote.rate
+}
+const ngLimit=(level:PocketKycLevel)=>level==='advanced'?ADVANCED_DAILY_NGN:level==='basic'?BASIC_DAILY_NGN:0
+function valueKobo(units:number,rate:number){
+ // Round fractional kobo upward. Use fixed point for the USDC conversion.
+ const [whole,fraction='']=String(rate).split('.')
+ if(!/^\d+$/.test(whole)||!/^\d*$/.test(fraction))throw failure('KYC_LIMIT_UNAVAILABLE','Refresh the transfer rate.')
+ const micros=Number(whole)*1000000+Number(fraction.slice(0,6).padEnd(6,'0'))+Number(/[1-9]/.test(fraction.slice(6)))
+ if(!Number.isSafeInteger(micros)||micros<=0||!Number.isSafeInteger(units)||units<=0)throw failure('KYC_LIMIT_UNAVAILABLE','Refresh the transfer rate.')
+ return Number((BigInt(units)*BigInt(micros)+9999999999n)/10000000000n)
+}
+async function freezeLegacy(owner:string,ledger:Ledger|undefined){
+ if(!ledger?.charges.some(c=>c.state==='reserved'&&currentAllowanceCharge(c,Date.now())&&c.kobo===undefined&&!c.binding?.startsWith('["NGN",')&&c.usdUnits))return
+ const rate=await nairaRate()
+ await mutateDurableJson<Ledger>(key(owner),r=>({charges:(r?.charges||[]).map(c=>
+  c.state==='reserved'&&currentAllowanceCharge(c,Date.now())&&c.kobo===undefined&&!c.binding?.startsWith('["NGN",')&&c.usdUnits?{...c,kobo:valueKobo(c.usdUnits,rate)}:c)}))
+ return true
+}
+function usedKobo(ledger:Ledger|undefined,now:number,rate?:number){
+ return (ledger?.charges||[]).reduce((total,c)=>{
+  if(!currentAllowanceCharge(c,now)||c.state!=='reserved')return total
+  if(!Number.isSafeInteger(c.usdUnits)||!c.usdUnits)throw failure('KYC_LIMIT_UNAVAILABLE','Your previous transfers are being reconciled. Try again.')
+  const value=c.kobo??(c.binding?.startsWith('["NGN",')?c.amount:valueKobo(c.usdUnits!,rate!))
+  if(!Number.isSafeInteger(value)||value<=0||!Number.isSafeInteger(total+value))throw failure('KYC_LIMIT_UNAVAILABLE','Check your transfer allowance again.')
+  return total+value
+ },0)
+}
+export function reserveAllowance(ledger:Ledger|undefined,input:{kobo?:number;rate?:number;id:string;amount:number;usdUnits:number;level:PocketKycLevel;now:number;binding?:string;providerOrderId?:string}) {
  if(input.level==='none')throw failure('KYC_BASIC_REQUIRED','Complete Basic verification to use bank transfers.')
  if(!Number.isSafeInteger(input.amount)||input.amount<=0||!Number.isSafeInteger(input.usdUnits)||input.usdUnits<=0)throw failure('KYC_LIMIT_UNAVAILABLE','The transfer allowance could not be checked. Try again.')
  const day=utcAllowanceDay(input.now),current=ledger||{charges:[]},previous=current.charges.find(c=>c.id===input.id)
  if(previous&&(previous.amount!==input.amount||previous.binding!==input.binding||previous.usdUnits!==input.usdUnits))throw failure('KYC_LIMIT_BINDING','This transfer quote changed. Start a new payment.')
  if(previous?.state==='reserved'&&currentAllowanceCharge(previous,input.now))return {charges:current.charges.map(c=>c.id===input.id?{...c,providerOrderId:input.providerOrderId||c.providerOrderId}:c)}
+ if(input.kobo!==undefined){
+  const dailyLimitNgn=ngLimit(input.level)
+  const remaining=Math.max(0,dailyLimitNgn*100-usedKobo(current,input.now,input.rate))
+  if(!Number.isSafeInteger(input.kobo)||input.kobo<=0||input.kobo>remaining)throw failure(input.level==='basic'?'KYC_ADVANCED_REQUIRED':'KYC_DAILY_LIMIT','Daily transfer limit reached.',{dailyLimitNgn,remainingNgn:remaining/100})
+ }else{
  const used=activeUsage(current,input.now),limit=cap(input.level)*1000000
  if(used+input.usdUnits>limit)throw failure(input.level==='basic'?'KYC_ADVANCED_REQUIRED':'KYC_DAILY_LIMIT','Your remaining personal bank-transfer allowance is USD '+(Math.max(0,limit-used)/1000000).toLocaleString('en-US',{maximumFractionDigits:2})+'. It resets at 00:00 UTC.',{dailyLimitUsd:cap(input.level),remainingUsd:Math.max(0,limit-used)/1000000})
- const charge:Charge={id:input.id,day,dayPolicy:ALLOWANCE_DAY_POLICY,amount:input.amount,usdUnits:input.usdUnits,state:'reserved',createdAt:input.now,binding:input.binding,providerOrderId:input.providerOrderId}
+ }
+ const charge:Charge={kobo:input.kobo,id:input.id,day,dayPolicy:ALLOWANCE_DAY_POLICY,amount:input.amount,usdUnits:input.usdUnits,state:'reserved',createdAt:input.now,binding:input.binding,providerOrderId:input.providerOrderId}
  return {charges:[...current.charges.filter(c=>c.id!==input.id),charge]}
 }
 async function refreshReleases(owner:string,known?:{ledger:Ledger|undefined}) {
@@ -52,7 +89,13 @@ async function refreshReleases(owner:string,known?:{ledger:Ledger|undefined}) {
 export async function pocketTransferAllowance(owner:string) {
  const verification=await readPocketKycLevel(owner),level=verification.paymentLevel||verification.level
  await refreshReleases(owner)
- const ledger=await readDurableJson<Ledger>(key(owner)),now=Date.now(),dailyLimitUsd=cap(level),usedUsd=activeUsage(ledger,now)/1000000
+ let ledger=await readDurableJson<Ledger>(key(owner));const now=Date.now()
+ if(verification.country==='NG'){
+  if(await freezeLegacy(owner,ledger))ledger=await readDurableJson<Ledger>(key(owner))
+  const rate=await nairaRate(),dailyLimitNgn=ngLimit(level),usedNgn=usedKobo(ledger,now,rate)/100,remainingNgn=Math.max(0,Math.round((dailyLimitNgn-usedNgn)*100)/100)
+  return {level:verification.level,country:verification.country,paymentLevel:level,limitCurrency:'NGN' as const,dailyLimitNgn,usedNgn,remainingNgn,basicDailyLimitNgn:BASIC_DAILY_NGN,advancedDailyLimitNgn:ADVANCED_DAILY_NGN,dailyLimitUsd:dailyLimitNgn/rate,usedUsd:usedNgn/rate,remainingUsd:remainingNgn/rate,basicDailyLimitUsd:BASIC_DAILY_NGN/rate,advancedDailyLimitUsd:ADVANCED_DAILY_NGN/rate,resetsAt:new Date(nextAllowanceReset(now)).toISOString()}
+ }
+ const dailyLimitUsd=cap(level),usedUsd=activeUsage(ledger,now)/1000000
  return {level:verification.level,country:verification.country,paymentLevel:level,limitCurrency:'USD' as const,dailyLimitUsd,usedUsd,remainingUsd:Math.max(0,dailyLimitUsd-usedUsd),basicDailyLimitUsd:BASIC_BANK_DAILY_USD,advancedDailyLimitUsd:ADVANCED_BANK_DAILY_USD,resetsAt:new Date(nextAllowanceReset(now)).toISOString()}
 }
 export async function reservePocketBankAllowance(owner:string,input:{id:string;amount:string;currency:string;usdc?:string;token?:'USDC'|'USDT';providerOrderId?:string},checkOnly=false,review=false,capacityQuote?:import('./fx-quote.js').PocketFxQuote,rates?:import('./spending-limits.js').BankReviewRates) {
@@ -80,7 +123,12 @@ export async function reservePocketBankAllowance(owner:string,input:{id:string;a
   const capacity=result?result.value:await probe()
   if(dollarUnits>Math.floor(capacity.maxUsdc*1000000))throw failure('KYC_TRANSFER_CAPACITY','This transfer exceeds current bank payout capacity. Choose a lower amount.')
  }
- const next=(r:Ledger|undefined)=>reserveAllowance(r,{id:input.id,amount,usdUnits:dollarUnits,level,now:Date.now(),binding,providerOrderId:input.providerOrderId})
+ const nigeria=verification.country==='NG'
+ if(nigeria)await freezeLegacy(owner,current)
+ const needsRate=nigeria&&input.currency!=='NGN'
+ const rate=needsRate?await nairaRate():undefined
+ const kobo=nigeria?(input.currency==='NGN'?amount:valueKobo(dollarUnits,rate!)):undefined
+ const next=(r:Ledger|undefined)=>reserveAllowance(r,{kobo,rate,id:input.id,amount,usdUnits:dollarUnits,level,now:Date.now(),binding,providerOrderId:input.providerOrderId})
  if(checkOnly){next(await readDurableJson<Ledger>(key(owner)));return}
  await mutateDurableJson<Ledger>(key(owner),next)
 }

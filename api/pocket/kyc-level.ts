@@ -4,10 +4,8 @@ import {createHash} from 'node:crypto'
 import {readDurableJson} from '../render-durable-store.js'
 export const BASIC_DAILY_NGN = 50_000
 export type PocketKycLevel = 'none' | 'basic' | 'advanced'
-export function advancedDailyNgn() {
- const value=Number(process.env.POCKET_ADVANCED_DAILY_LIMIT_NGN)
- return Number.isSafeInteger(value*100)&&value>BASIC_DAILY_NGN?value:null
-}
+export const ADVANCED_DAILY_NGN=10_000_000
+export function advancedDailyNgn(){return ADVANCED_DAILY_NGN}
 export function kycLevelFromJobs(jobs:any[],legacy=false):{level:PocketKycLevel;country?:'NG'|'UG';paymentLevel?:PocketKycLevel;legalName?:string;declaredName?:string;firstName?:string;lastName?:string;reference?:string} {
  const method=(j:any)=>{try{return legacy?storedKycPolicy(j).method:j.method}catch{return undefined}}
  const basic=jobs.find(j=>j.environment==='production'&&j.status==='passed'&&((legacy?method(j)==='bvn':isBasicKycJob(j))&&(j.country===undefined||j.country==='NG')||!legacy&&j.country==='UG'&&method(j)==='government_id')&&j.identityMatch&&j.legalName || !legacy&&j.environment==='production'&&j.country==='UG'&&method(j)==='national_id'&&j.status==='passed'&&j.resultCode==='1020'&&j.identityMatch)
