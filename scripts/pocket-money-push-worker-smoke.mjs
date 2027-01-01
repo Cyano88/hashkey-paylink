@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { runPocketMoneyPushWorker as runWorker } from '../api/pocket/money-push-worker.ts'
 
-const runPocketMoneyPushWorker = overrides => runWorker({readEventPushes:async()=>[],acknowledgeEventPushes:async()=>{},readDeferred:async()=>[],saveDeferred:async()=>{},...overrides})
+const runPocketMoneyPushWorker = overrides => runWorker({stockFees:async()=>new Set(['0x'+'a'.repeat(64)]),readEventPushes:async()=>[],acknowledgeEventPushes:async()=>{},readDeferred:async()=>[],saveDeferred:async()=>{},...overrides})
 
 const now = 2_000_000
 const incomingHash = `0x${'1'.repeat(64)}`
 const outgoingHash = `0x${'2'.repeat(64)}`
 const internalHash = `0x${'3'.repeat(64)}`
 const requestHash = `0x${'4'.repeat(64)}`
+const tradeHash='0x'+'8'.repeat(64)
 const bridgeHash = `0x${'5'.repeat(64)}`
 const oldHash = `0x${'6'.repeat(64)}`
 const acceptedHash = `0x${'7'.repeat(64)}`
@@ -33,16 +34,19 @@ const result = await runPocketMoneyPushWorker({
   readContext: async()=>[],
   listOwners: async () => ['owner-1'],
   readActivity: async () => [
+    row({txHash:'0x'+'a'.repeat(64),direction:'out',amount:'0.003567'}),
     row({ txHash: incomingHash, direction: 'in', payer: '0xexternal' }),
     row({ txHash: outgoingHash, direction: 'out', recipient: '0xrecipient' }),
     row({ txHash: internalHash, direction: 'out', recipient: '0xownwallet' }),
     row({ txHash: requestHash, direction: 'out', recipient: '0xrequester' }),
+    row({txHash:tradeHash,direction:'out',amount:'0.997',recipient:'pool'}),
+    row({txHash:tradeHash,eventId:'trade-fee',direction:'out',amount:'0.003',recipient:'treasury'}),
     row({ txHash: bridgeHash, direction: 'out', recipient: '0xbridge' }),
     row({ txHash: oldHash, direction: 'in', payer: '0xold', ts: now - 11 * 60_000 }),
     row({ txHash: acceptedHash, direction: 'out', recipient: '0xrequester', amount: '3' }),
   ],
   readWallets: async () => [{ network: 'base', walletAddress: '0xownwallet' }],
-  listActions: async () => [{ action: 'wallet.bridge', resourceId: bridgeHash, metadata: {}, ownerId: 'owner-1' }],
+  listActions: async () => [{action:'wallet.base-stock',ownerId:'owner-1',status:'completed',metadata:{network:'base',txHash:tradeHash,settledAt:String(now-31000),symbol:'NVDAc',side:'buy',filledStockUnits:'714398'}},{ action: 'wallet.bridge', resourceId: bridgeHash, metadata: {}, ownerId: 'owner-1' }],
   listRequests: async () => [
     { id: 'paid-request', status: 'paid', transactionHash: requestHash },
     { id: 'accepted-request', status: 'accepted', recipientId: 'owner-1', senderId: 'requester-1', senderAddress: '0xrequester', amount: '3', updatedAt: now - 32_000 },
@@ -51,14 +55,14 @@ const result = await runPocketMoneyPushWorker({
     paidRequests.push({ ownerId, requestId, txHash })
     return { id: requestId, senderId: 'requester-1', recipientId: ownerId, amount: '3' }
   },
-  sendPush: async (ownerId, eventId, input) => { pushes.push({ ownerId, eventId, input }) },
+  sendPush: async (ownerId, eventId, input) => { pushes.push({ ownerId, eventId, input });return true },
   now: () => now,
 })
 
-assert.deepEqual(result, { ok: true, owners: 1, notifications: 4, errors: 0 })
+assert.deepEqual(result, { ok: true, owners: 1, notifications: 5, errors: 0 })
 assert.deepEqual(paidRequests, [{ ownerId: 'owner-1', requestId: 'accepted-request', txHash: acceptedHash }])
-assert.equal(pushes.length, 4)
-assert.deepEqual(pushes.map(item => item.input.title).sort(), ['Request paid', 'Request paid', 'USDC received', 'USDC sent'])
+assert.equal(pushes.length, 5)
+assert.deepEqual(pushes.map(item => item.input.title).sort(), ['Request paid', 'Request paid', 'Stock purchased', 'USDC received', 'USDC sent'])
 assert.ok(pushes.every(item => item.input.path.startsWith('/activity')))
 assert.ok(pushes.every(item => item.input.tag.startsWith('pocket-')))
 assert.ok(pushes.some(item => item.eventId.includes(incomingHash)))
@@ -105,7 +109,7 @@ const movePushes=[]
 await runPocketMoneyPushWorker({configured:()=>true,listOwners:async()=>['moves'],readWallets:async()=>[],listActions:async()=>[],listRequests:async()=>[],readActivity:async()=>[row({txHash:sourceHash,direction:'out'}),row({txHash:mintHash,direction:'in'}),row({txHash:billHash,direction:'out'}),row({txHash:billHash,direction:'in'})],readContext:async()=>[
  {...row({txHash:sourceHash,direction:'out'}),source:'wallet-bridge',chain:'arc',destination:'base',destinationTxHash:mintHash,paycrestStatus:'completed'},
  {...row({txHash:billHash,direction:'out'}),source:'wallet-swap',chain:'arc',contextLabel:'1 USDC to 1 token',paycrestStatus:'completed'}],sendPush:async(owner,event,input)=>movePushes.push(input),now:()=>now})
-assert.deepEqual(movePushes.map(n=>n.title).sort(),['Bridge successful','Swap successful'])
+assert.deepEqual(movePushes.map(n=>n.title).sort(),['Converted','Converted'])
 console.log('PASS standalone bridge and swap each send one scoped push; all underlying sends and receipts remain silent.')
 
 const giftPushes=[],giftHash='0x'+'f'.repeat(64)
@@ -168,5 +172,31 @@ let crossHeld=[];const crossPushes=[];
 const crossDeps={...eventDeps,readEventPushes:async()=>[],readActivity:async()=>[row({txHash:mintHash,chain:'arbitrum',assetSymbol:'USDT',amount:'0.177184',direction:'in'})],readContext:async()=>[crossContext],readDeferred:async()=>crossHeld,saveDeferred:async(owner,rows)=>{crossHeld=rows},sendPush:async(owner,id,n)=>{crossPushes.push(n);return true}};
 await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,0);assert.equal(crossHeld.length,1);
 crossContext={...crossContext,paycrestStatus:'completed',receivedAmount:'0.177184',destinationTxHash:mintHash,statusUpdatedAt:now};
-await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,1);assert.equal(crossHeld.length,0);assert.equal(crossPushes[0].title,'Bridge successful');assert.match(crossPushes[0].body,/0.177184 USDT on Arbitrum/);
+await runPocketMoneyPushWorker(crossDeps);assert.equal(crossPushes.length,1);assert.equal(crossHeld.length,0);assert.equal(crossPushes[0].title,'Converted');assert.match(crossPushes[0].body,/0.177184 USDT received on Arbitrum/);
 console.log('PASS cross-journal arrival deferred and replaced by one verified bridge completion notification.');
+
+for(const state of ['settling','completed']){
+ const notices=[]
+ const deposit={id:'fixture',credit:'998000',hash:billHash,state,credited_ms:state==='completed'?now:null}
+ await runPocketMoneyPushWorker({configured:()=>true,listOwners:async()=>['cash'],readWallets:async()=>[],listActions:async()=>[],listRequests:async()=>[],
+  readDisplayCurrency:async()=>'USDC',cashEvents:async()=>[deposit],
+  readActivity:async()=>[row({txHash:sourceHash,direction:'out'}),row({txHash:mintHash,direction:'in'}),row({txHash:billHash,direction:'out'})],
+  readContext:async()=>[{...row({txHash:sourceHash,direction:'out'}),source:'wallet-bridge',chain:'base',destination:'arc',activityLabel:'Cash top-up',destinationTxHash:mintHash,paycrestStatus:'completed'}],
+  sendPush:async(owner,event,input)=>{notices.push(input);return true},now:()=>now})
+ assert.deepEqual(notices.map(x=>x.title),state==='completed'?['Cash added']:[])
+ if(notices.length)assert.equal(notices[0].eventId,'pocket-payment:gateway:fixture:completed')
+}
+console.log('PASS Arc top-up: bridge and deposit debits silent, notification only after verified credit')
+
+let running=0,peak=0
+const seen=[]
+const batch=await runPocketMoneyPushWorker({...giftDeps,listOwners:async()=>['a','b','c','d'],selectOwners:async ids=>ids,
+ listActions:async()=>[],readContext:async()=>[],readActivity:async id=>{
+   running++;peak=Math.max(peak,running);seen.push(id)
+   await new Promise(resolve=>setTimeout(resolve,10))
+   running--;return []
+ }})
+assert.equal(batch.errors,0)
+assert.equal(peak,2)
+assert.deepEqual(seen.sort(),['a','b','c','d'])
+console.log('PASS two concurrent owner scans')

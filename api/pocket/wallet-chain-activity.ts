@@ -1,4 +1,5 @@
 import {withProviderFeature} from './provider-usage.js'
+import {cashPriority} from './cash-review-priority.js'
 import {recoverWalletActivity} from './wallet-activity-recovery.js'
 import {createActivityReadPacer} from './activity-read-pacing.js'
 import {POCKET_USDT_ASSETS, supportsPocketUsdt} from '../../src/pocket/lib/pocketUsdtAssets.js'
@@ -284,6 +285,7 @@ const readWalletActivity = createWalletActivityReader(async(network, wallet, sig
   }
   // Save the responsive recent view before bounded historical catch-up starts.
   await persistObservedWalletActivity(owner,rows)
+  if(cashPriority.deferHistory(network))return rows
   try{rows.push(...await recoverWalletActivity(owner,network,wallet,signal))}catch{
     console.warn('[pocket-activity] recovery pending',{network})
   }

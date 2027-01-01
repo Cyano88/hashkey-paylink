@@ -204,10 +204,12 @@ export type PocketActivityRow = {
   payer: string
   memo: string
   feeAsset?: string
+  failureReason?: string
   serviceFeeAmount?: string
   serviceFeeAsset?: string
   feeAmount?: string
   amount: string
+  requestedAmount?: string
   ts: number
   statusUpdatedAt?: number
   source?: string
@@ -217,13 +219,17 @@ export type PocketActivityRow = {
   merchantId?: string
   contextLabel?: string
   settlementType?: string
-  fiatCurrency?: 'NGN' | 'UGX' | 'KES'
+  fiatCurrency?: 'NGN' | 'UGX' | 'KES' | 'TZS'
   amountNgn?: string
   bridgeSettlementPending?: boolean
   handoffVerified?: boolean
+  bankCashDebit?: string
+  bankCashFee?: string
   bankSettlementStatus?: string
   paycrestStatus?: string
   activityLabel?: string
+  predictionTicker?: string
+  predictionSide?: 'up'|'down'
   direction?: 'in' | 'out'
   recipient?: string
   destinationAsset?: string
@@ -282,7 +288,7 @@ export type PocketCollectionResource = {
 }
 
 export type PocketPosCreateRequest = {
-  country?: 'NG' | 'UG'
+  country?: 'NG' | 'UG' | 'KE' | 'TZ'
   payout_preference: 'INSTANT_FIAT' | 'KEEP_CRYPTO'
   owner_email?: string
   owner_first_name?: string
@@ -301,8 +307,8 @@ export type PocketPosCreateRequest = {
 export type PocketPosMerchant = {
   merchant_id: string
   display_name: string
-  country: 'NG' | 'UG'
-  fiat_currency?: 'NGN' | 'UGX'
+  country: 'NG' | 'UG' | 'KE' | 'TZ'
+  fiat_currency?: 'NGN' | 'UGX' | 'KES' | 'TZS'
   payout_preference: 'INSTANT_FIAT' | 'KEEP_CRYPTO'
   settlement_enabled: boolean
   kyc_status: 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'RESTRICTED'
@@ -364,7 +370,7 @@ export type PocketBankInstitutionsData = {
 }
 
 export type PocketBankVerifyRequest = {
-  currency?: 'NGN' | 'UGX'
+  currency?: 'NGN' | 'UGX' | 'KES' | 'TZS'
   bank_code: string
   bank_name: string
   account_number: string
@@ -640,9 +646,12 @@ export function isPocketActivityRow(value: unknown): value is PocketActivityRow 
     && ['processing', 'failed', 'cancelled', 'expired', 'submitted', 'started', 'awaiting_approval', 'needs_review'].includes(String(value.paycrestStatus))
     && ((value.source === 'wallet-bridge' && value.settlementType === 'wallet_bridge' && /^pocket-bridge:[a-zA-Z0-9-]+$/.test(String(value.eventId)))
       || (value.source === 'wallet-swap' && value.settlementType === 'wallet_swap' && /^pocket-(?:native-)?swap:[a-zA-Z0-9-]+$/.test(String(value.eventId)))
-      || (value.source === 'wallet-withdrawal' && value.settlementType === 'wallet_transfer' && /^pocket-native-send:[a-zA-Z0-9-]+$/.test(String(value.eventId))))
+      || (value.source === 'wallet-withdrawal' && value.settlementType === 'wallet_transfer' && /^pocket-native-send:[a-zA-Z0-9-]+$/.test(String(value.eventId)))
+      || (value.source === 'prediction-order' && value.settlementType === 'prediction_order' && /^pocket-world-order:[a-zA-Z0-9-]+$/.test(String(value.eventId))))
+  const nairaOrder=value.source==='gateway-deposit'&&value.txHash===''&&/^naira:pcng-[0-9a-f]{32}$/.test(String(value.eventId))
+    &&['processing','failed','refunded'].includes(String(value.paycrestStatus))&&isRecord(value.nairaReceipt)&&value.nairaReceipt.state===value.paycrestStatus
   return isNonEmptyString(value.eventId, 256)
-    && (isNonEmptyString(value.txHash, 256) || unbroadcastOperation || value.fundingOnly === true && value.txHash === '' && Array.isArray(value.paymentFunding) && value.paymentFunding.length > 0)
+    && (isNonEmptyString(value.txHash, 256) || nairaOrder || unbroadcastOperation || value.fundingOnly === true && value.txHash === '' && Array.isArray(value.paymentFunding) && value.paymentFunding.length > 0)
     && (value.fundingOnly === undefined || typeof value.fundingOnly === 'boolean')
     && (value.paymentFunding === undefined || Array.isArray(value.paymentFunding) && value.paymentFunding.length <= 100 && value.paymentFunding.every(item => isRecord(item) && isNonEmptyString(item.source, 32) && isNonEmptyString(item.destination, 32) && isNonEmptyString(item.amount, 80) && isNonEmptyString(item.txHash, 256) && isNonEmptyString(item.status, 80) && isOptionalBoundedString(item.destinationTxHash, 256)))
     && isNonEmptyString(value.chain, 64)
@@ -669,16 +678,21 @@ export function isPocketActivityRow(value: unknown): value is PocketActivityRow 
     && (value.marketplaceDebitAmount === undefined || typeof value.marketplaceDebitAmount === 'string' && /^\d{1,18}(?:\.\d{1,6})?$/.test(value.marketplaceDebitAmount))
     && (value.marketplaceBankFees === undefined || validMarketplaceBankFees(value.marketplaceBankFees))
     && (value.feeAmount === undefined || typeof value.feeAmount === 'string' && /^\d{1,78}(?:\.\d{1,18})?$/.test(value.feeAmount))
+    && (value.requestedAmount === undefined || typeof value.requestedAmount === 'string' && /^\d{1,78}(?:\.\d{1,18})?$/.test(value.requestedAmount))
     && (value.bridgeSettlementPending === undefined || typeof value.bridgeSettlementPending === 'boolean')
     && (value.handoffVerified === undefined || typeof value.handoffVerified === 'boolean')
+    && isOptionalBoundedString(value.bankCashDebit, 32) && isOptionalBoundedString(value.bankCashFee, 32)
     && isOptionalBoundedString(value.bankSettlementStatus, 80)
     && isOptionalBoundedString(value.xpayCheckoutId, 40)
     && isOptionalBoundedString(value.feeAsset, 40)
+    && isOptionalBoundedString(value.failureReason, 80)
     && isOptionalBoundedString(value.assetSymbol, 40)
     && isOptionalBoundedString(value.destinationAsset, 40)
     && isOptionalBoundedString(value.receivedAmount, 80)
     && isOptionalBoundedString(value.paycrestStatus, 80)
     && isOptionalBoundedString(value.activityLabel, 80)
+    && isOptionalBoundedString(value.predictionTicker, 80)
+    && (value.predictionSide === undefined || value.predictionSide === 'up' || value.predictionSide === 'down')
     && (value.direction === undefined || value.direction === 'in' || value.direction === 'out')
     && isOptionalBoundedString(value.recipient, 320)
     && isOptionalBoundedString(value.destination, 500)
@@ -729,7 +743,7 @@ export function isPocketActivityReadData(value: unknown): value is PocketActivit
 
 export function isPocketPosCreateRequest(value: unknown): value is PocketPosCreateRequest {
   if (!isRecord(value)) return false
-  if (value.country !== undefined && value.country !== 'NG' && value.country !== 'UG') return false
+  if (value.country !== undefined && value.country !== 'NG' && value.country !== 'UG' && !['KE','TZ'].includes(String(value.country))) return false
   if (value.payout_preference !== 'INSTANT_FIAT' && value.payout_preference !== 'KEEP_CRYPTO') return false
   if (!isNonEmptyString(value.display_name, 90)) return false
   if (!Array.isArray(value.supported_networks) || value.supported_networks.length < 1) return false
@@ -747,7 +761,7 @@ export function isPocketPosCreateRequest(value: unknown): value is PocketPosCrea
 export function isPocketPosMerchant(value: unknown): value is PocketPosMerchant {
   if (!isRecord(value)) return false
   if (!isNonEmptyString(value.merchant_id, 256) || !isNonEmptyString(value.display_name, 90)) return false
-  if (value.country !== 'NG' && value.country !== 'UG') return false
+  if (value.country !== 'NG' && value.country !== 'UG' && !['KE','TZ'].includes(String(value.country))) return false
   if (value.payout_preference !== 'INSTANT_FIAT' && value.payout_preference !== 'KEEP_CRYPTO') return false
   if (typeof value.settlement_enabled !== 'boolean' || typeof value.bank_configured !== 'boolean') return false
   if (!['UNVERIFIED', 'PENDING', 'VERIFIED', 'RESTRICTED'].includes(String(value.kyc_status))) return false
@@ -811,7 +825,7 @@ export function isPocketBankVerifyRequest(value: unknown): value is PocketBankVe
     && value.bank_name.length <= 160
     && typeof value.account_number === 'string'
     && (value.currency === undefined || validPayoutCurrency(value.currency))
-    && Boolean(normalizePayoutAccount(value.account_number, value.currency === 'UGX' ? 'UGX' : 'NGN'))
+    && Boolean(normalizePayoutAccount(value.account_number, validPayoutCurrency(value.currency) ? value.currency : 'NGN', value.bank_code))
     && (value.confirm_profile_name === undefined || typeof value.confirm_profile_name === 'boolean')
 }
 

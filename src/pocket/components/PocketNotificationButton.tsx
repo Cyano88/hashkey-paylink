@@ -10,7 +10,7 @@ import { POCKET_REQUESTS_UPDATED_EVENT, readPocketRequestInbox } from "../api/po
 import usePocketPageVisible from "../hooks/usePocketPageVisible";
 import { registerPocketRefreshHandler } from "../lib/pocketRefresh";
 
-export default function PocketNotificationButton() {
+export default function PocketNotificationButton({ onBalanceCard = false }: { onBalanceCard?: boolean }) {
   const navigate = useNavigate();
   const stocks = isXStocksPath(useLocation().pathname);
   const { authenticated, email, getAccessToken } = usePocketIdentity();
@@ -55,7 +55,7 @@ export default function PocketNotificationButton() {
       onClick={() =>
         navigate(stocks ? xStockPath("notifications") : POCKET_BASE_PATH + POCKET_ROUTES.notifications)
       }
-      className="pointer-events-auto relative flex h-10 w-10 items-center justify-center rounded-full text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/[0.06]"
+      className={'pointer-events-auto relative flex h-10 w-10 items-center justify-center rounded-full transition ' + (onBalanceCard ? 'text-white/70 hover:bg-white/10 hover:text-white dark:text-gray-500 dark:hover:bg-gray-950/[0.06] dark:hover:text-gray-950' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/[0.06]')}
       aria-label="Open notifications"
     >
       <Bell className="h-5 w-5" />

@@ -1,6 +1,6 @@
 import {ESIM_PER_ORDER_USD} from '../../src/lib/billLimits.js'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
-import { isAddress } from 'viem'
+import { isAddress,parseUnits,formatUnits } from 'viem'
 import { hasRenderDurableStore, mutateDurableJson, readDurableJson } from '../render-durable-store.js'
 import type { verifyEvmUsdcTransfer } from '../usdc-transfer-verify.js'
 import type { createEsimCatalogProvider } from './esim-provider.js'
@@ -9,6 +9,7 @@ import type { EsimPrice, EsimPricePolicy } from './esim-pricing.js'
 
 type State = 'quoted' | 'awaiting_payment' | 'payment_failed' | 'payment_received' | 'ordering' | 'order_unknown' | 'provisioning' | 'ready' | 'needs_review' | 'refund_eligible' | 'refunding' | 'refunded'
 export type EsimIntent = {
+  serviceCash?: import('./gateway-services.js').ServiceReservation
   id: string; ownerId: string; requestKey: string; fingerprint: string; state: State
   packageCode: string; days: number; daily: boolean; asset: 'USDC' | 'USDT'; network: 'base'
   price: EsimPrice; supplierAmount: number; supplierUnitPrice: number
@@ -33,7 +34,7 @@ function owned(data: Data, ownerId: string, id: string) {
 }
 
 export function publicEsimIntent(i: EsimIntent) {
-  return { id: i.id, state: i.state, packageCode: i.packageCode, packageLabel: i.packageLabel, topUpFor: i.topUpFor, days: i.days, asset: i.asset, network: i.network, price: i.price, networkFee: i.networkFee, totalDebit: i.totalDebit, expiresAt: i.expiresAt, createdAt: i.createdAt, txHash: i.txHash, refundTxHash: i.refundTxHash || '' }
+  return { id: i.id, ...(i.serviceCash?{paidWithCash:true}:{}), state: i.state, packageCode: i.packageCode, packageLabel: i.packageLabel, topUpFor: i.topUpFor, days: i.days, asset: i.asset, network: i.network, price: i.price, networkFee: i.networkFee, totalDebit: i.totalDebit, expiresAt: i.expiresAt, createdAt: i.createdAt, txHash: i.txHash, refundTxHash: i.refundTxHash || '' }
 }
 
 // Purchases stay behind the explicit release gate. Never order on quote.
@@ -169,7 +170,7 @@ export function createEsimOrderService(options: {
         return item
       })
     },
-    async prepare(ownerId: string, id: string) {
+    async prepare(ownerId: string, id: string, cash?: EsimIntent['serviceCash']) {
       enabled()
       const current = await get(ownerId, id)
       if (current.topUpFor) await profileForTopUp(ownerId, current.topUpFor)
@@ -179,7 +180,9 @@ export function createEsimOrderService(options: {
         if (!['quoted', 'awaiting_payment'].includes(item.state)) return fail('ESIM_INVALID_STATE')
         if (item.asset !== 'USDC' && !item.txHash && !item.challengeId && !item.transactionId) return fail('ESIM_CASH_BALANCE_ONLY')
         if (item.expiresAt <= now()) return fail('ESIM_QUOTE_EXPIRED')
-        if (options.requireNetworkFee && (!item.feeQuoteToken || !item.feeQuoteExpiresAt || item.feeQuoteExpiresAt <= now())) return fail('ESIM_QUOTE_EXPIRED')
+        if (item.serviceCash || (cash && (item.state !== 'quoted' || item.feeQuoteToken))) return fail('ESIM_INVALID_STATE')
+        if (cash) item.serviceCash = cash
+        if (!cash && options.requireNetworkFee && (!item.feeQuoteToken || !item.feeQuoteExpiresAt || item.feeQuoteExpiresAt <= now())) return fail('ESIM_QUOTE_EXPIRED')
         if (Object.values(data.intents).some(other => other.id !== id && other.ownerId === ownerId && other.state === 'awaiting_payment' && (other.challengeId || other.txHash || other.expiresAt > now()))) return fail('ESIM_PAYMENT_IN_PROGRESS')
         const reserved = Object.values(data.intents).filter(other => other.id !== id && ((other.state === 'awaiting_payment' && other.expiresAt + 300_000 > now()) || ['payment_received', 'ordering', 'order_unknown'].includes(other.state))).reduce((sum, other) => sum + other.supplierAmount, 0)
         if (balance - reserved < item.supplierAmount) return fail('ESIM_STOCK_UNAVAILABLE')
@@ -189,6 +192,7 @@ export function createEsimOrderService(options: {
     async track(ownerId: string, id: string, input: { challengeId?: string; transactionId?: string; txHash?: string }) {
       return mutate(data => {
         const item = owned(data, ownerId, id)
+        if (item.serviceCash) return fail('ESIM_INVALID_STATE')
         if (item.state !== 'awaiting_payment') return item
         for (const field of ['challengeId', 'transactionId', 'txHash'] as const) {
           const value = input[field]
@@ -200,8 +204,21 @@ export function createEsimOrderService(options: {
         return item
       })
     },
+    async reconcileCash(ownerId:string,id:string){
+      const item=await get(ownerId,id)
+      if(!item.serviceCash||item.state!=='awaiting_payment')return item
+      const {serviceDelivery,serviceNeverSent}=await import('./gateway-service-payment.js')
+      const tx=await serviceDelivery({kind:'esim',item})
+      if(tx)return this.confirm(ownerId,id,tx)
+      if(!await serviceNeverSent({kind:'esim',item}))return item
+      return mutate(data=>{
+        const current=owned(data,ownerId,id)
+        if(current.state==='awaiting_payment'&&!current.txHash&&current.serviceCash?.revision===item.serviceCash?.revision)current.state='payment_failed'
+        return current
+      })
+    },
     async retireUnsubmitted(ownerId: string, id: string) {
-      return mutate(data => { const item = owned(data, ownerId, id); if (item.state === 'awaiting_payment' && !item.txHash) item.state = 'payment_failed'; return item })
+      return mutate(data => { const item = owned(data, ownerId, id); if (!item.serviceCash && item.state === 'awaiting_payment' && !item.txHash) item.state = 'payment_failed'; return item })
     },
     async confirm(ownerId: string, id: string, txHash: string) {
       const item = await get(ownerId, id)
@@ -210,11 +227,21 @@ export function createEsimOrderService(options: {
       if (item.txHash && item.txHash !== txHash) return fail('ESIM_PAYMENT_CONFLICT')
       if (item.state !== 'awaiting_payment') return item
       // Exact token, amount, payer, recipient, chain and timestamp are verified.
-      await options.verifyTransfer({ chain: 'base', token: item.asset, confirmation: 'base-included', txHash, payer: item.payer, recipient: item.treasury, minAmount: item.price.total, exactAmount: true, notBefore: new Date(item.createdAt).toISOString(), notAfter: new Date(item.expiresAt + 300_000).toISOString() })
+      let serviceFee:string|undefined
+      if (item.serviceCash) {
+        const {serviceEvidence}=await import('./gateway-service-payment.js')
+        const proof=await serviceEvidence({kind:'esim',item})
+        if (proof?.tx!==txHash) return fail('ESIM_INVALID_PAYMENT')
+        serviceFee=proof.fee
+      } else await options.verifyTransfer({ chain: 'base', token: item.asset, confirmation: 'base-included', txHash, payer: item.payer, recipient: item.treasury, minAmount: item.price.total, exactAmount: true, notBefore: new Date(item.createdAt).toISOString(), notAfter: new Date(item.expiresAt + 300_000).toISOString() })
       await mutate(data => {
         const current = owned(data, ownerId, id), paymentKey = 'base:' + txHash
         if (data.payments[paymentKey] && data.payments[paymentKey] !== id) return fail('ESIM_PAYMENT_ALREADY_USED')
         if (current.txHash && current.txHash !== txHash) return fail('ESIM_PAYMENT_CONFLICT')
+        if(current.serviceCash && serviceFee!=null){
+          current.networkFee=formatUnits(BigInt(serviceFee),6)
+          current.totalDebit=formatUnits(parseUnits(current.price.total,6)+BigInt(serviceFee),6)
+        }
         data.payments[paymentKey] = id; current.txHash = txHash
         if (current.state === 'awaiting_payment') current.state = 'payment_received'
         return current
@@ -258,6 +285,11 @@ export function createEsimOrderService(options: {
       const existing = await get(ownerId, id)
       if (existing.state === 'refunded') return existing
       if (!['refund_eligible', 'refunding'].includes(existing.state) || !existing.txHash || (!existing.orderNo && !existing.topUpFor)) return fail('ESIM_REFUND_NOT_ELIGIBLE')
+      if (existing.serviceCash && existing.state === 'refund_eligible') {
+        const { serviceEvidence } = await import('./gateway-service-payment.js')
+        const final = await serviceEvidence({ kind: 'esim', item: existing }, undefined, true)
+        if (!final || final.tx !== existing.txHash) return existing
+      }
       if (existing.topUpFor) {
         if (existing.supplierAttemptedAt) return fail('ESIM_REFUND_NOT_ELIGIBLE')
       } else {
@@ -274,6 +306,25 @@ export function createEsimOrderService(options: {
       const result = await options.refund(claim)
       return mutate(data => { const item = owned(data, ownerId, id); item.refundTransactionId = result.transactionId; item.refundTxHash = result.txHash; if (result.confirmed) item.state = 'refunded'; return item })
     },
+    async publicList(ownerId: string) {
+      // Read only the owner's last verified profiles. Never expose setup credentials
+      // or infer plan expiry from the payment quote deadline.
+      return (await this.list(ownerId)).map(item => {
+        const order = publicEsimIntent(item)
+        if (item.state !== 'ready' || !item.profileCipher || item.topUpFor) return order
+        try {
+          const profile = decryptProfile(item.profileCipher, item.id)
+          const status = String(profile.status || '').toUpperCase()
+          const expiry = Date.parse(String(profile.expiresAt || ''))
+          const planStatus = ['EXPIRED','USED_EXPIRED','UNUSED_EXPIRED'].includes(status) || expiry <= now() ? 'expired'
+            : ['USED_UP','USEDUP'].includes(status) || (Number(profile.totalVolume)>0 && Number(profile.usedVolume)>=Number(profile.totalVolume)) ? 'depleted'
+            : status === 'IN_USE' ? 'active'
+            : ['INSTALLATION','ENABLED','DISABLED'].includes(String(profile.smdpStatus || '').toUpperCase()) ? 'installed'
+            : ['NEW','GOT_RESOURCE'].includes(status) ? 'uninstalled' : undefined
+          return { ...order, planStatus }
+        } catch { return order }
+      })
+    },
     async list(ownerId: string) {
       return Object.values((await storage.read<Data>(key) ?? empty()).intents).filter(item => item.ownerId === ownerId && item.state !== 'quoted').sort((a, b) => b.createdAt - a.createdAt)
     },
@@ -285,7 +336,7 @@ export function createEsimOrderService(options: {
       return item ? { ownerId: item.ownerId, profileId: item.topUpFor || item.id } : null
     },
     async pending() {
-      return Object.values((await storage.read<Data>(key) ?? empty()).intents).filter(item => ['payment_received', 'ordering', 'order_unknown', 'provisioning', 'refund_eligible', 'refunding'].includes(item.state) || (item.state === 'awaiting_payment' && item.txHash))
+      return Object.values((await storage.read<Data>(key) ?? empty()).intents).filter(item => ['payment_received', 'ordering', 'order_unknown', 'provisioning', 'refund_eligible', 'refunding'].includes(item.state) || (item.state === 'awaiting_payment' && (item.txHash || item.serviceCash)))
     },
     get,
   }

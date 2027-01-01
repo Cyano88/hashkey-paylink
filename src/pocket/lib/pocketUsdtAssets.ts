@@ -1,3 +1,4 @@
+import { networkEnabled } from '../../lib/networkAvailability'
 // Exact USDT assets supported for deposits; local payouts still settle on Base.
 export const POCKET_USDT_ASSETS = {
   base: {address:'0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2',decimals:6,chainId:8453},
@@ -7,7 +8,7 @@ export const POCKET_USDT_ASSETS = {
   solana: {address:'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',decimals:6,chainId:null},
 } as const
 export type PocketUsdtNetwork = keyof typeof POCKET_USDT_ASSETS
-export const POCKET_USDT_NETWORKS = Object.keys(POCKET_USDT_ASSETS) as PocketUsdtNetwork[]
+export const POCKET_USDT_NETWORKS = Object.keys(POCKET_USDT_ASSETS).filter(networkEnabled) as PocketUsdtNetwork[]
 export function supportsPocketUsdt(network:string):network is PocketUsdtNetwork {
   return Object.prototype.hasOwnProperty.call(POCKET_USDT_ASSETS,network)
 }

@@ -16,6 +16,8 @@ services:
       # ── Frontend (baked in at build time by Vite) ──────────────────────────
       - key: VITE_AUTH_BRIDGE
         value: "hybrid"               # enables Privy-backed public PolyDesk sessions
+      - key: VITE_POCKET_PREDICTION_TEST_MODE
+        value: "true"                 # Restrict pocket.hashpaylink.com to Solana deposits and Predict the Market during web testing.
       - key: VITE_PRIVY_APP_ID
         sync: false                   # browser-visible Privy app id
       - key: VITE_BASE_PAYMASTER_URL

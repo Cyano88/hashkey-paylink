@@ -14,7 +14,7 @@ export type GiftDependencies={
  signAccountClaim?(data:ReturnType<typeof multiGiftClaimTypedData>):Promise<Hex>;
  deployment(network:GiftNetwork,claims?:number,token?:string):GiftDeployment|undefined;
  wallet(userId:string,network:GiftNetwork):Promise<{address:Address;id:string}|undefined>;
- readFundingAttempt?(input:{record:GiftRecord;userToken:string}):Promise<{status:'failed'|'pending';txHash?:Hex}>;
+ readFundingAttempt?(input:{record:GiftRecord;userToken:string}):Promise<{status:'failed'|'pending'|'awaiting_approval';txHash?:Hex}>;
  publishReceipts?(record:GiftRecord):Promise<void>;
  observe(record:GiftRecord,receiptHint?:Hex):Promise<GiftObservation>;
  challenge(input:{record:GiftRecord;kind:'funding'|'claim'|'refund';attempt:GiftAttempt;userToken:string;walletId:string}):Promise<{challengeId:string;transactionId:string;execution?:GiftAttempt['execution']}>;

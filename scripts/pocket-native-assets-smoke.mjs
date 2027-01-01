@@ -24,7 +24,7 @@ const wrong=await read('other-owner',links);assert.equal(wrong[0].quantity,null)
 now+=31000;await read(owner,links);assert.equal(calls,2)
 const failure=createNativeBalanceReader(async()=>{throw Error('offline')},prices,()=>now)
 const unavailable=await failure(owner,links);assert.equal(unavailable[0].quantity,null,'failure is not zero');assert.equal(unavailable[1].quantity,0,'uncreated wallet is zero')
-for(const [symbol,asset] of Object.entries(POCKET_NATIVE_ASSETS))for(const network of asset.networks){assert.equal(pocketAssetActionAllowed(symbol,network,'payment'),false);assert.equal(pocketAssetActionAllowed(symbol,network,'bridge'),false);assert.equal(pocketAssetActionAllowed(symbol,network,'deposit'),true)}
+for(const [symbol,asset] of Object.entries(POCKET_NATIVE_ASSETS))for(const network of asset.networks){assert.equal(pocketAssetActionAllowed(symbol,network,'payment'),false);assert.equal(pocketAssetActionAllowed(symbol,network,'bridge'),false);assert.equal(pocketAssetActionAllowed(symbol,network,'deposit'),['base','solana','xlayer'].includes(network))}
 assert.equal(pocketAssetActionAllowed('OKB','xlayer','stock'),true)
 assert.equal(pocketAssetActionAllowed('ETH','xlayer','deposit'),false)
 assert.equal(pocketAssetActionAllowed('BNB','bnb','deposit'),false)

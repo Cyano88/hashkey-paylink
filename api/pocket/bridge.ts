@@ -70,6 +70,7 @@ export function createPocketBridgeHandler(overrides: Partial<Dependencies> = {})
         const source = network(req.body?.source)
         const destination = network(req.body?.destination)
         const purpose=req.body?.purpose
+        const gatewayFunding=req.body?.gatewayFunding===true&&source==='base'&&destination==='arc'&&!purpose&&!req.body?.funding
         if(purpose!==undefined&&(purpose!=='cash'||destination!=='base'||req.body?.funding))throw Object.assign(new Error('Invalid Cash funding reference.'),{status:400})
         const amount = String(req.body?.amount ?? '').trim()
         parseUsdcAmount(amount)
@@ -97,7 +98,7 @@ export function createPocketBridgeHandler(overrides: Partial<Dependencies> = {})
           action: 'wallet.bridge',
           status: complete ? 'completed' : 'submitted',
           resourceId: txHash,
-          metadata: { ...(purpose==='cash'?{purpose:'cash'}:{}), ...(funding ? {fundingParent:funding.key,fundingPayment:JSON.stringify(funding.payment)} : {}), source, destination, amount, paymentState: complete ? 'confirmed' : 'submitted', txHash, ...(destinationTxHash ? { destinationTxHash } : {}) },
+          metadata: { ...(gatewayFunding?{gatewayFunding:'true'}:{}), ...(purpose==='cash'?{purpose:'cash'}:{}), ...(funding ? {fundingParent:funding.key,fundingPayment:JSON.stringify(funding.payment)} : {}), source, destination, amount, paymentState: complete ? 'confirmed' : 'submitted', txHash, ...(destinationTxHash ? { destinationTxHash } : {}) },
         })
         await dependencies.appendLedger({
           eventKey: `wallet-bridge:${record.id}:${record.status}:${record.updatedAt}`,

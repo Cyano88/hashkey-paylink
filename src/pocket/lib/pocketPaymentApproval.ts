@@ -41,7 +41,7 @@ export async function preparePocketPaymentApproval() {
   await paymentPreparer?.()
 }
 
-export function requestPocketPaymentApproval(options: { expiresAt?: number; signal?: AbortSignal; purpose?:'settings' } = {}) {
+export function requestPocketPaymentApproval(options: { expiresAt?: number; signal?: AbortSignal; purpose?:'settings'; keepReviewOnCancel?:boolean } = {}) {
   return new Promise<void>((resolve, reject) => {
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -55,7 +55,7 @@ export function requestPocketPaymentApproval(options: { expiresAt?: number; sign
     }
     const check = () => { if (!isActive()) dismiss(new Error('Checkout expired. Start a new checkout.')) }
     const cancel = () => dismiss(pocketApprovalCancelled(options.purpose))
-    const detail = { isActive, purpose:options.purpose,
+    const detail = { isActive, purpose:options.purpose, keepReviewOnCancel:options.keepReviewOnCancel,
       resolve: () => { if (!isActive()) { check(); return }; settled = true; cleanup(); resolve() },
       reject: (reason?: unknown) => { if (settled) return; settled = true; cleanup(); reject(reason) },
     }
@@ -65,4 +65,9 @@ export function requestPocketPaymentApproval(options: { expiresAt?: number; sign
     document.addEventListener('visibilitychange', check)
     window.dispatchEvent(new CustomEvent(POCKET_PAYMENT_APPROVAL_EVENT, { detail }))
   })
+}
+
+export async function approvePocketSigningRetry() {
+  await requestPocketPaymentApproval({keepReviewOnCancel:true})
+  if (!takePocketPaymentApproval()) throw new Error('Payment approval expired. Confirm again.')
 }

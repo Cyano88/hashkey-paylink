@@ -14,6 +14,9 @@ const bad=Transaction.from(Buffer.from(q.transaction,'base64'));bad.add(SystemPr
 const deps={identity:async()=>({userId:owner}),readLink:async()=>({privyUserId:owner,chain:'solana',purpose:'payment',circleBlockchain:'SOL',circleWalletId:'wallet',circleWalletAddress:address}),enabled:()=>true,rpc:()=>rpc,approval:async()=>approval,find:async()=>existing,list:async()=>existing?[existing]:[],claim:async input=>{if(existing)return{claimed:false,record:existing};existing={...input,status:'started'};return{claimed:true,record:existing}},record:async input=>{existing=input;return input},challenge:async()=>{assert.equal(existing.status,'started');challenged++;return{challengeId:'challenge'}}}
 const handler=createNativeSolanaSendHandler(deps)
 async function call(body,method='POST'){let status=200,data;await handler({method,body,headers:{}},{setHeader(){},status(s){status=s;return this},json(b){data=b;return this}});return{status,data}}
+assert.equal((await call({action:'quote',network:'base',asset:'SOL',recipient,amount:'0.01'})).status,400)
+assert.equal((await call({action:'quote',network:'solana',asset:'USDC',recipient,amount:'0.01'})).status,400)
+assert.equal((await call({action:'quote',network:'solana',asset:'SOL',recipient,amount:'2'})).data.balanceError,'Insufficient SOL for the amount and fee.')
 approval=false;assert.equal((await call({action:'execute',quoteToken:token})).status,403);assert.equal(challenged,0);approval=true
 assert.equal((await call({action:'execute',quoteToken:token})).data.challengeId,'challenge');await call({action:'execute',quoteToken:token});assert.equal(challenged,1)
 assert.equal((await call({action:'submit',quoteToken:token,signedTransaction:bad.serialize().toString('base64')})).status,409);assert.equal(broadcasts,0)

@@ -1,4 +1,4 @@
-const allowed=new Set(['/assistant','/home','/activity','/notifications','/activity/collections','/services/esim','/xstocks/request','/xstocks/home','/xstocks/activity','/xstocks/notifications'])
+const allowed=new Set(['/assistant','/home','/activity','/notifications','/activity/collections','/services/esim','/services/predictions/portfolio','/xstocks/request','/xstocks/home','/xstocks/activity','/xstocks/notifications'])
 export function pocketNotificationPath(value:unknown):string|null {
  if(typeof value!=='string'||!value.startsWith('/')||value.startsWith('//')||value.includes('\\'))return null
  try{const url=new URL(value,'https://pocket.invalid');if(url.origin!=='https://pocket.invalid'||!allowed.has(url.pathname))return null

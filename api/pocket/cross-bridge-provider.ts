@@ -22,9 +22,12 @@ const protocolChain=crossBridgeProtocolChain
 const same=(n:CrossBridgeNetwork,a:unknown,b:string)=>typeof a==='string'&&(n==='solana'?a===b:a.toLowerCase()===b.toLowerCase())
 const requireThat=(condition:unknown,message:string)=>{if(!condition)throw Error('Bridge quote: '+message)}
 const positiveUnits=(v:unknown):v is string=>typeof v==='string'&&/^[1-9]\d{0,38}$/.test(v)&&BigInt(v)<2n**128n
+export function cashBridgeRoute(source:string,destination:string,to:string){
+ return to==='USDC'&&(destination==='base'||destination==='arc'&&['solana','bsc','xlayer'].includes(source))
+}
 function checkInput(i:CrossBridgeInput){
  const tokens=crossBridgePair(i.source,i.destination,i.from,i.to)
- requireThat(i.purpose===undefined||i.purpose==='cash'&&i.destination==='base'&&i.to==='USDC','invalid cash destination')
+ requireThat(i.purpose===undefined||i.purpose==='cash'&&cashBridgeRoute(i.source,i.destination,i.to),'invalid cash destination')
  requireThat(positiveUnits(i.amountUnits)&&(i.source!=='solana'||BigInt(i.amountUnits)<2n**64n),'invalid amount')
  for(const [network,address] of [[i.source,i.sender],[i.destination,i.recipient]])requireThat(typeof address==='string'&&(network==='solana'?new PublicKey(address).toBase58()===address&&!new PublicKey(address).equals(PublicKey.default):/^0x[0-9a-fA-F]{40}$/.test(address)&&!/^0x0{40}$/.test(address)),'invalid wallet')
  return tokens

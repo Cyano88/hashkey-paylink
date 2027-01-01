@@ -1,3 +1,4 @@
+import {subaccounts} from './subaccounts.js'
 import {createMarketplaceBankRuntime} from './bank-runtime.js'
 import {bankFeeDisclosure,type MarketplaceBankQuote} from './bank-quotes.js'
 import type {BankQuoteInput} from './bank-quote-service.js'
@@ -48,6 +49,7 @@ export function createMarketplaceService({quoteBank,resolveBankQuote,sellerIdent
    const p=await authorize(token,'marketplace:payout')
    if(v.role!=='seller'&&v.role!=='platform')throw Error('Invalid withdrawal role.')
    const plan=await repository.planWithdrawal(p.projectId,marketplaceReference(v.sellerId),v.role,marketplaceReference(v.beneficiaryId),marketplaceAmountUnits(v.amount as string))
+   await subaccounts.destination(p.projectId,{sellerId:plan.sellerId,role:plan.role,settlement:plan.beneficiary.kind==='wallet'?'wallet_usdc':'cash_balance',beneficiaryId:plan.beneficiary.beneficiaryId})
    if(plan.beneficiary.kind!=='wallet'){if(!quoteBank)throw Error('Marketplace bank withdrawal provider is not enabled.');const q=await quoteBank({projectId:p.projectId,operationId:marketplaceReference(v.operationId),debitUnits:marketplaceAmountUnits(v.amount as string),plan});return {paymentId:q.paymentId,operationId:q.operationId,settlement:'cash_balance',beneficiaryId:q.beneficiaryId,...bankFeeDisclosure(q),sellerId:plan.sellerId,role:plan.role,sourceCount:plan.sources.length}}
    const first=plan.sources[0]
    const q=await quoteWallet({projectId:p.projectId,paymentId:first.paymentId,allocationId:first.allocationId,operationId:marketplaceReference(v.operationId),beneficiaryId:plan.beneficiary.beneficiaryId,recipient:getAddress(plan.beneficiary.address),debitUnits:marketplaceAmountUnits(v.amount as string)})
@@ -68,6 +70,10 @@ export function createMarketplaceService({quoteBank,resolveBankQuote,sellerIdent
    return {beneficiaryId:b.beneficiaryId,sellerId:b.sellerId,address:b.address,asset:b.asset,network:b.network,status:b.status}
   },
   async revokeWallet(token:string,beneficiaryId:string){const p=await authorize(token,'marketplace:create');await repository.revokeWallet(p.projectId,marketplaceReference(beneficiaryId));return {beneficiaryId,status:'revoked'}},
+  async createSubaccount(token:string,body:unknown){
+   const p=await authorize(token,'marketplace:create')
+   return subaccounts.create(p.projectId,marketplaceFields(body,['name','email','settlement','commissionBps']))
+  },
   async createPayment(token:string,key:string,body:unknown){
    const p=await authorize(token,'marketplace:create'),v=marketplaceFields(body,['paymentId','amount','allocations'])
    if(typeof v.amount!=='string'||!Array.isArray(v.allocations)||v.allocations.length<1||v.allocations.length>100)throw Error('Invalid marketplace allocations.')
@@ -77,6 +83,7 @@ export function createMarketplaceService({quoteBank,resolveBankQuote,sellerIdent
     if(x.settlement!==undefined&&x.settlement!=='wallet_usdc'&&x.settlement!=='cash_balance')throw Error('Invalid settlement route.')
     return {id:marketplaceReference(x.id),sellerId:marketplaceReference(x.sellerId),role:x.role,amount:x.amount,beneficiaryId:marketplaceReference(x.beneficiaryId),settlement:x.settlement??'wallet_usdc'} as AllocationInput
    })
+   await subaccounts.validate(p.projectId,allocations)
    const create=allocations.some(a=>a.settlement==='cash_balance')?repository.createWithVerifiedBeneficiaries:repository.createWithVerifiedWallets
    const b=await create({projectId:p.projectId,paymentId:marketplaceReference(v.paymentId),asset:'USDC',network:'base',amount:v.amount,allocations},marketplaceReference(key))
    return {plan:b.plan,balances:b.balances,funded:!!b.fundingEvidence}
@@ -87,6 +94,7 @@ export function createMarketplaceService({quoteBank,resolveBankQuote,sellerIdent
    if(!b||b.plan.asset!=='USDC'||!b.fundingEvidence)throw Error('Funded Base USDC payment not found.')
    const a=b.plan.allocations.find(a=>a.id===allocationId),beneficiary=b.beneficiarySnapshots?.find(x=>x.beneficiaryId===a?.beneficiaryId)
    if(!a||a.settlement!=='wallet_usdc'||beneficiary?.kind!=='wallet')throw Error('Verified wallet beneficiary not found.')
+   await subaccounts.destination(p.projectId,a)
    const debitUnits=marketplaceAmountUnits(v.amount as string)
    if(BigInt(b.balances.find(x=>x.allocationId===allocationId)?.available||'0')<BigInt(debitUnits))throw Error('Insufficient released funds.')
    const q=await quoteWallet({projectId:p.projectId,paymentId,operationId,allocationId,beneficiaryId:a.beneficiaryId,recipient:getAddress(beneficiary.address),debitUnits})

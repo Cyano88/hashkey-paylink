@@ -4,6 +4,14 @@ import type {GiftCodeStore,SealedGiftCode} from './codes.js'
 const prefix='hashpaylink:pocket-gift-code:v1:'
 export const durableGiftCodeStore:GiftCodeStore={
  read:hash=>readDurableJson<SealedGiftCode>(prefix+'lookup:'+hash),
+ async issued(ids){
+  if(!ids.length)return []
+  return withDurablePostgresTransaction(async client=>{
+   const result=await client.query('select value from render_durable_kv where store_key=ANY($1::text[])',
+    [ids.map(id=>prefix+'gift:'+id)])
+   return result.rows.map(row=>row.value).filter(Boolean)
+  })
+ },
  async allocate(giftId,candidate){
   return withDurablePostgresTransaction(async client=>{
    const ownerKey=prefix+'gift:'+giftId

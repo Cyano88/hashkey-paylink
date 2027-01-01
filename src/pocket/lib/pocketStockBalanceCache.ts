@@ -4,7 +4,7 @@ import { readStockHoldings, type StockBalanceSnapshot } from './pocketXStocksWal
 export const STOCK_BALANCE_FRESH_MS = 30_000
 export const STOCK_BALANCE_MAX_AGE_MS = 60_000
 export function createStockBalanceCache(reader = readStockHoldings, now = Date.now, timeoutMs = 28_000) {
-  type Entry = { snapshot?: StockBalanceSnapshot; pending?: Promise<void>; failures: number; nextAttemptAt: number; error: string }
+  type Entry = { snapshot?: StockBalanceSnapshot; pending?: Promise<void>; pendingFresh?: boolean; failures: number; nextAttemptAt: number; error: string }
   const entries = new Map<string, Entry>()
   const listeners = new Map<string, Set<() => void>>()
   const notify = (key: string) => listeners.get(key)?.forEach(fn => fn())
@@ -19,8 +19,14 @@ export function createStockBalanceCache(reader = readStockHoldings, now = Date.n
     async load(key: string, address: Address, fresh = false, read = reader): Promise<void> {
       if (!key) return
       const value = entry(key)
-      if (value.pending) { await value.pending; if (fresh) return this.load(key, address, true, read); return }
+      if (value.pending) {
+        const needsFreshRead = fresh && !value.pendingFresh
+        await value.pending
+        if (needsFreshRead) return this.load(key, address, true, read)
+        return
+      }
       if (!fresh && now() < value.nextAttemptAt) return
+      value.pendingFresh = fresh
       value.pending = (async () => {
         const controller = new AbortController()
         let timer: ReturnType<typeof setTimeout> | undefined

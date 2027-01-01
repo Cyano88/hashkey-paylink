@@ -22,11 +22,12 @@ export function validateStockSwap(quote: StockSwapQuote, owner: Address, now = D
   return validateSwap(quote, owner, now, swapAssets)
 }
 /** Keep the approved route while it is usable; refresh only when its lifetime is nearly spent. */
-export async function stockExecutionQuote(review:StockSwapQuote,owner:Address,refresh:()=>Promise<StockSwapQuote>,now=Date.now()) {
+export async function stockExecutionQuote(review:StockSwapQuote,owner:Address,refresh:()=>Promise<StockSwapQuote>,now=Date.now(),exactConversionTerms=false) {
   if(review.expiresAt>now+10_000){validateStockSwap(review,owner,now);return review}
   const fresh=await refresh()
   validateStockSwap(fresh,owner)
   if(JSON.stringify(fresh.serviceFee)!==JSON.stringify(review.serviceFee)||JSON.stringify(fresh.positiveSlippageFee)!==JSON.stringify(review.positiveSlippageFee)||fresh.amountUnits!==review.amountUnits||fresh.tokenIn.address!==review.tokenIn.address||fresh.tokenOut.address!==review.tokenOut.address||BigInt(fresh.minimumOutUnits)<BigInt(review.minimumOutUnits)||Number(fresh.gasFee)>Number(review.gasFee)*1.2)throw Error('Price or network fee changed. Review the updated amount.')
+  if(exactConversionTerms && (fresh.expectedOut!==review.expectedOut || fresh.minimumOutUnits!==review.minimumOutUnits || fresh.gasFee!==review.gasFee || fresh.spender!==review.spender))throw Error('Price or network fee changed. Review the updated amount.')
   return fresh
 }
 // Bridge funding retains its fixed pair and stricter slippage policy.

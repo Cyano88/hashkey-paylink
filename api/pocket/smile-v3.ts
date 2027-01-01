@@ -13,10 +13,23 @@ async function json(response:Response){
  if(!data||typeof data!=='object')throw v3Failure('Invalid verification response.')
  return data
 }
-export async function smileV3Token(config:SmileConfig, binding?:{product:string;reference:string;callbackUrl:string;country:string;idType?:string}){
+export async function smileV3Token(config:SmileConfig, binding?:{product:string;reference:string;callbackUrl:string;country:string;idType?:string;nin?:string;depositUser?:string}){
  const form=new FormData()
- if(binding){form.set('product',binding.product);form.set('partner_params',JSON.stringify({internal_reference:binding.reference}));form.set('payload',JSON.stringify({country:binding.country,...binding.idType?{id_type:binding.idType}:{},callback_url:binding.callbackUrl}))}
- const response=await fetch(host(config)+'/v3/token',{method:'POST',headers:{'SmileID-API-Key':config.apiKey,'SmileID-Partner-ID':config.partnerId,Accept:'application/json'},body:form,signal:AbortSignal.timeout(15000)})
+ if(binding?.nin!==undefined&&(binding.country!=='NG'||binding.idType!=='NIN_V2'||binding.product!=='biometric_kyc'||!/^\d{11}$/.test(binding.nin)))throw v3Failure('Invalid NIN binding.',400)
+ if(binding?.depositUser!==undefined){
+  if(!binding.nin||!/^pkyc_[a-f0-9]{32}$/.test(binding.depositUser)||binding.reference!==binding.depositUser)throw v3Failure('Invalid deposit session.',400)
+  form.set('user_id',binding.depositUser)
+ }
+ if(binding){
+  form.set('product',binding.product)
+  form.set('partner_params',JSON.stringify({internal_reference:binding.reference}))
+  const payload={
+   country:binding.country,...binding.idType?{id_type:binding.idType}:{},
+   ...(binding.nin?{id_number:binding.nin}:{}),callback_url:binding.callbackUrl
+  }
+  form.set('payload',JSON.stringify(payload))
+ }
+ const response=await fetch(host(config)+'/v3/token',{method:'POST',redirect:'error',headers:{'SmileID-API-Key':config.apiKey,'SmileID-Partner-ID':config.partnerId,Accept:'application/json'},body:form,signal:AbortSignal.timeout(15000)})
  const data=await json(response);if(typeof data.token!=='string'||!data.token)throw v3Failure('Invalid verification session.');return data.token as string
 }
 export async function smileV3Status(config:SmileConfig,jobId:string){
@@ -50,7 +63,7 @@ export async function assertSmileV3Policy(config:SmileConfig,policy:{country?:st
  const requested=policy.idSelection[country] || []
  const token=await smileV3Token(config)
  const [response,documents,legacyDocuments]=await Promise.all([
-  fetch(host(config)+'/v3/services/config',{headers:{'SmileID-Token':token,'SmileID-Partner-ID':config.partnerId,'SmileID-Source-SDK':'hosted_web','SmileID-Source-SDK-Version':'12.0.4',Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json),
+  fetch(host(config)+'/v3/services/config',{headers:{'SmileID-Token':token,'SmileID-Partner-ID':config.partnerId,'SmileID-Source-SDK':'hosted_web','SmileID-Source-SDK-Version':'12.6.1',Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json),
   policy.product==='doc_verification'?fetch(host(config)+'/v3/services/supported_documents?country_code='+country,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json):Promise.resolve(null),
   policy.product==='doc_verification'?fetch(host(config)+'/v1/services?locale=en-GB',{headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)}).then(json).catch(()=>null):Promise.resolve(null),
  ])

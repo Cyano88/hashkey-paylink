@@ -1,7 +1,6 @@
 import type { Request, Response } from 'express'
 import { ensureAgentActivityArchived, findAgentActivity } from './agent-activity.js'
 import { getAgentGovernanceProfile, getAgentLegalProfile } from './agent-legal.js'
-import { findCheckpointReceipt, findCreatorUnlockReceipt, updateCreatorUnlockOgProof } from '../hash paystream roll downs/streampay/api/content.js'
 
 const CIRCLE_GATEWAY_API_BASE = (process.env.CIRCLE_GATEWAY_API_BASE_MAINNET ?? 'https://gateway-api.circle.com').replace(/\/+$/, '')
 const CIRCLE_API_KEY = String(
@@ -41,7 +40,7 @@ export default async function handler(req: Request, res: Response) {
   try {
     const initialActivity = await findAgentActivity(id)
     if (!initialActivity?.proof) {
-      const creatorReceipt = await findCreatorUnlockReceipt(id)
+      const creatorReceipt = await import('./legacy-creator-receipts.js').then(m=>m.findCreatorUnlockReceipt(id))
       if (creatorReceipt) {
         return res.json({
           ok: true,
@@ -52,7 +51,7 @@ export default async function handler(req: Request, res: Response) {
           },
         })
       }
-      const checkpointReceipt = await findCheckpointReceipt(id)
+      const checkpointReceipt = await import('./legacy-creator-receipts.js').then(m=>m.findCheckpointReceipt(id))
       if (checkpointReceipt) {
         return res.json({
           ok: true,
@@ -66,7 +65,8 @@ export default async function handler(req: Request, res: Response) {
       return res.status(404).json({ ok: false, error: 'x402 receipt not found.' })
     }
     const activity = initialActivity.og ? initialActivity : await ensureAgentActivityArchived(id) ?? initialActivity
-    if (activity.og) await updateCreatorUnlockOgProof(activity.id, activity.og).catch(() => {})
+    if (!activity.proof) return res.status(404).json({ok:false,error:'x402 receipt not found.'})
+    if (activity.og) await import('./legacy-creator-receipts.js').then(m=>m.updateCreatorUnlockOgProof(activity.id, activity.og)).catch(() => {})
     const shouldVerify = String(req.query.verify ?? '') === '1'
     const circle = shouldVerify
       ? await verifyCircleTransfer(activity.proof.transaction ?? '')

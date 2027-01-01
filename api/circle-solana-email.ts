@@ -1,3 +1,4 @@
+import {isMarketSigner} from './pocket/polymarket-signer.js'
 import {validNativeSendReference} from './pocket/native-send-challenge-recovery.js'
 import {assertMerchantFeeBinding,rememberMerchantFeeQuote} from './merchant-checkout-fees.js'
 import {providerUsageFetch,circleUsageOperation} from './pocket/provider-usage.js'
@@ -6,11 +7,11 @@ import {POCKET_USDT_ASSETS, supportsPocketUsdt} from '../src/pocket/lib/pocketUs
 import {baseStablecoin} from '../src/lib/baseStablecoins.js'
 import { paymentBalanceError } from './payment-balance-error.js'
 import { readEvmRpc } from './evm-read.js'
-import { createPaymentFeeQuote, verifyPaymentFeeQuote, type PaymentFeeBinding } from './payment-fee-quotes.js'
+import { checkoutRouting, createPaymentFeeQuote, verifyPaymentFeeQuote, type PaymentFeeBinding } from './payment-fee-quotes.js'
 import { readNativeUsdcRate, nativeFeeToUsdcUnits } from './payment-network-fees.js'
-import { paymentFeeBreakdown, EVM_PLATFORM_TREASURY, evmFeeTransfers, type FeeRouting } from '../src/lib/platformFees.js'
+import { paymentFeeBreakdown, EVM_PLATFORM_TREASURY, checkoutEvmTransfers, type CheckoutRouting } from '../src/lib/platformFees.js'
 import { missingPocketEvmWalletPlan } from './pocket/wallet-setup.js'
-import { hasRenderDurableStore, readDurableJson, writeDurableJson } from './render-durable-store.js'
+import { hasRenderDurableStore, readDurableJson, writeDurableJson, mutateDurableJson } from './render-durable-store.js'
 import { withOrdinaryWalletMutation } from './pocket/wallet-migration-guard.js'
 import type { Request, Response } from 'express'
 import { consumePocketPaymentApproval, requiresPocketPaymentApproval } from './pocket/payment-security.js'
@@ -213,6 +214,7 @@ function evmWallet(wallets: CircleUserWallet[], chain: keyof typeof EVM_CHAINS) 
 }
 
 export type CircleUserWallet = {
+  custodyType?: string
   createDate?: string
   refId?: string
   id: string
@@ -234,7 +236,7 @@ export async function listCircleUserWallets(userToken: string, chain: string): P
   return data.wallets ?? []
 }
 
-async function readCircleUserWallet(userToken: string, chain: string, walletId: string) {
+export async function readCircleUserWallet(userToken: string, chain: string, walletId: string) {
   const data = await circleJson<{ wallet?: CircleUserWallet }>(
     `/v1/w3s/wallets/${encodeURIComponent(walletId)}`,
     {
@@ -261,6 +263,20 @@ export async function verifyCircleSolanaSigningWallet(
   return wallet
 }
 
+export async function createStockPermitChallenge(input:{userToken:string;walletId:string;data:string;memo:string}){
+  return circleJson<{challengeId?:string}>('/v1/w3s/user/sign/typedData',{
+    method:'POST',userToken:input.userToken,apiKey:circleApiKey({chain:'base'}),
+    body:JSON.stringify({walletId:input.walletId,data:input.data,memo:input.memo})
+  })
+}
+
+// Request-local only. Checking wallet ownership cannot create a challenge.
+export async function prepareGatewayDepositIssue(input:{userToken:string;walletId:string;walletAddress:string;chain:'arc'|'base'}){
+ const owned=await readCircleUserWallet(input.userToken,input.chain,input.walletId)
+ const wallet=requireCircleGasStationEvmWallet({...input,wallets:owned?[owned]:[]})
+ return (transaction:{callData:string;refId:string;idempotencyKey:string})=>issueVerifiedBatch({...input,...transaction},wallet)
+}
+
 export async function createCircleGasStationEvmChallenge(input: {
   userToken: string
   walletId: string
@@ -269,6 +285,7 @@ export async function createCircleGasStationEvmChallenge(input: {
   callData: string
   refId: string
   idempotencyKey?: string
+  beforeIssue?: () => Promise<void>
 }) {
   const ownedWallet = await readCircleUserWallet(input.userToken, input.chain, input.walletId)
   const wallet = requireCircleGasStationEvmWallet({
@@ -277,6 +294,22 @@ export async function createCircleGasStationEvmChallenge(input: {
     walletAddress: input.walletAddress,
     wallets: ownedWallet ? [ownedWallet] : [],
   })
+  if(input.beforeIssue)await input.beforeIssue()
+  return issueVerifiedBatch(input,wallet)
+}
+
+// Scoped to one request. The simulation and approval share the same verified
+// wallet, user token and immutable calldata. No cross-request credential cache.
+export async function prepareCircleGasStationBatch(input:Parameters<typeof estimateCircleOwnedEvmBatch>[0]){
+ const fixed={...input}
+ const owned=await readCircleUserWallet(fixed.userToken,fixed.chain,fixed.walletId)
+ const wallet=requireCircleGasStationEvmWallet({...fixed,wallets:owned?[owned]:[]})
+ const gas=await verifiedEstimator(fixed)(fixed.callData)
+ return {gas,issue:({refId,idempotencyKey}:{refId:string;idempotencyKey:string})=>
+   issueVerifiedBatch({...fixed,refId,idempotencyKey},wallet)}
+}
+
+function issueVerifiedBatch(input:Parameters<typeof createCircleGasStationEvmChallenge>[0],wallet:ReturnType<typeof requireCircleGasStationEvmWallet>){
   return circleJson<{
     challengeId?: string
     id?: string
@@ -381,10 +414,10 @@ function paymentToken(chain: keyof typeof EVM_CHAINS, asset: 'USDC' | 'USDT') {
   if (!supportsPocketUsdt(chain)) throw Object.assign(new Error('USDT is not supported on this network.'), {status:400})
   return POCKET_USDT_ASSETS[chain].address
 }
-function paymentCallData(chain: keyof typeof EVM_CHAINS, recipient: string, recipientUnits: bigint, platformUnits: bigint, gasUnits: bigint, routing:FeeRouting, asset: 'USDC' | 'USDT' = 'USDC') {
+function paymentCallData(chain: keyof typeof EVM_CHAINS, recipient: string, recipientUnits: bigint, platformUnits: bigint, gasUnits: bigint, routing:CheckoutRouting, asset: 'USDC' | 'USDT' = 'USDC') {
   const target = paymentToken(chain, asset) as `0x${string}`
   const calls = [{ target, value: 0n, data: encodeFunctionData({ abi: ERC20_TRANSFER_ABI, functionName: 'transfer', args: [recipient as `0x${string}`, recipientUnits] }) }]
-  for(const fee of evmFeeTransfers(routing,platformUnits,gasUnits)) calls.push({ target, value: 0n, data: encodeFunctionData({ abi: ERC20_TRANSFER_ABI, functionName: 'transfer', args: [fee.recipient, fee.units] }) })
+  for(const fee of checkoutEvmTransfers(routing,platformUnits,gasUnits)) calls.push({ target, value: 0n, data: encodeFunctionData({ abi: ERC20_TRANSFER_ABI, functionName: 'transfer', args: [fee.recipient, fee.units] }) })
   return encodeFunctionData({ abi: SMART_WALLET_BATCH_ABI, functionName: 'executeBatch', args: [calls] })
 }
 async function verifiedPayoutExemption(params: Record<string, string>, checkOnly = true, checkCapacity = true) {
@@ -416,6 +449,10 @@ async function verifiedPayoutExemption(params: Record<string, string>, checkOnly
 }
 
 
+export async function gatewayBaseUsdcBalance(wallet:string,chain:'base'|'arc'='base'){
+ if(chain==='arc')return bridgeSourceBalance(chain,'0x3600000000000000000000000000000000000000',wallet)
+ return bridgeSourceBalance('base','0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',wallet)
+}
 async function bridgeSourceBalance(chain:keyof typeof EVM_CHAINS,token:string,wallet:string){
  const raw=await readEvmRpc(chain,'eth_call',[{to:token,data:'0x70a08231'+wallet.slice(2).padStart(64,'0')},'latest'])
  if(typeof raw!=='string'||!/^0x[0-9a-f]{64}$/i.test(raw))throw Object.assign(Error('Balance could not be verified. Please try again.'),{status:503})
@@ -423,13 +460,25 @@ async function bridgeSourceBalance(chain:keyof typeof EVM_CHAINS,token:string,wa
 }
 /** Server-only estimator for an already validated owned-wallet batch, including Arc. */
 export async function estimateCircleOwnedEvmBatch(input:{chain:CircleGasStationEvmChain;userToken:string;walletId:string;walletAddress:string;callData:string}) {
- if(!input.userToken||input.userToken.length>8000||!/^0x[0-9a-f]+$/i.test(input.callData)||input.callData.length>60000)throw Error('Unlock Pocket to estimate this bridge.')
+ if(!/^0x[0-9a-f]+$/i.test(input.callData)||input.callData.length>60000)throw Error('Invalid batch')
+ const simulate=await ownedBatchEstimator(input)
+ return simulate(input.callData)
+}
+// One owner check per review. The closure is local to that request and wallet.
+export async function ownedBatchEstimator(input:{chain:CircleGasStationEvmChain;userToken:string;walletId:string;walletAddress:string}) {
+ if(!input.userToken||input.userToken.length>8000)throw Error('Unlock Pocket to estimate this bridge.')
  const owned=await readCircleUserWallet(input.userToken,input.chain,input.walletId)
  requireCircleGasStationEvmWallet({...input,wallets:owned?[owned]:[]})
- const estimate=await circleJson<{high?:{networkFeeRaw?:string;networkFee?:string}}>('/v1/w3s/transactions/contractExecution/estimateFee',{method:'POST',userToken:input.userToken,apiKey:circleApiKey({chain:input.chain}),body:JSON.stringify({walletId:input.walletId,contractAddress:input.walletAddress,callData:input.callData})})
+ return verifiedEstimator(input)
+}
+function verifiedEstimator(input:Parameters<typeof ownedBatchEstimator>[0]){
+ return async(callData:string)=>{
+ if(!/^0x[0-9a-f]+$/i.test(callData)||callData.length>60000)throw Error('Invalid batch')
+ const estimate=await circleJson<{high?:{networkFeeRaw?:string;networkFee?:string}}>('/v1/w3s/transactions/contractExecution/estimateFee',{method:'POST',userToken:input.userToken,apiKey:circleApiKey({chain:input.chain}),body:JSON.stringify({walletId:input.walletId,contractAddress:input.walletAddress,callData})})
  const fee=estimate.high?.networkFeeRaw||estimate.high?.networkFee
  if(!fee||!/^\d+(?:\.\d{1,18})?$/.test(fee))throw Error('Bridge fee is unavailable. Try again.')
  return fee
+ }
 }
 
 export async function quoteCircleEvmBatchRecovery(input:import('./pocket/evm-bridge-reimbursement.js').EvmBridgeFeeBinding&{userToken:string;bridgeCallData:import('viem').Hex;providerExpiresAt:number}) {
@@ -599,6 +648,36 @@ export default async function handler(req: Request, res: Response) {
       return res.json({ ok: true, ...data })
     }
 
+    if(action==='inspectMarketSigner'||action==='prepareMarketSigner'){
+      const {marketSetupRequest}=await import('./pocket/polymarket-setup.js')
+      const key=(id:string)=>'pocket:polymarket:signer-setup:v1:'+id
+      return marketSetupRequest(req,res,{
+        ...(process.env.POCKET_PM_ORDERS==='enabled'&&{
+          deviceOrders:process.env.POCKET_PM_DEVICE_ORDERS==='enabled',
+          ...(process.env.POCKET_PM_DEVICE_ORDERS==='enabled'&&
+            process.env.POLYMARKET_BUILDER_API_KEY?.trim()&&process.env.POLYMARKET_BUILDER_SECRET?.trim()&&
+            process.env.POLYMARKET_BUILDER_PASSPHRASE?.trim()&&{
+              walletPermissions:(await import('./pocket/polymarket-permission.js')).permissions
+            }),
+          originBlocked:async()=>(await import('./pocket/polymarket-origin.js')).originBlocked(),
+          orderPolicy:async(request:typeof req,_owner:string,side:'BUY'|'SELL')=>{
+            const {marketLocation,permitted}=await import('./pocket/polymarket-location.js')
+            return permitted(marketLocation(request),side)
+          }
+        }),
+        identity:async r=>(await verifiedPrivyUser(r)).userId,
+        link:id=>readCircleLink(circleLinkKey(id,'base','payment')),
+        inventory:token=>listCircleUserWallets(token,'base'),
+        approve:consumePocketPaymentApproval,
+        read:id=>readDurableJson<import('./pocket/polymarket-setup.js').Setup>(key(id)),
+        save:(id,update)=>mutateDurableJson(key(id),update),
+        create:(userToken,body)=>circleJson<{challengeId?:string}>('/v1/w3s/user/wallets',{
+          method:'POST',userToken,apiKey:circleApiKey({blockchain:'MATIC'}),body:JSON.stringify(body),signal:AbortSignal.timeout(12000)}),
+        status:(userToken,id)=>circleJson<{challenge?:{id?:string;type?:string;status?:string}}>('/v1/w3s/user/challenges/'+encodeURIComponent(id),{
+          method:'GET',userToken,apiKey:circleApiKey({blockchain:'MATIC'}),signal:AbortSignal.timeout(8000)})
+      })
+    }
+
     if (action === 'createWallet') {
       const { userToken, blockchain, accountType, name, pocketSetupFor } = params
       if (!userToken) return res.status(400).json({ ok: false, error: 'Missing userToken' })
@@ -663,7 +742,7 @@ export default async function handler(req: Request, res: Response) {
       }
       const target=alignment.wallet!
       if(!existingLink) {
-        if(inventory.some(w=>w.blockchain===target.blockchain && w.id!==target.id && !isEvmReplacementCandidate(w)))throw Error('Restore your existing wallet before changing this network.')
+        if(inventory.some(w=>w.blockchain===target.blockchain && w.id!==target.id && !isMarketSigner(w) && !isEvmReplacementCandidate(w)))throw Error('Restore your existing wallet before changing this network.')
         await compareAndSetCircleLink(circleLinkKey(identity.userId,chain),{privyUserId:identity.userId,email:identity.email,chain,purpose:'payment',circleWalletId:target.id,circleWalletAddress:target.address,circleBlockchain:target.blockchain,updatedAt:Date.now()})
         return res.json({ok:true,wallet:target})
       }
@@ -803,7 +882,7 @@ export default async function handler(req: Request, res: Response) {
       const { userToken, chain } = params
       if (!userToken) return res.status(400).json({ ok: false, error: 'Missing userToken' })
       // Older installed clients must not discover candidates through normal recovery.
-      const wallets = (await listCircleUserWallets(userToken, chain)).filter(wallet => !isEvmReplacementCandidate(wallet))
+      const wallets = (await listCircleUserWallets(userToken, chain)).filter(wallet => !isMarketSigner(wallet) && !isEvmReplacementCandidate(wallet))
       const wallet = chain === 'base' || chain === 'arbitrum' || chain === 'arc' || chain === 'ethereum' || chain === 'polygon'
         ? evmWallet(wallets, chain)
         : solanaWallet(wallets)
@@ -867,7 +946,10 @@ export default async function handler(req: Request, res: Response) {
       const rawBalance = await readEvmRpc(network, 'eth_call', [{ to: paymentToken(network, asset), data: '0x70a08231' + wallet.address.slice(2).padStart(64, '0') }, 'latest'])
       if (typeof rawBalance !== 'string' || !/^0x[0-9a-f]{64}$/i.test(rawBalance)) throw new Error('Balance could not be verified. Try again.')
       const available = BigInt(rawBalance)
-      const checkBalance = (recovery: bigint) => paymentBalanceError(available, BigInt(totalUnits), recovery, mode, exempt || purpose === 'wallet-send', asset)
+      const binding: PaymentFeeBinding = { checkoutId:params.checkoutId, purpose, asset, chain, walletId, walletAddress, recipient, amountUnits: totalUnits, mode }
+      const merchant=await assertMerchantFeeBinding(binding)
+      const routing=checkoutRouting(binding,merchant,exempt)
+      const checkBalance = (recovery: bigint) => paymentBalanceError(available, BigInt(totalUnits), recovery, mode, exempt || purpose === 'wallet-send', asset,routing)
       let recovery = 0n
       const initialBalanceError = checkBalance(recovery)
       if (initialBalanceError) return res.status(400).json(initialBalanceError)
@@ -875,10 +957,10 @@ export default async function handler(req: Request, res: Response) {
         const rate = network === 'arc' ? 100_000_000n : await readNativeUsdcRate(network === 'polygon' ? 'polygon' : 'ethereum', fetch, Date.now, asset)
         // Estimate both transfers, then include the quoted recovery transfer amount.
         for (let pass = 0; pass < 2; pass++) {
-          const fees = paymentFeeBreakdown(BigInt(totalUnits), recovery, mode, purpose === 'wallet-send')
+          const fees = paymentFeeBreakdown(BigInt(totalUnits), recovery, mode, purpose === 'wallet-send',routing)
           const estimate = await circleJson<{ high?: { networkFeeRaw?: string; networkFee?: string } }>('/v1/w3s/transactions/contractExecution/estimateFee', {
             method: 'POST', userToken, apiKey: circleApiKey({ chain: network }),
-            body: JSON.stringify({ walletId: wallet.id, contractAddress: wallet.address, callData: paymentCallData(network, recipient, fees.recipient, fees.platformFee, fees.networkFee, {feeRoutingVersion:2}, asset) }),
+            body: JSON.stringify({ walletId: wallet.id, contractAddress: wallet.address, callData: paymentCallData(network, recipient, fees.recipient, fees.platformFee, fees.networkFee, routing, asset) }),
           })
           const native = estimate.high?.networkFeeRaw || estimate.high?.networkFee
           if (!native) throw Object.assign(new Error('Network fee quote is unavailable. Try again.'), { status: 503 })
@@ -888,9 +970,8 @@ export default async function handler(req: Request, res: Response) {
           if (balanceError) return res.status(400).json(balanceError)
         }
       }
-      const binding: PaymentFeeBinding = { checkoutId:params.checkoutId, purpose, asset, chain, walletId, walletAddress, recipient, amountUnits: totalUnits, mode }
-      await assertMerchantFeeBinding(binding)
-      return res.json({ ok: true, ...createPaymentFeeQuote(binding, recovery, exempt) })
+
+      return res.json({ ok: true, ...createPaymentFeeQuote(binding, recovery, exempt,Date.now(),undefined,merchant) })
     }
 
     if (action === 'executeEvmPayment' || action === 'executeEvmSend') {
@@ -944,7 +1025,9 @@ export default async function handler(req: Request, res: Response) {
         walletAddress,
         chain,
         idempotencyKey:paymentIdempotencyKey,
-        refId: `hashpaylink-${chain}`,
+        refId: purpose==='wallet-send'&&chain==='base'&&!quote.checkoutId&&quote.exemption==='none'
+          ? (await import('./pocket/direct-send-notice.js')).directSendRef(walletId,asset,recipient,quote.recipientUnits)
+          : `hashpaylink-${chain}`,
         callData: batchCallData,
       })
       return res.json({ ok: true, ...data, approval: { amount: formatUnits(BigInt(quote.recipientUnits), 6), total: formatUnits(BigInt(quote.totalUnits), 6), asset } })
@@ -1393,15 +1476,33 @@ function normalizeSolanaUsdcAmount(value: string | undefined) {
   return fractionText ? `${whole}.${fractionText}` : whole.toString()
 }
 
-export async function readCircleEvmChallenge(input: { chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
-  const owned = await readCircleUserWallet(input.userToken, input.chain, input.walletId)
-  requireCircleGasStationEvmWallet({ chain: input.chain, walletId: input.walletId, walletAddress: input.walletAddress, wallets: owned ? [owned] : [] })
-  const response = await circleJson<{ challenge?: Record<string, unknown> }>('/v1/w3s/user/challenges/' + encodeURIComponent(input.challengeId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
+// Read-only recovery after the client closes before reporting its challenge.
+export async function findGatewayDepositTransactions(chain:'base'|'arc',walletId:string,refId:string){
+ const query=new URLSearchParams({walletIds:walletId,refId,includeAll:'true',pageSize:'2'})
+ const result=await circleJson<{transactions?:Record<string,unknown>[]}>('/v1/w3s/transactions?'+query,
+   {method:'GET',apiKey:circleApiKey({chain}),signal:AbortSignal.timeout(6000)})
+ return result.transactions
+}
+
+export async function readCircleEvmChallenge(input: { stockCheck?: boolean; depositCheck?: boolean; depositRef?: string; chain: CircleGasStationEvmChain; userToken: string; walletId: string; walletAddress: string; challengeId: string }) {
+  // For an existing deposit the challenge ID came from the owner's stored row.
+  // Both reads use the user's Circle token. Check ownership before using the result.
+  const readWallet = async () => {
+    const owned = await readCircleUserWallet(input.userToken, input.chain, input.walletId)
+    requireCircleGasStationEvmWallet({ chain: input.chain, walletId: input.walletId, walletAddress: input.walletAddress, wallets: owned ? [owned] : [] })
+  }
+  const readChallenge = () => circleJson<{ challenge?: Record<string, unknown> }>('/v1/w3s/user/challenges/' + encodeURIComponent(input.challengeId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
+  const response = input.depositCheck
+    ? (await Promise.all([readWallet(), readChallenge()]))[1]
+    : await readWallet().then(readChallenge)
   const challenge = response.challenge
   if (!challenge) return { status: 'pending' as const }
   const ids = challenge.correlationIds
+  if(input.depositCheck&&((challenge.id!=null&&challenge.id!==input.challengeId)||
+    (ids!=null&&(!Array.isArray(ids)||ids.length>1||(ids.length===1&&(typeof ids[0]!=='string'||!ids[0]))))))return {status:'pending' as const}
   const transactionId = Array.isArray(ids) && typeof ids[0] === 'string' ? ids[0] : ''
   if (!transactionId) {
+    if(input.depositCheck&&challenge.id!==input.challengeId)return {status:'pending' as const}
     const state = String(challenge.status ?? challenge.state ?? '').toUpperCase()
     if (['FAILED', 'EXPIRED', 'CANCELLED', 'CANCELED'].includes(state)) return { status: 'failed' as const, notSubmitted: true, approvalOutcome: ['CANCELLED', 'CANCELED'].includes(state) ? 'cancelled' as const : state === 'EXPIRED' ? 'expired' as const : 'rejected' as const }
     return { status: state === 'PENDING' ? 'awaiting_approval' as const : 'pending' as const }
@@ -1409,6 +1510,18 @@ export async function readCircleEvmChallenge(input: { chain: CircleGasStationEvm
   const data = await circleJson<{ transaction?: Record<string, unknown> }>('/v1/w3s/transactions/' + encodeURIComponent(transactionId), { method: 'GET', userToken: input.userToken, apiKey: circleApiKey({ chain: input.chain }) })
   const tx = data.transaction
   if (!tx || tx.walletId !== input.walletId || tx.blockchain !== EVM_CHAINS[input.chain].blockchain) return { status: 'pending' as const }
+  // A cancelled challenge can still have a correlated transaction. Its
+  // terminal state must match this deposit before releasing the reservation.
+  if(input.depositCheck&&challenge.id===input.challengeId&&tx.id===transactionId&&(tx.txHash==null||tx.txHash==='')&&
+     tx.operation==='CONTRACT_EXECUTION'&&tx.refId===input.depositRef&&!!input.depositRef&&
+     (!tx.sourceAddress||String(tx.sourceAddress).toLowerCase()===input.walletAddress.toLowerCase())&&
+     ['FAILED','DENIED','CANCELLED'].includes(String(tx.state))){
+    return {status:'failed' as const,notSubmitted:true as const,approvalOutcome:challenge.status==='EXPIRED'?'expired' as const:tx.state==='CANCELLED'?'cancelled' as const:'rejected' as const}
+  }
+  if(input.stockCheck&&input.chain==='base'&&Array.isArray(ids)&&ids.length===1&&tx.id===transactionId&&
+     (!challenge.id||challenge.id===input.challengeId)&&(tx.txHash==null||tx.txHash==='')&&String(tx.state??tx.status).toUpperCase()==='FAILED'){
+    return {status:'failed' as const,stockFailure:true as const}
+  }
   if (String(tx.state ?? tx.status).toUpperCase() === 'FAILED') return { status: 'failed' as const, txHash: typeof tx.txHash === 'string' ? tx.txHash : undefined }
   return { status: 'pending' as const, txHash: typeof tx.txHash === 'string' ? tx.txHash : undefined }
 }
@@ -1434,9 +1547,10 @@ export async function estimateCircleNativeSend(input: {chain: Exclude<CircleGasS
   return fee
 }
 
-export async function createCircleNativeSolanaChallenge(input:{userToken:string;walletId:string;walletAddress:string;rawTransaction:string;purpose?:'swap'}) {
+export async function createCircleNativeSolanaChallenge(input:{userToken:string;walletId:string;walletAddress:string;rawTransaction:string;purpose?:'swap'|'prediction'|'prediction-sale'|'prediction-withdrawal'}) {
   await verifyCircleSolanaSigningWallet(input)
-  return circleJson<{challengeId?:string}>('/v1/w3s/user/sign/transaction',{method:'POST',userToken:input.userToken,apiKey:circleApiKey(),body:JSON.stringify({walletId:input.walletId,rawTransaction:input.rawTransaction,memo:input.purpose==='swap'?'Pocket Solana swap':'Pocket SOL transfer'})})
+  const memo = input.purpose === 'prediction-withdrawal' ? 'Pocket prediction withdrawal' : input.purpose === 'prediction-sale' ? 'Pocket prediction sale' : input.purpose === 'prediction' ? 'Pocket prediction' : input.purpose === 'swap' ? 'Pocket Solana swap' : 'Pocket SOL transfer'
+  return circleJson<{challengeId?:string}>('/v1/w3s/user/sign/transaction',{method:'POST',userToken:input.userToken,apiKey:circleApiKey(),body:JSON.stringify({walletId:input.walletId,rawTransaction:input.rawTransaction,memo})})
 }
 
 /** Recover only a unique server-issued transfer reference, without creating another challenge. */
@@ -1450,4 +1564,12 @@ export async function recoverCircleNativeSendChallenge(input:{chain:CircleGasSta
     try{return await circleJson(path,{method:'GET',userToken:input.userToken,apiKey:circleApiKey({chain:input.chain}),signal:AbortSignal.timeout(10000)})}
     catch(e){if((e as {status?:number}).status===404)return {};throw e}
   })
+}
+
+export async function createEarnSolanaSignature(input:{walletId:string;userToken:string;message:string;memo:string}){
+ if(!/^0xff0{30}070afbc2[0-9a-f]{816}$/.test(input.message))throw Error('Invalid Gateway message')
+ return circleJson<{challengeId:string}>('/v1/w3s/user/sign/message',{
+  method:'POST',userToken:input.userToken,apiKey:circleApiKey({chain:'solana'}),
+  body:JSON.stringify({walletId:input.walletId,encodedByHex:true,message:input.message,memo:input.memo}),
+ })
 }

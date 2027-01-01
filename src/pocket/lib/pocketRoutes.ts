@@ -13,6 +13,16 @@ export const POCKET_HOSTNAME = 'pocket.hashpaylink.com'
 export const POCKET_ORIGIN = `https://${POCKET_HOSTNAME}`
 export const HASH_PAYLINK_APP_ORIGIN = 'https://app.hashpaylink.com'
 
+// The scoped prediction test mode applies only to the Pocket browser site.
+// The installed Capacitor app and merchant checkout keep their existing routes.
+export function pocketPredictionTestMode() {
+  return !isPocketNativeRuntime()
+    && typeof window !== 'undefined'
+    && window.location.hostname.toLowerCase() === POCKET_HOSTNAME
+    && import.meta.env.PROD
+    && import.meta.env.VITE_POCKET_PREDICTION_TEST_MODE !== 'false'
+}
+
 export function isPocketNativeRuntime() {
   return Capacitor.isNativePlatform()
 }
@@ -46,8 +56,8 @@ export function pocketApiUrl(path: string) {
 export const POCKET_BASE_PATH = pocketBasePathForHostname(typeof window === 'undefined' ? '' : window.location.hostname)
 
 export type PocketRouteState =
-  | { section: 'services'; view: 'overview' | 'esim' }
-  | { section: 'xstocks'; view: 'home' | 'market' | 'activity' | 'portfolio' | 'account' | 'send' | 'receive' | 'trade' | 'swap' | 'request' | 'xpay' | 'notifications' | 'verify-name' }
+  | { section: 'services'; view: 'overview' | 'predictionFunds' | 'predictions' | 'esim' }
+  | { section: 'xstocks'; view: 'home' | 'detail' | 'market' | 'activity' | 'portfolio' | 'account' | 'send' | 'receive' | 'trade' | 'swap' | 'request' | 'xpay' | 'notifications' | 'verify-name' }
   | { section: 'home'; view: 'xpay' | 'overview' | 'deposit' | 'send' | 'swap' | 'scan' | 'transfer' | 'receive' | 'pos-manage' }
   | { section: 'profile'; view: 'details' | 'verify-name' }
   | { section: 'notifications'; view: 'inbox' }
@@ -59,6 +69,8 @@ export type PocketRouteState =
 
 export const POCKET_ROUTES = {
   services: '/services',
+  predictions: '/services/predictions',
+  predictionFunds: '/services/predictions/portfolio',
   esim: '/services/esim',
   root: '/',
   home: '/home',
@@ -99,11 +111,13 @@ function cleanPathname(pathname: string) {
 
 export function resolvePocketRoute(pathname: string): PocketRouteState | null {
   const path = cleanPathname(pathname)
+  if ((path === POCKET_ROUTES.predictionFunds || path === '/services/predictions/funds') && (import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true' || pocketPredictionTestMode())) return {section:'services',view:'predictionFunds'}
+  if (path === POCKET_ROUTES.predictions && (import.meta.env.VITE_POCKET_WORLD_PREVIEW === 'true' || pocketPredictionTestMode())) return {section:'services',view:'predictions'}
   if (path === POCKET_ROUTES.services) return { section: 'services', view: 'overview' }
   if (path === POCKET_ROUTES.esim) return { section: 'services', view: 'esim' }
   if (path === '/xpay' || /^\/xpay\/checkout\/xp_[0-9a-f-]{36}$/.test(path)) return {section:'home',view:'xpay'}
   if (/^\/xpay\/[0-9a-f-]{36}$/.test(path)) return { section: 'xstocks', view: 'xpay' }
-  const stockView = path.match(/^\/xstocks\/(home|market|activity|portfolio|account|send|receive|trade|swap|request|xpay|notifications|verify-name)$/)?.[1]
+  const stockView = path.match(/^\/xstocks\/(home|detail|market|activity|portfolio|account|send|receive|trade|swap|request|xpay|notifications|verify-name)$/)?.[1]
   if (stockView) return { section: 'xstocks', view: stockView as Extract<PocketRouteState, { section: 'xstocks' }>['view'] }
   if (path === POCKET_ROUTES.home) return { section: 'home', view: 'overview' }
   if (path === POCKET_ROUTES.transfer) return { section: 'home', view: 'transfer' }

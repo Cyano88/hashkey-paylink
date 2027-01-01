@@ -4,7 +4,7 @@ import {readDurableJson,mutateDurableJson,queryDurablePostgres,hasRenderDurableS
 import {activeReceiptSettings} from './developer-receipt-settings.js'
 import {ensureDeveloperActivitySchema} from './developer-activity-store.js'
 import {readReceiptCheckout,checkoutReceipt,type ReceiptCheckout} from './checkout-receipts.js'
-import {readVerifiedFundingActivityRecords} from './polymarket-funding-checkouts.js'
+import {readVerifiedFundingActivityRecords} from './legacy-funding-history.js'
 import {readVerifiedCheckoutActivityRecords} from './hosted-checkouts.js'
 import {queuePreparedReceiptEmail,type ReceiptSummaryGuard} from './checkout-receipt-emails.js'
 import {nextReceiptSummaryPeriod} from './receipt-summary-periods.js'

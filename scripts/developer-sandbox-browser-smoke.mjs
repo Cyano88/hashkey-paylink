@@ -8,12 +8,15 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:960}}),errors=[]
  page.on('pageerror',e=>errors.push(e.message))
  await page.addInitScript(()=>{const native=window.fetch.bind(window);let value=native;Object.defineProperty(window,'fetch',{get:()=>value,set:next=>{value=(input,options)=>String(input).includes('resource=sandbox')?native(input,options):next(input,options)}})})
+ let failFirst=true
  await page.route('**/api/developer-projects?resource=sandbox*',async route=>{
+  if(failFirst){failFirst=false;return route.fulfill({status:502,body:'Bad Gateway'})}
   const request=route.request();const response={statusCode:200,status(n){this.statusCode=n;return this},json(body){this.body=body;return this}}
   await handler({method:request.method(),body:request.postDataJSON(),headers:request.headers(),query:{resource:'sandbox'}},response)
   await route.fulfill({status:response.statusCode,contentType:'application/json',body:JSON.stringify(response.body)})
  })
  await page.goto('http://127.0.0.1:4319/')
+ await page.getByRole('button',{name:'Retry Sandbox'}).click()
  await page.getByRole('button',{name:'Create test payment',exact:true}).waitFor()
  assert.equal(await page.getByRole('switch',{name:'Production'}).getAttribute('aria-checked'),'false')
  await page.getByRole('button',{name:'Create test payment',exact:true}).click()
@@ -33,7 +36,7 @@ try{
  await page.waitForURL('**environment=live**')
  await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label=Production]')?.getAttribute('aria-checked')==='true')
  assert.equal(await page.getByRole('switch',{name:'Production'}).getAttribute('aria-checked'),'true')
- assert.equal(await page.getByRole('heading',{name:'Build your first payment',exact:true}).count(),0)
+ assert.equal(await page.getByRole('heading',{name:'Test payments',exact:true}).count(),0)
  await page.getByRole('switch',{name:'Production'}).click()
  await page.getByRole('button',{name:'Get signed webhook fixture',exact:true}).waitFor()
  assert.equal(await page.getByText('Copy this key now. It will not be shown again.',{exact:true}).count(),0,'secret cleared when environment changes')

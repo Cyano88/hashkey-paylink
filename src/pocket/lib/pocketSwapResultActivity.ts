@@ -1,0 +1,5 @@
+import type {PocketActivityRow} from '../models/pocketActivity'
+/** Called only with a verified terminal swap response, never a quote or hash alone. */
+export function pocketSwapResultActivity(p:{purpose?:'cash';network:string;id:string;wallet:string;from:string;to:string;amount:string;amountOut?:string;txHash?:string;status:'completed'|'failed';fee?:string;feeAsset?:string;createdAt:number}):PocketActivityRow{
+ return {eventId:(p.network==='bsc'?'pocket-bsc-swap:':'pocket-native-swap:')+p.id,providerReference:p.network==='xlayer'?undefined:p.id,txHash:p.txHash||'',chain:p.network,payer:p.wallet,amount:p.amount,assetSymbol:p.from,destinationAsset:p.to,...(p.status==='completed'&&p.amountOut?{receivedAmount:p.amountOut}:{}),...(p.fee!==undefined?{feeAmount:p.fee,feeAsset:p.feeAsset||p.from}:{}),ts:p.createdAt,statusUpdatedAt:Date.now(),source:'wallet-swap',settlementType:'wallet_swap',direction:'out',memo:p.from+' to '+p.to,activityLabel:'Token swap',...(p.purpose==='cash'&&p.network==='base'&&p.to==='USDC'?{cashFunding:true,activityLabel:'Cash funding',destination:'Cash balance'}:{}),paycrestStatus:p.status}
+}

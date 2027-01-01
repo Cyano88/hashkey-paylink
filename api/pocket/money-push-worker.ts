@@ -1,3 +1,7 @@
+import {marketEvents,readMarketEvents,marketNotice,deferMarketPush} from './polymarket-activity.js'
+import {stockDisplay} from './base-stock-display.js'
+import {cashSendHistory} from './gateway-send-history.js'
+import {gatewayCashNotice,markCashWithdrawals,cashTransferNotice} from './gateway-cash-notification.js'
 import {localCurrencyProfileRepository} from '../local-currency-profile.js'
 import {readPocketPaycrestQuote} from './fx-quote.js'
 import {cashNotificationBody} from './cash-notification-body.js'
@@ -42,6 +46,10 @@ type Dependencies = {
   findEvm: typeof findEvmUsdcTransfer
   findSolana: typeof findSolanaUsdcTransfer
   sendPush: typeof sendPocketPush
+  readMarkets:typeof readMarketEvents
+  stockFees(owner:string):Promise<Set<string>>
+  cashSends(owner:string):Promise<Awaited<ReturnType<typeof cashSendHistory>>>
+  cashEvents(owner:string):Promise<Record<string,unknown>[]>
   readContext: typeof readPocketNotificationActivity
   reconcileUsdt: typeof reconcileUsdtBridge
   reconcileXLayerOutbound: typeof reconcileXLayerOutboundBridge
@@ -52,6 +60,11 @@ type Dependencies = {
 function actionHashes(records: Awaited<ReturnType<typeof listCirclePocketActions>>) {
   const hashes = new Set<string>()
   for (const record of records) {
+    if(record.action==='wallet.base-stock'){
+      const hash=record.metadata?.txHash
+      if(record.metadata?.network==='base'&&hash&&/^0x[0-9a-f]{64}$/i.test(hash))hashes.add(hash.toLowerCase())
+      continue
+    }
     if (record.action !== 'wallet.bsc-bridge' && record.action !== 'wallet.bridge' && record.action !== 'wallet.usdt-bridge' && record.action !== 'wallet.xlayer-bridge' && record.action !== 'wallet.swap' && record.action !== 'wallet.native-swap' && record.action !== 'wallet.bsc-swap' && record.action !== 'wallet.cash-conversion' && record.action !== 'bank-withdraw.route' && record.action !== 'gift.sent' && record.action !== 'gift.received') continue
     const candidates = [record.resourceId, record.metadata?.txHash, record.metadata?.destinationTxHash, record.metadata?.refundTxHash]
     candidates.forEach(value => { if (value) hashes.add(String(value).toLowerCase()) })
@@ -78,7 +91,11 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
     findEvm: findEvmUsdcTransfer,
     findSolana: findSolanaUsdcTransfer,
     sendPush: sendPocketPush,
+    stockFees:async owner=>(await import('./base-stock-received.js')).readStockFeeHashes(owner),
+    cashSends:async owner=>overrides.readContext?[]:cashSendHistory(owner,undefined,true).then(rows=>markCashWithdrawals(owner,rows)).catch(error=>{if(error?.code==='42P01')return [];throw error}),
+    cashEvents:async owner=>overrides.readContext||process.env.POCKET_GATEWAY_ARC_DEPOSIT!=='true'?[]:(await import('./gateway-base-deposits.js')).baseDeposits.cashEvents(owner),
     readContext: readPocketNotificationActivity,
+    readMarkets:overrides.readContext?async()=>marketEvents():readMarketEvents,
     reconcileUsdt: reconcileUsdtBridge,
     reconcileXLayer: reconcileXLayerBridge,
     reconcileXLayerOutbound:reconcileXLayerOutboundBridge,
@@ -91,7 +108,7 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
   const owners = await dependencies.selectOwners(await dependencies.listOwners(), ownerLimit)
   let notifications = 0
   let errors = 0
-  for (const ownerId of owners) {
+  const scanOwner = async (ownerId:string) => {
     try {
       let preference:ReturnType<Dependencies['readDisplayCurrency']>|undefined
       const sendNotice=async(notice:NonNullable<ReturnType<typeof pocketMoneyNotification>>)=>{
@@ -107,9 +124,26 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const cutoff = dependencies.now() - lookbackMs
       // Cash receipts already carry the verified credit. An unrelated wallet scan
       // must not delay their push or age them out during a worker restart.
-      const context = await dependencies.readContext(ownerId)
+      const [credits,withdrawals,activity]=await Promise.allSettled([
+        dependencies.cashEvents(ownerId),dependencies.cashSends(ownerId),dependencies.readContext(ownerId)
+      ])
+      const gateway=credits.status==='fulfilled'?credits.value:[]
+      const sends=withdrawals.status==='fulfilled'?withdrawals.value:[]
+      const context=activity.status==='fulfilled'?activity.value:[]
+      // Bank payouts and bills already have provider evidence. Retry before unrelated wallet scans.
+      const providerAttempts=new Set<string>()
+      const retryProviderNotice=async(n:ReturnType<typeof pocketMoneyNotification>)=>{
+        const now=dependencies.now()
+        if(!n||!Number.isFinite(n.occurredAt)||n.occurredAt<Math.max(cutoff,now-600_000)||n.occurredAt>now||providerAttempts.has(n.eventId))return
+        providerAttempts.add(n.eventId)
+        if(await sendNotice(n).catch(()=>false))notifications++
+      }
+      for(const row of context)if(row.source==='bank-withdraw'||row.source==='bills')await retryProviderNotice(pocketMoneyNotification(row))
       const since = dependencies.now() - 24 * 60 * 60_000
-      const cashNotices = context.map(pocketMoneyNotification).filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= since)
+      // Retain history to match wallet transfers, but never replay old cash alerts.
+      const cashSince = Math.max(cutoff,dependencies.now()-600_000)
+      const cashNotices = [...context.map(pocketMoneyNotification),...gateway.map(gatewayCashNotice)].filter((n): n is NonNullable<typeof n> => !!n?.cashCredit && n.occurredAt >= cashSince && n.occurredAt<=dependencies.now())
+      for(const row of sends){const notice=cashTransferNotice(row);if(notice&&notice.occurredAt>=cashSince&&notice.occurredAt<=dependencies.now())cashNotices.push(notice)}
       const cashSent = cashNotices.length && dependencies.sendPush === sendPocketPush
         ? await deliveredPocketPushEvents(ownerId,cashNotices.map(n=>n.eventId)) : new Set<string>()
       for (const notice of cashNotices) {
@@ -119,6 +153,8 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
           notifications++
         }
       }
+      // Without the full journal we cannot classify raw wallet logs safely.
+      if([credits,withdrawals,activity].some(r=>r.status==='rejected'))throw Error('Payment history deferred')
       const [rawRows, wallets, actions, requests] = await Promise.all([
         dependencies.readActivity(ownerId, { timeoutMs: 8_000, limit: 100 }),
         dependencies.readWallets(ownerId),
@@ -131,6 +167,8 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const rows = mergePocketActivityRows([...deferred,...eventPushes],rawRows)
       const ownWallets = new Set(wallets.map(item => item.walletAddress.toLowerCase()))
       const ignoredHashes = actionHashes(actions)
+      for(const row of sends)if(row.txHash)ignoredHashes.add(row.txHash.toLowerCase())
+      for(const entry of gateway)if(typeof entry.hash==='string')ignoredHashes.add(entry.hash.toLowerCase())
       let notificationContext = context
       // Recover bridge context before generic transfer notifications race it.
       for (const action of actions.filter(item => ['wallet.usdt-bridge','wallet.xlayer-bridge'].includes(item.action) && ['started','submitted'].includes(item.status) && item.metadata?.quoteToken).slice(0, 4)) {
@@ -145,18 +183,44 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       const currentActions = await dependencies.listActions(ownerId, 500)
       notificationContext = await dependencies.readContext(ownerId)
       for (const hash of actionHashes(currentActions)) ignoredHashes.add(hash)
+      const markets=await dependencies.readMarkets(ownerId)
+      for(const movement of markets.rows){
+        ignoredHashes.add(movement.txHash.toLowerCase())
+        if(movement.ts<cutoff||movement.ts>dependencies.now())continue
+        const notice=marketNotice(movement)
+        if(notice&&await dependencies.sendPush(ownerId,movement.eventId,notice))notifications++
+      }
+      const stockEvents=new Set<string>()
+      for(const row of currentActions){
+        if(row.ownerId!==ownerId||row.action!=='wallet.base-stock')continue
+        const m=stockDisplay(row)
+        if(m?.network!=='base'||!/^([A-Za-z0-9.-]{1,16})$/.test(m.symbol)||!['buy','sell'].includes(m.side)||
+           !/^0x[0-9a-f]{64}$/i.test(m.txHash)||!/^\d{1,13}$/.test(m.settledAt)||
+           Number(m.settledAt)<cutoff||Number(m.settledAt)>dependencies.now()||
+           !/^[1-9]\d{0,35}$/.test(m.filledStockUnits))continue
+        const eventId='base-stock:'+m.txHash.toLowerCase()
+        if(stockEvents.has(eventId))continue
+        stockEvents.add(eventId)
+        const buy=m.side==='buy'
+        if(await dependencies.sendPush(ownerId,eventId,{title:buy?'Stock purchased':'Stock sold',
+          body:buy?m.symbol+' added to your portfolio.':m.symbol+' sold. USDC added to your stock balance.',
+          path:'/activity',tag:'pocket-'+eventId}))notifications++
+      }
       // Provider records own payment wording. Suppress the debit, fee logs,
       // refund deposit and every attached funding leg even before delivery.
       for (const row of notificationContext) {
         for (const hash of [row.txHash,row.refundTxHash,row.destinationTxHash,...(row.paymentFunding||[]).flatMap(f=>[f.txHash,f.destinationTxHash])]) if(hash) ignoredHashes.add(hash.toLowerCase())
+        if(markets.hashes.has(row.txHash?.toLowerCase())||deferMarketPush(row,markets,dependencies.now()))continue
         const notice=pocketMoneyNotification(row)
-        if(notice && !cashSent.has(notice.eventId) && notice.occurredAt>=cutoff && await sendNotice(notice))notifications++
+        if(row.source==='bank-withdraw'||row.source==='bills'){await retryProviderNotice(notice);continue}
+        if(notice && !cashSent.has(notice.eventId) && notice.occurredAt>=(notice.cashCredit?cashSince:cutoff) && await sendNotice(notice))notifications++
       }
       const isConfirmedMoney = (row: (typeof rows)[number]) => {
         const source = String(row.source ?? '').toLowerCase()
         return (source === 'wallet-deposit' || source === 'wallet-withdrawal')
           && String(row.paycrestStatus ?? '').toLowerCase() === 'confirmed'
           && Boolean(row.txHash)
+          && row.ts>=since && row.ts<=dependencies.now()
           && (deferredIds.has(row.eventId) || row.ts >= (row.chain==='bsc'?dependencies.now()-24*60*60_000:cutoff))
       }
       const matchingAcceptedRequest = (row: (typeof rows)[number]) => requests.find(request => {
@@ -221,8 +285,21 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       }
       requests.filter(item => item.status === 'paid' && item.transactionHash).forEach(item => ignoredHashes.add(item.transactionHash!.toLowerCase()))
       const waiting: typeof rows = []
+      const stockFees=rows.some(row=>row.chain==='base'&&row.direction==='out'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&isConfirmedMoney(row)&&!ignoredHashes.has(row.txHash!.toLowerCase()))
+        ?await dependencies.stockFees(ownerId):undefined
       const confirmed = rows.filter(row => {
+        if(row.chain==='base'&&row.direction==='out'&&(!row.assetSymbol||row.assetSymbol==='USDC')&&row.txHash&&stockFees?.has(row.txHash.toLowerCase()))return false
         if (!isConfirmedMoney(row) || !row.txHash) return false
+        if(markets.hashes.has(row.txHash.toLowerCase()))return false
+        // Give an in-flight withdrawal time to record the exact mint hash. A
+        // candidate is only deferred; only the actual hash suppresses a deposit.
+        if(row.direction==='in'&&row.assetSymbol==='USDC'&&sends.some(s=>
+          !s.txHash&&s.activityLabel==='Cash withdrawal'&&s.chain===row.chain&&
+          Number(s.amount)===Number(row.amount)&&Math.abs(row.ts-s.ts)<15*60_000&&
+          dependencies.now()-s.ts<20*60_000)){
+          waiting.push(row);return false
+        }
+        if(deferMarketPush(row,markets,dependencies.now())){waiting.push(row);return false}
         // Allow durable purchase registration to catch up with chain indexing.
         const disposition=exchangeTransferDisposition(row,currentActions,notificationContext)
         if(disposition==='suppress')return false
@@ -251,6 +328,12 @@ export async function runPocketMoneyPushWorker(overrides: Partial<Dependencies> 
       console.error('[pocket-money-push] owner scan failed:', error instanceof Error ? error.message : String(error))
     }
   }
+  // Bound peak load. A slow chain read should not stall every other owner.
+  const queue = new Set(owners).values()
+  const drain = async () => {
+    for(let item=queue.next();!item.done;item=queue.next())await scanOwner(item.value)
+  }
+  await Promise.all([drain(),drain()])
   return { ok: errors === 0, owners: owners.length, notifications, errors }
 }
 

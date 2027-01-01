@@ -1,11 +1,11 @@
 import { isPocketId } from '../lib/pocketId'
 import { useEffect, useState } from 'react'
 import { copyToClipboard } from '../../lib/utils'
-import { Check } from './PocketIcons'
+import PocketCopyToast from './PocketCopyToast'
 import usePocketIdentity from '../hooks/usePocketIdentity'
 import usePocketProfile from '../hooks/usePocketProfile'
 
-export default function PocketHeaderIdentity() {
+export default function PocketHeaderIdentity({ onBalanceCard = false }: { onBalanceCard?: boolean }) {
   const { ready, authenticated, email, getAccessToken } = usePocketIdentity()
   const profile = usePocketProfile({ authenticated, email, getAccessToken })
   const [copied, setCopied] = useState(false)
@@ -29,7 +29,7 @@ export default function PocketHeaderIdentity() {
     window.setTimeout(() => setCopied(false), 1_500)
   }
   return <>
-    <button type="button" disabled={!pocketId} onClick={event => { event.preventDefault(); event.stopPropagation(); void copyId() }} title={pocketId} className="inline-flex h-7 w-24 max-w-full items-center truncate text-xs font-bold tabular-nums tracking-tight" aria-label="Copy full Pocket ID" aria-busy={loadingId}>{loadingId ? <span aria-label="Loading Pocket ID" className="block h-3 w-16 animate-pulse rounded bg-gray-200/85 motion-reduce:animate-none dark:bg-white/[0.08]" /> : <span className="truncate">{pocketId ? '@' + pocketId : '\u2014'}</span>}</button>
-    {copied && <div role="status" aria-live="polite" className="pointer-events-none fixed left-1/2 top-[calc(var(--pocket-safe-top)+4.25rem)] z-[100] flex -translate-x-1/2 items-center gap-2 rounded-full border border-gray-200 bg-white px-3.5 py-2 text-xs font-semibold text-gray-800 shadow-[0_12px_32px_rgba(15,23,42,0.16)] dark:border-[#262626] dark:bg-[#171717] dark:text-white"><Check className="h-3.5 w-3.5 text-blue-500" />Pocket ID copied</div>}
+    <button type="button" disabled={!pocketId} onClick={event => { event.preventDefault(); event.stopPropagation(); void copyId() }} title={pocketId} className="inline-flex h-7 w-24 max-w-full items-center truncate text-xs font-bold tabular-nums tracking-tight" aria-label="Copy full Pocket ID" aria-busy={loadingId}>{loadingId ? <span aria-label="Loading Pocket ID" className={'block h-3 w-16 animate-pulse rounded motion-reduce:animate-none ' + (onBalanceCard ? 'bg-white/15 dark:bg-gray-950/10' : 'bg-gray-200/85 dark:bg-white/[0.08]')} /> : <span className="truncate">{pocketId ? '@' + pocketId : '\u2014'}</span>}</button>
+    {copied && <PocketCopyToast message="Pocket ID copied"/>}
   </>
 }

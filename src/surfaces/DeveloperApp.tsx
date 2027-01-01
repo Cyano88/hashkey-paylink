@@ -12,7 +12,7 @@ const AgentConsent = lazy(() => import('../developer/AgentConsent'))
 const DeveloperCliAccessPage = lazy(() => import('../pages/DeveloperCliAccessPage'))
 
 export default function DeveloperApp() {
-  return <BrowserRouter><Suspense fallback={window.location.pathname.replace(/\/$/,'')==='/marketplace/verify'?<SellerVerificationSkeleton/>:<DeveloperLoadingSkeleton fullPage />}><Routes>
+  return <BrowserRouter><Suspense fallback={window.location.pathname.replace(/\/$/,'')==='/marketplace/verify'?<SellerVerificationSkeleton/>:<DeveloperLoadingSkeleton workspace />}><Routes>
     <Route path="docs/*" element={<ExternalRedirect origin="https://docs.hashpaylink.com" />} />
     <Route path="marketplace/verify" element={<MarketplaceSellerVerificationPage/>}/>
     <Route element={<DeveloperLayout />}>

@@ -4,13 +4,13 @@ import DocsLayout from '../pages/docs/DocsLayout'
 import DocsHome from '../pages/docs/DocsHome'
 import GettingStarted from '../pages/docs/GettingStarted'
 import ApiReference from '../pages/docs/ApiReference'
-import FundingDocs from '../pages/docs/FundingDocs'
 import {PocketOverview,PocketPay,PocketTransfers,PocketExchange} from '../pages/docs/PocketDocs'
 import {PocketStocks,PocketEarn,PocketEsim,PocketLocalPayments,PocketGifts,PocketCollect,PocketAccount} from '../pages/docs/PocketFeatureDocs'
 import SecurityDocs from '../pages/docs/SecurityDocs'
 import EnvironmentDocs from '../pages/docs/EnvironmentDocs'
 import ComplianceDocs from '../pages/docs/ComplianceDocs'
 import TermsDocs from '../pages/docs/TermsDocs'
+import BusinessAgreementDocs from '../pages/docs/BusinessAgreementDocs'
 import PrivacyDocs from '../pages/docs/PrivacyDocs'
 import AccountDeletionDocs from '../pages/docs/AccountDeletionDocs'
 export default function DocsApp(){return <BrowserRouter><Routes>
@@ -19,7 +19,6 @@ export default function DocsApp(){return <BrowserRouter><Routes>
   <Route index element={<DocsHome/>}/>
   <Route path="getting-started" element={<GettingStarted/>}/>
   <Route path="api" element={<ApiReference/>}/>
-  <Route path="funding" element={<FundingDocs/>}/>
   <Route path="marketplaces" element={<MarketplaceDocs/>}/>
   <Route path="pocket" element={<PocketOverview/>}/>
   <Route path="pocket/pay" element={<PocketPay/>}/>
@@ -37,6 +36,7 @@ export default function DocsApp(){return <BrowserRouter><Routes>
   <Route path="security" element={<SecurityDocs/>}/>
   <Route path="compliance" element={<ComplianceDocs/>}/>
   <Route path="terms" element={<TermsDocs/>}/>
+  <Route path="business-agreement" element={<BusinessAgreementDocs/>}/>
   <Route path="privacy" element={<PrivacyDocs/>}/>
   <Route path="account-deletion" element={<AccountDeletionDocs/>}/>
   <Route path="sdk/*" element={<Navigate to="/docs/getting-started#sample" replace/>}/>

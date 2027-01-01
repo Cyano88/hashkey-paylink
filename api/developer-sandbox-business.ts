@@ -1,13 +1,12 @@
 import {formatUnits,parseUnits} from 'viem'
-// Business sandbox models the proposed 1% fee independently of live pricing.
-const SIMULATED_BUSINESS_BPS=100n
+import {checkoutFeeBps} from '../src/lib/platformFees.js'
 import {applyMarketplaceCommand,createMarketplaceBook,createMarketplacePlan,type AllocationInput} from './marketplace/accounting.js'
 import type {SandboxBusiness} from '../src/lib/developerSandbox.js'
 
 // Replay only synthetic events. No provider, production ledger or customer identifiers.
 export function businessFixture(id:string,amount:string,channel:SandboxBusiness['channel'],commissionBps:number,stage:SandboxBusiness['stage'],payout?:SandboxBusiness['payout']):SandboxBusiness{
  const principal=parseUnits(amount,6)
- const fee=principal*SIMULATED_BUSINESS_BPS/10000n
+ const fee=principal*BigInt(checkoutFeeBps({businessRevenueVersion:1,feeRoutingVersion:2}))/10000n
  const commission=principal*BigInt(commissionBps)/10000n
  if(fee<=0n)throw Object.assign(Error('Payment is too small for Business checkout.'),{status:400})
  const display=(v:bigint)=>formatUnits(v,6)

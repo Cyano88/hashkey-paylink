@@ -30,11 +30,11 @@ for(const currency of ['GHS','KES','USD']) {assert.equal(normalizePocketDisplayC
 const profile={firstName:'',lastName:'',resolvedName:'',nameStatus:'unverified',email:'fixture@example.com',pocketNumber:'12345678',pocketId:'12345678',avatarId:1}
 assert.equal(parsePocketLocalCurrencyProfileRead({ok:true,profile:{...profile,displayCurrency:'GHS'}}).profile.displayCurrency,'USDC')
 assert.equal(parsePocketLocalCurrencyProfileRead({ok:true,profile:{...profile,displayCurrency:'UGX'}}).profile.displayCurrency,'UGX')
-assert.equal(localCurrencyAmount(3700,'UGX'),'3,700.00 UGX')
+assert.equal(localCurrencyAmount(3700,'UGX'),'USh\u00a03,700')
 const receipt={type:'test',receiptId:'fixture',receiptHash:'',title:'Bank transfer',status:'confirmed',eventId:'fixture',txHash:'',chain:'base',payer:'',memo:'',amount:'1.25',asset:'USDC',createdAt:0,source:'bank-withdraw',amountNgn:'1700',fiatCurrency:'NGN',brandKind:'pocket'}
 const view=paymentReceiptView(receipt)
-assert.equal(view.amount,'1,700.00 NGN')
-assert.ok(view.rows.some(row=>row.label==='Paid with'&&row.value==='1.25 USDC'), 'Keep recorded delivery amount on receipt')
+assert.equal(view.amount,'NGN 1,700.00')
+assert.ok(view.rows.some(row=>row.label==='Paid with'&&row.value==='USDC 1.25'), 'Keep recorded delivery amount on receipt')
 assert.equal(paymentReceiptView({...receipt,asset:'NVDAx',amountNgn:undefined,source:'xstocks'}).amount,'1.25 NVDAx')
 console.log('PASS: isolated Paycrest currencies, quote deduplication, strict response matching, legacy preference migration, recorded-currency receipts and recorded local amounts.')
 
@@ -62,6 +62,6 @@ publishPocketDisplayCurrency('fixture@example.com','USDC')
 assert.equal(readPocketDisplayCurrency('fixture@example.com'),'NGN','Server default cannot override explicit choice')
 assert.equal(readPocketDisplayCurrency('other@example.com'),'USDC','Account preferences stay isolated')
 assert.equal(updates,2);unsubscribe()
-for(const currency of ['USDC','NGN','UGX']){savePocketDisplayCurrency('fixture@example.com',currency);assert.equal(paymentReceiptView(receipt).amount,'1,700.00 NGN')}
-assert.equal(formatPocketFiatAmount(12.0445,'USD'),'12.04 USD')
-console.log('PASS shared preference, legacy fallback, account isolation, notifications, fiat code formatting and immutable receipt currency.')
+for(const currency of ['USDC','NGN','UGX']){savePocketDisplayCurrency('fixture@example.com',currency);assert.equal(paymentReceiptView(receipt).amount,'NGN 1,700.00')}
+assert.equal(formatPocketFiatAmount(12.0445,'USD'),'$12.04')
+console.log('PASS shared preference, legacy fallback, account isolation, notifications, fiat symbol formatting and immutable receipt currency.')

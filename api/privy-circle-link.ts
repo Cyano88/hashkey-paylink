@@ -1,3 +1,4 @@
+import { monitorPostgres } from './postgres-connection.js'
 import { isEvmReplacementCandidate } from '../src/lib/circleEvmReplacement.js'
 import type { Request, Response } from 'express'
 import { mkdir, readFile, writeFile } from 'fs/promises'
@@ -18,6 +19,7 @@ const { Pool } = pg
 const pool = DATABASE_URL
   ? new Pool(renderDurableStoreConnectionConfig(DATABASE_URL))
   : null
+monitorPostgres(pool, 'privy-circle-link')
 
 let schemaReady: Promise<void> | null = null
 function ensureSchema() {
@@ -36,7 +38,7 @@ function ensureSchema() {
         updated_at timestamptz not null default now()
       );
       create index if not exists privy_circle_links_user_chain_idx on privy_circle_links (privy_user_id, chain);
-    `).then(() => undefined)
+    `).then(() => undefined).catch(error => { schemaReady = null; throw error })
   }
   return schemaReady
 }
@@ -291,6 +293,23 @@ export async function deleteCircleLinksForPrivyUser(privyUserId: string): Promis
     }
   })
   return deleted
+}
+
+// Look up only current payment links. Never choose between ambiguous owners.
+export async function findPaymentOwnerByAddress(chain:CircleLinkChain,address:string) {
+  if (pool) {
+    await ensureSchema()
+    const predicate=chain==='solana'?'circle_wallet_address = $2':'lower(circle_wallet_address) = lower($2)'
+    const {rows}=await pool.query(
+      "select distinct privy_user_id from privy_circle_links where chain = $1 and coalesce(purpose,'payment') = 'payment' and "+predicate+" limit 2",
+      [chain,address])
+    return rows.length===1 ? String(rows[0].privy_user_id) : null
+  }
+  if(IS_RENDER)throw Error('Wallet lookup unavailable.')
+  const owners=new Set(Object.values((await readStore()).links)
+    .filter(r=>r.chain===chain && (r.purpose??'payment')==='payment' && sameAddress(chain,r.circleWalletAddress,address))
+    .map(r=>r.privyUserId))
+  return owners.size===1 ? [...owners][0] : null
 }
 
 export async function findPaymentCircleLinkByWallet(walletId: string, walletAddress = ''): Promise<CircleLinkRecord | null> {

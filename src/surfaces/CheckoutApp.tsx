@@ -57,7 +57,6 @@ export default function CheckoutApp() {
       <Route path="wallet/connect/:connectionId" element={<WalletConnectionPage />} />
       <Route path="agreements/xstocks/:agreementId" element={<XStocksAgreementPage />} />
       <Route path="agreements/trade/:agreementId" element={<ArcTradeAgreementPage />} />
-      <Route path="agreements/:agreementId" element={<section className="mx-auto max-w-md py-16"><h1 className="text-xl font-semibold">Escrow service</h1><p className="mt-3 text-sm text-gray-500">Coming soon. This service is under development.</p><a className="mt-6 inline-block text-sm underline" href="mailto:support@hashpaylink.com">Contact support about an existing record</a></section>} />
       <Route path="receipt/:activityId" element={<X402Receipt />} />
       <Route path="p/:network/:amount/:recipient/:memo" element={<ShortPayRedirect />} />
       <Route path="*" element={<CheckoutHome />} />

@@ -5,11 +5,16 @@ export type PocketPendingBridge = {
   fundingKey?: string
   managedReservation?: boolean
   reservationReleased?: boolean
+  awaitingApproval?: boolean
+  approvalCancelled?: boolean
   purpose?: 'cash'
+  funding?: import('./pocketPaymentFunding').PocketFundingReference
   id: string
   source: PocketBridgeNetwork
   destination: PocketBridgeNetwork
   amount: string
+  review?: {receive:string;fee:string;total:string}
+  totalSourceUnits?: string
   walletAddress?: string
   txHash?: string
   challengeId?: string
@@ -24,13 +29,21 @@ const states = new Set(['submitted', 'arriving', 'completed', 'failed', 'needs_a
 export const POCKET_BRIDGES_UPDATED = 'pocket:bridges-updated'
 export function parsePocketPendingBridge(value: unknown): PocketPendingBridge {
   const item = value as PocketPendingBridge
-  if(item?.fundingKey!==undefined&&(typeof item.fundingKey!=='string'||!item.fundingKey||item.fundingKey.length>2048))throw new Error('Invalid funding reference.')
-  for(const key of ['managedReservation','reservationReleased'] as const){if(item?.[key]!==undefined&&typeof item[key]!=='boolean')throw new Error('Invalid bridge reservation state.')}
+  if(item.fundingKey!==undefined&&(typeof item.fundingKey!=='string'||!item.fundingKey.trim()||item.fundingKey.length>2048))throw Error('Invalid checkout funding reference.')
+  for(const key of ['managedReservation','reservationReleased'] as const)if(item?.[key]!==undefined&&typeof item[key]!=='boolean')throw Error('Bridge recovery details are invalid.')
   if (!item || typeof item.id !== 'string' || !item.id || !networks.has(item.source) || !networks.has(item.destination) || item.source === item.destination || typeof item.amount !== 'string' || !/^\d+(\.\d{1,6})?$/.test(item.amount) || !Number.isFinite(item.createdAt) || (item.progress !== undefined && !states.has(item.progress))) throw new Error('Bridge details could not be read. Contact Pocket support before repeating this transfer.')
-  if(item.purpose!==undefined&&(item.purpose!=='cash'||item.destination!=='base'))throw new Error('Invalid Cash funding reference.')
   for (const key of ['txHash', 'challengeId', 'walletAddress', 'destinationTxHash'] as const) {
     if (item[key] !== undefined && (typeof item[key] !== 'string' || item[key]!.length > 256)) throw new Error('Bridge details are invalid.')
   }
+  if (item.purpose !== undefined && (item.purpose !== 'cash' || item.destination !== 'base' || item.funding)) throw new Error('Cash funding reference is invalid.')
+  if (item.funding !== undefined && (!item.funding || !['bills', 'bank-withdraw', 'request'].includes(item.funding.kind) || typeof item.funding.id !== 'string' || !item.funding.id.trim() || item.funding.id.length > 256)) throw new Error('Bridge payment reference is invalid.')
+  if (item.totalSourceUnits !== undefined) {
+    const [whole, fraction = ''] = item.amount.split('.')
+    const amountUnits = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, '0'))
+    if (typeof item.totalSourceUnits !== 'string' || !/^\d+$/.test(item.totalSourceUnits) || BigInt(item.totalSourceUnits) < amountUnits) throw new Error('Bridge total is invalid.')
+  }
+  // Display-only snapshots must never prevent recovery of a submitted transfer.
+  if(item.review&&['receive','fee','total'].some(key=>typeof item.review?.[key as keyof typeof item.review]!=='string'||!/^\d{1,30}(\.\d{1,6})?$/.test(item.review[key as keyof typeof item.review])))return {...item,review:undefined}
   return item
 }
 export function pocketBridgeStorageKey(owner: string) {
@@ -69,7 +82,7 @@ export function savePocketBridgeTransfer(owner: string, value: PocketPendingBrid
     const authoritativePending=next.managedReservation&&!next.reservationReleased&&!old.reservationReleased&&next.progress!=='failed'
     const progress = old.progress === 'completed' || old.progress === 'failed'&&!authoritativePending ? old.progress : next.progress ?? old.progress
     const reservationReleased=old.reservationReleased===true||next.reservationReleased===true?true:old.reservationReleased===false||next.reservationReleased===false?false:undefined
-    records[index] = { ...old, ...next, id: next.managedReservation?next.id:old.id, managedReservation:old.managedReservation||next.managedReservation,reservationReleased, progress: old.sourceConfirmed && progress === 'submitted' ? old.progress : progress }
+    records[index] = { ...old, ...next, id: next.managedReservation?next.id:old.id,managedReservation:old.managedReservation||next.managedReservation,reservationReleased, progress: old.sourceConfirmed && progress === 'submitted' ? old.progress : progress }
   }
   storage.setItem(pocketBridgeStorageKey(owner).replace(':v1:', ':v2:'), JSON.stringify(records))
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(POCKET_BRIDGES_UPDATED))
@@ -91,5 +104,5 @@ export function bridgeProgressFromProvider(status: string, sourceConfirmed = fal
   return sourceConfirmed || status === 'attested' ? 'arriving' : 'submitted'
 }
 export function bridgeProgressLabel(progress: PocketBridgeProgress) {
-  return progress === 'needs_attention' ? 'Needs attention' : progress === 'arriving' ? 'Arriving' : progress === 'completed' ? 'Completed' : progress === 'failed' ? 'Failed' : 'Submitted'
+  return progress === 'needs_attention' ? 'Needs attention' : progress === 'arriving' ? 'Bridging' : progress === 'completed' ? 'Completed' : progress === 'failed' ? 'Failed' : 'Submitted'
 }

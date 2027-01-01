@@ -74,6 +74,18 @@ function quoteInput(overrides = {}) {
   }
 }
 
+{
+ const live=createPocketBillsStore({config:{...config,environment:'live'},storage:memoryStorage(),now:()=>currentTime,uuid:nextUuid})
+ const {intent}=await live.createQuote(quoteInput())
+ await live.markAwaitingPayment(intent.ownerId,intent.id)
+ for(const pattern of ['11','ab','00']){
+  await assert.rejects(live.recordSubmittedPayment(intent.ownerId,intent.id,'0x'+pattern.repeat(32)),e=>e.code==='BILLS_INVALID_TX_HASH')
+ }
+ const realShape='0x'+'ab'.repeat(31)+'cd'
+ const accepted=await live.recordSubmittedPayment(intent.ownerId,intent.id,realShape)
+ assert.equal(accepted.submittedTxHash,realShape)
+ assert.equal(accepted.state,'awaiting_payment')
+}
 const first = await store.createQuote(quoteInput({ idempotencyKey: 'bill:idempotency:0001' }))
 assert.equal(first.created, true)
 assert.equal(first.intent.state, 'quoted')

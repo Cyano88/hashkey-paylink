@@ -27,7 +27,7 @@ type Child=(policy:DeveloperCheckoutPolicy,record:Selection,recoverOnly?:boolean
 async function lunchroomCeloPilot(projectId:string){
  const key=process.env.FOOD_DEMO_PROJECT_KEY
  if(!key)return false
- const project=await resolveDeveloperApiKeyPolicy({headers:{'x-api-key':key},method:'POST',originalUrl:'/api/v2/checkouts',body:{}} as Request)
+ const project=await resolveDeveloperApiKeyPolicy({headers:{'x-api-key':key},method:'POST',originalUrl:'/api/v2/checkouts',body:{}})
  return project?.environment==='live'&&project.partnerId===projectId
 }
 const defaults={lunchroomCeloPilot,confirmedCeloFailure,celoPaymentRequest,submitCeloPayment,consumePocketPaymentApproval,prepareCeloCheckoutGas,checkoutCeloPayer,readReviewedQuote,reviewCeloQuote,readTextileCheckoutFill,verifyMerchantCngn,cashPayer:checkoutCashPayer,ready:hasRenderDurableStore,secret:()=>process.env.HOSTED_CHECKOUT_SIGNING_SECRET||'',now:Date.now,read:async()=>await readDurableJson<Store>(KEY)||{sessions:{},keys:{}},mutate:(fn:(s:Store)=>Store)=>mutateDurableJson<Store>(KEY,s=>fn(s||{sessions:{},keys:{}})),policy:resolveDeveloperApiKeyPolicy,currentPolicy:resolveCheckoutSelectionPolicy,enabled:(network:string,id:string)=>network!=='bsc'&&network!=='xlayer'||checkoutRailEnabled(network as 'bsc'|'xlayer',id)}

@@ -3,10 +3,10 @@ import {isStockCheckoutId,readStockCheckout} from './hosted-stock-checkouts.js'
 import {ensureDeveloperActivitySchema} from './developer-activity-store.js'
 import {queryDurablePostgres} from './render-durable-store.js'
 import {readVerifiedCheckoutActivityRecords} from './hosted-checkouts.js'
-import {readVerifiedFundingActivityRecords} from './polymarket-funding-checkouts.js'
+import {readVerifiedFundingActivityRecords} from './legacy-funding-history.js'
 import {paymentStatus,type PaymentGroup,type StatusCheckout} from './developer-payment-status.js'
 import {paymentExecutionRepository} from './pocket/payment-execution-intents.js'
-export function paymentPageQuery(input:{projectId:string;cursor?:string;recordId?:string;limit?:number}){
+export function paymentPageQuery(input:{projectId:string;throughSequence?:string;cursor?:string;recordId?:string;limit?:number}){
  const fail=()=>{throw Object.assign(Error('Invalid payment list request.'),{status:400})}
  if(!/^dev_[a-z0-9]{8,64}$/i.test(input.projectId)||input.recordId&&!/^[a-zA-Z0-9_-]{1,100}$/.test(input.recordId))fail()
  const limit=input.limit??50;if(!Number.isInteger(limit)||limit<1||limit>100)fail()
@@ -20,9 +20,9 @@ export function paymentPageQuery(input:{projectId:string;cursor?:string;recordId
  and ($2::text is null or e.record_id=$2 or e.details->>'checkoutId'=$2)
  and not (e.product='checkout' and exists (select 1 from developer_activity_events f where f.project_id=e.project_id and f.environment=e.environment
  and ((f.product='funding' and f.details->>'checkoutId'=e.record_id) or (f.record_id=e.record_id and f.details ? 'requestId'))))
- group by e.record_id,e.product)
+ group by e.record_id,e.product${input.throughSequence&&!input.recordId?' having min(e.sequence)>$6::bigint':''})
  select * from grouped where ($3::timestamptz is null or ("createdAt","recordId")<($3::timestamptz,$4::text))
- order by "createdAt" desc,"recordId" desc limit $5`,values:[input.projectId,input.recordId||null,cursor?.time??null,cursor?.id??null,limit+1]}
+ order by "createdAt" desc,"recordId" desc limit $5`,values:[input.projectId,input.recordId||null,cursor?.time??null,cursor?.id??null,limit+1,...(input.throughSequence&&!input.recordId?[input.throughSequence]:[])]}
 }
 export async function listDeveloperPayments(input:Parameters<typeof paymentPageQuery>[0]){
  const query=paymentPageQuery(input);await ensureDeveloperActivitySchema()
@@ -49,7 +49,17 @@ export async function listDeveloperPayments(input:Parameters<typeof paymentPageQ
   if(record?.partnerId===input.projectId)checkouts.set(id,record)
  }))
  const linked=ids.length?await queryDurablePostgres("select record_id as id,event,occurred_at as \"occurredAt\",details from developer_activity_events where project_id=$1 and environment='live' and product='checkout' and record_id=any($2::text[]) order by occurred_at,sequence",[input.projectId,ids]):{rows:[]}
- const payments=rows.map(row=>{const record=funding.get(row.recordId),checkoutId=row.product==='checkout'?row.recordId:record?.checkoutId??row.events.find(e=>e.details.checkoutId)?.details.checkoutId;const combined=row.product==='funding'?{...row,events:[...row.events,...linked.rows.filter(e=>e.id===checkoutId).map(e=>({event:String(e.event),occurredAt:new Date(e.occurredAt).toISOString(),details:e.details as Record<string,string>}))].sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))}:row;return paymentStatus(combined,checkoutId?checkouts.get(checkoutId):undefined,record)})
+ const payments=rows.map(row=>{const record=funding.get(row.recordId),checkoutId=row.product==='checkout'?row.recordId:record?.checkoutId??row.events.find(e=>e.details.checkoutId)?.details.checkoutId;const combined=row.product==='funding'?{...row,events:[...row.events,...linked.rows.filter(e=>e.id===checkoutId).map(e=>({event:String(e.event),occurredAt:new Date(e.occurredAt).toISOString(),details:e.details as Record<string,string>}))].sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))}:row;const checkout=checkoutId?checkouts.get(checkoutId):undefined
+  const route=checkout as (StatusCheckout & {network?:string;paymentOptions?:unknown[];payment?:{network?:string}})|undefined
+  const network=route?.payment?.network || (!route?.paymentOptions?.length || route.paymentOptions.length===1 ? route?.network : undefined)
+  const confirmedAt=(checkout?.payment as {confirmedAt?:string}|undefined)?.confirmedAt
+  const payment={...paymentStatus(combined,checkout,record),network,...(row.product==='checkout'&&confirmedAt&&Number.isFinite(Date.parse(confirmedAt))?{confirmedAt}:{})}
+  if(row.product==='checkout' && (isStockCheckoutId(row.recordId)||isBscCheckoutId(row.recordId))){
+    const verified=checkout as (StatusCheckout & {notionalUsd?:string;asset?:string})|undefined
+    return {...payment,asset:verified?.asset||payment.asset,checkoutUsd:verified?.notionalUsd??null}
+  }
+  return payment
+ })
  const last=rows.at(-1)
  return {payments,nextCursor:result.rows.length>query.limit&&last?Buffer.from(JSON.stringify({time:new Date(last.createdAt).toISOString(),id:last.recordId})).toString('base64url'):null,coverage:'Current records and retained payment evidence. Older payments without sufficient evidence show Status unavailable.'}
 }

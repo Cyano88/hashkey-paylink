@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, scrypt as nodeScrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Request, Response } from 'express'
+import { verifyBankUser } from './bank-auth.js'
 import { verifiedPrivyUser, type VerifiedLinkUser } from '../privy-circle-link.js'
 import { deleteDurableJson, hasRenderDurableStore, mutateDurableJson, readDurableJson, writeDurableJson } from '../render-durable-store.js'
 
@@ -11,7 +12,7 @@ const RESET_TTL_MS = 15 * 60_000
 const localStore = new Map<string, unknown>()
 
 type PinRecord = { version: 1; pinLength?: 4 | 6; salt: string; hash: string; failedAttempts: number; lockedUntil: number; createdAt: number; updatedAt: number }
-type ApprovalRecord = { version: 1; ownerId: string; expiresAt: number; uses: number }
+type ApprovalRecord = { version: 1; ownerId: string; expiresAt: number; uses: number; cashCompleted?:boolean }
 type ResetRecord = { version: 1; ownerId: string; previousAuthorizationHash: string; previousSessionId?: string; previousEmailVerifiedAt?: number; startedAt?: number; expiresAt: number; used: boolean }
 type Dependencies = { verifyUser(req: Request): Promise<VerifiedLinkUser>; now(): number; random(size: number): Buffer }
 
@@ -95,6 +96,18 @@ export async function consumePocketPaymentApproval(token: string, ownerId: strin
   return accepted
 }
 
+// Called only after verifying the dedicated source binding and the exact proceeds.
+export async function consumeCashCompletion(token:string,owner:string){
+ if(!hasRenderDurableStore())return false
+ const attempt=randomBytes(16).toString('hex')
+ const saved=await mutateDurableJson<ApprovalRecord&{cashClaim?:string}>(approvalKey(token),current=>{
+  if(!current||current.ownerId!==owner||current.uses!==1||!Number.isSafeInteger(current.expiresAt)||current.expiresAt<=Date.now()||current.cashCompleted)
+   return current??{version:1,ownerId:'',expiresAt:0,uses:1}
+  return {...current,cashCompleted:true,cashClaim:attempt}
+ })
+ return saved.cashClaim===attempt
+}
+
 export function createPocketPaymentSecurityHandler(overrides: Partial<Dependencies> = {}) {
   const dependencies: Dependencies = { verifyUser: verifiedPrivyUser, now: Date.now, random: randomBytes, ...overrides }
   return async function pocketPaymentSecurityHandler(req: Request, res: Response) {
@@ -102,7 +115,13 @@ export function createPocketPaymentSecurityHandler(overrides: Partial<Dependenci
     res.setHeader('Pragma', 'no-cache')
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed.' })
     try {
-      const identity = await dependencies.verifyUser(req)
+      // Payment verification shares only the short-lived public verification
+      // key with Gateway. Always verify this token and fetch its live user.
+      const verify = req.method === 'POST' && req.body?.action === 'verify' && !overrides.verifyUser
+        ? verifyBankUser : dependencies.verifyUser
+      const started = Date.now()
+      const identity = await verify(req)
+      const authenticated = Date.now()
       const key = ownerKey(identity.userId)
       const current = await readStore<PinRecord>(key)
       if (req.method === 'GET') return res.json({ ok: true, configured: Boolean(current), pinLength: current ? current.pinLength ?? 6 : 4, lockedUntil: current?.lockedUntil ?? 0 })
@@ -154,7 +173,11 @@ export function createPocketPaymentSecurityHandler(overrides: Partial<Dependenci
         await writeStore(key, { ...current, failedAttempts, lockedUntil, updatedAt: now })
         return res.status(401).json({ ok: false, error: failedAttempts >= 5 ? 'Too many incorrect attempts. Try again shortly.' : 'That Pocket PIN is incorrect.', lockedUntil })
       }
-      await writeStore(key, { ...current, failedAttempts: 0, lockedUntil: 0, updatedAt: now })
+      // A first-try verification has no failure state to clear. Avoid rewriting
+      // the same PIN record and overwriting a concurrent attempt with stale data.
+      if (action !== 'verify' || current.failedAttempts !== 0 || current.lockedUntil !== 0) {
+        await writeStore(key, { ...current, failedAttempts: 0, lockedUntil: 0, updatedAt: now })
+      }
       if (action === 'change') {
         const record = await newPinRecord(cleanPin(req.body?.newPin), now, dependencies.random)
         await writeStore(key, { ...record, createdAt: current.createdAt })
@@ -164,6 +187,7 @@ export function createPocketPaymentSecurityHandler(overrides: Partial<Dependenci
         const token = dependencies.random(32).toString('base64url')
         const expiresAt = now + APPROVAL_TTL_MS
         await writeStore(approvalKey(token), { version: 1, ownerId: identity.userId, expiresAt, uses: 0 } satisfies ApprovalRecord)
+        if (Date.now() - started >= 500) console.info('[pocket] slow approval ms', 'identity', authenticated - started, 'verification', Date.now() - authenticated)
         return res.json({ ok: true, approvalToken: token, expiresAt })
       }
       return res.status(400).json({ ok: false, error: 'Unsupported payment security action.' })

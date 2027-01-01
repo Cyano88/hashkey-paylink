@@ -1,3 +1,4 @@
+import { networkEnabled } from '../../lib/networkAvailability'
 import {parseUnits} from 'viem'
 import {POCKET_USDT_ASSETS} from './pocketUsdtAssets'
 import {xLayerFeeAssets} from './pocketXLayerFeeAssets'
@@ -16,7 +17,7 @@ export function requestAsset(network:string,asset:string='USDC'):{symbol:Request
  if(asset==='ETH'&&['base','arbitrum','ethereum'].includes(network)||asset==='SOL'&&network==='solana'||asset==='POL'&&network==='polygon'||asset==='OKB'&&network==='xlayer')return{symbol:asset as RequestAsset,decimals:asset==='SOL'?9:18,address:'native'}
  return null
 }
-export function requestNetworks(asset:string){return(Object.keys(REQUEST_NETWORK_LABELS) as RequestNetwork[]).filter(n=>requestAsset(n,asset))}
+export function requestNetworks(asset:string){return(Object.keys(REQUEST_NETWORK_LABELS) as RequestNetwork[]).filter(networkEnabled).filter(n=>requestAsset(n,asset))}
 export function requestAmountUnits(amount:string,network:string,asset:string='USDC'){
  const token=requestAsset(network,asset)
  if(!token)throw Error('This asset is not supported on this network.')

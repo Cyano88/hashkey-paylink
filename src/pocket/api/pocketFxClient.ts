@@ -22,7 +22,11 @@ export function parsePocketFxQuote(value: unknown): PocketFxQuote {
     const message = isRecord(value) && typeof value.error === 'string' ? value.error : 'Live FX rate is unavailable.'
     throw new Error(message)
   }
-  const quote = value.quote
+  // Older bank APIs emitted a double-encoded naira sign. Keep currency validation strict.
+  let quote = value.quote
+  if (quote.currency === 'NGN' && quote.symbol === 'Ã¢â€šÂ¦') {
+    quote = { ...quote, symbol: '\u20a6' }
+  }
   if (
     (quote.asset !== undefined && quote.asset !== 'USDC' && quote.asset !== 'USDT')
     || (quote.currency !== 'NGN' && quote.currency !== 'UGX')

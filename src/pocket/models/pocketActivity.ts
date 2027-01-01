@@ -7,15 +7,25 @@ export type PocketActivityRow = {
   marketplaceDebitAmount?:string
   receiptAudience?:'payer'|'merchant'|'seller'|'marketplace'
   marketplaceBankFees?:import('../../lib/paymentReceiptPdf').PaylinkReceipt['marketplaceBankFees']
+
   merchantFees?:MerchantPaymentFees
   merchantNetAmount?: string
   merchantName?: string
   merchantImageUrl?: string
   paymentMethod?: 'wallet' | 'card' | 'bank_transfer'
   cashFunding?: boolean
+  cashNativeFee?: string
+  cashNativeFeeAsset?: string
+  receiptInputUsdPrice?: number
+  receiptOutputUsdPrice?: number
+  cashInputUsdPrice?: number
   cashReceivedAmount?: string
   giftState?: 'funded' | 'claimed' | 'refunded'
   giftRecipient?: string
+  giftCount?:number
+  giftUnlock?:number
+  giftExpiry?:number
+  giftOpened?:boolean
   fundingOnly?: boolean
   paymentFunding?: PocketPaymentFunding[]
   fundingParent?: string
@@ -29,23 +39,30 @@ export type PocketActivityRow = {
   payer: string
   memo: string
   feeAsset?: string
+  failureReason?: string
   serviceFeeAmount?: string
   serviceFeeAsset?: string
   feeAmount?: string
   amount: string
+  requestedAmount?: string
   ts: number
   statusUpdatedAt?: number
   source?: string
   merchantId?: string
   contextLabel?: string
   settlementType?: string
-  fiatCurrency?: 'NGN' | 'UGX' | 'KES'
+  fiatCurrency?: 'NGN' | 'UGX' | 'KES' | 'TZS'
   amountNgn?: string
   bridgeSettlementPending?: boolean
   handoffVerified?: boolean
   bankSettlementStatus?: string
   paycrestStatus?: string
   activityLabel?: string
+  predictionTicker?: string
+  predictionPnlUsd?: number
+  predictionCostUsd?: number
+  predictionResult?: 'won' | 'lost'
+  predictionSide?: 'up' | 'down'
   direction?: 'in' | 'out'
   recipient?: string
   destinationAsset?: string

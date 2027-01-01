@@ -1,3 +1,4 @@
+import DeveloperSignOut from '../developer/DeveloperSignOut'
 import DeveloperSupportWidget from '../components/DeveloperSupportWidget'
 import DeveloperTermsGate from '../developer/DeveloperTermsGate'
 import { Link, Outlet, useLocation } from 'react-router-dom'
@@ -26,6 +27,7 @@ export default function DeveloperLayout() {
         </div>
       </nav>
     </header>
-    <DeveloperTermsGate><Outlet />{!operations&&<DeveloperSupportWidget/>}</DeveloperTermsGate>
+     {operations ? <DeveloperTermsGate><Outlet /></DeveloperTermsGate> :
+      <DeveloperSignOut><DeveloperTermsGate><Outlet /><DeveloperSupportWidget/></DeveloperTermsGate></DeveloperSignOut>}
   </div>
 }

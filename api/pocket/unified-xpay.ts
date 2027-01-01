@@ -1,3 +1,4 @@
+import {cashReady,prepareXPayCash,merchantBinding,merchantAccounts} from './xpay-cash.js'
 import {prepareXPayHostedPayment,readXPayHostedHistory} from './xpay-hosted-payment.js'
 import {listXPayHostedDestinations,xpayHostedEnabled,XPAY_HOSTED_NETWORKS} from './xpay-hosted-destinations.js'
 import {configureXPayCoin,validateXPayCoinNetworks} from './xpay-coin-configuration.js'
@@ -37,10 +38,47 @@ export default async function handler(req:Request,res:Response){
    if(!/^xp_[0-9a-f-]{36}$/.test(id))return res.status(400).json({ok:false,error:'Invalid XPay QR.'})
    const c=(await read()).checkouts.find(c=>c.id===id&&!c.deletedAt)
    if(!c)return res.status(404).json({ok:false,error:'This QR is no longer available.'})
+   if(c.cashAccount)return res.json({ok:true,checkout:{id:c.id,name:c.name,createdAt:c.createdAt,destinations:[],cashReady:await cashReady(c)}})
    return res.json({ok:true,checkout:await publicCheckout(c)})
   }
   if(req.method!=='POST')return res.sendStatus(405)
   const identity=await verifiedPrivyUser(req),owner=identity.userId,b=req.body||{}
+  if(['cash-review','cash-signing','cash-submit','cash-status'].includes(b.action)){
+   const {xpayPayment}=await import('./xpay-payment.js')
+   return res.json(await xpayPayment(owner,b,String(req.headers['x-pocket-payment-approval']||'')))
+  }
+  if(b.action==='prepare-cash')return res.json(await prepareXPayCash(owner,b))
+  if(b.action==='cash-accounts')return res.json({ok:true,accounts:await merchantAccounts(owner)})
+  if(b.action==='cash-create'){
+   const name=typeof b.name==='string'?b.name.trim():''
+   if(!name||name.length>60||/[<>\u0000-\u001f]/.test(name)||typeof b.key!=='string'||!/^[-a-zA-Z0-9]{16,80}$/.test(b.key)||Object.keys(b).some(k=>!['action','key','name','account'].includes(k)))return res.status(400).json({ok:false,error:'Enter a business name.'})
+   await requirePocketBasicKyc(owner)
+   const cashAccount=await merchantBinding(owner,b.account)
+   const next:Record={id:'xp_'+randomUUID(),key:b.key,owner,name,cashAccount,createdAt:Date.now(),version:1,destinationIds:[],revisions:[]}
+   if(!await cashReady(next))return res.status(409).json({ok:false,error:'Business Cash is not ready for payments.'})
+   const saved=await mutateDurableJson<Store>(KEY,current=>{
+    const s=current||{checkouts:[]}
+    const prior=s.checkouts.find(c=>c.owner===owner&&c.key===b.key)
+    if(prior){
+     if(prior.deletedAt||prior.name!==name||JSON.stringify(prior.cashAccount)!==JSON.stringify(cashAccount))throw Object.assign(Error('Create a new checkout.'),{status:409})
+     return s
+    }
+    if(s.checkouts.filter(c=>c.owner===owner&&!c.deletedAt).length>=20)throw Object.assign(Error('You can have up to 20 active terminals.'),{status:400})
+    s.checkouts.push(next)
+    return s
+   })
+   const c=saved.checkouts.find(c=>c.owner===owner&&c.key===b.key)!
+   return res.json({ok:true,checkout:{id:c.id,name:c.name,createdAt:c.createdAt,version:c.version,destinations:[],cashReady:true}})
+  }
+  if(b.action==='cash-directory'){
+   const owned=(await read()).checkouts.filter(c=>c.owner===owner&&!c.deletedAt)
+   const checkouts=await Promise.all(owned.map(async c=>({id:c.id,name:c.name,createdAt:c.createdAt,version:c.version||0,destinations:[],cashReady:await cashReady(c)})))
+   return res.json({ok:true,checkouts,destinations:[],standaloneIds:[]})
+  }
+  if(['begin-setup','setup-usdc','configure','configure-coin','prepare-hosted'].includes(b.action)){
+   const terminal=(await read()).checkouts.find(c=>c.id===b.id)
+   if(terminal?.cashAccount)return res.status(409).json({ok:false,error:'This checkout only accepts Pocket Cash.'})
+  }
   if(b.action==='bank-delete'){
    const id=typeof b.id==='string'?b.id:''
    if(!id||!await ownsPocketPosQr(owner,id))return res.status(404).json({ok:false,error:'QR not found.'})
@@ -70,7 +108,8 @@ export default async function handler(req:Request,res:Response){
    const proofs=Object.assign({},...await Promise.all([ownedPosSetupKeys(owner),ownedStockSetupKeys(owner)]))
    const standaloneIds=destinations.filter(d=>!d.adapter&&!records.some(c=>c.destinationIds.includes(d.id)||c.pastDestinations?.some(p=>p.id===d.id)||c.setupKeys?.some(k=>k.key===proofs[d.id]))).map(d=>d.id)
    const checkouts=records.filter(c=>c.owner===owner&&!c.deletedAt).map(c=>({id:c.id,name:c.name,createdAt:c.createdAt,version:c.version||0,acceptance:c.acceptance,destinations:c.destinationIds.flatMap(id=>destinations.filter(d=>d.id===id))}))
-   return res.json({ok:true,destinations,checkouts,standaloneIds,hostedNetworks:XPAY_HOSTED_NETWORKS.filter(xpayHostedEnabled)})
+   const summaries=checkouts.map(c=>({...c,cashConfigured:records.some(r=>r.owner===owner&&r.id===c.id&&!!r.cashAccount)}))
+   return res.json({ok:true,destinations,checkouts:summaries,standaloneIds,hostedNetworks:XPAY_HOSTED_NETWORKS.filter(xpayHostedEnabled)})
   }
   if(b.action==='history'){
    const c=b.id?(await read()).checkouts.find(c=>c.id===b.id&&c.owner===owner):undefined

@@ -1,6 +1,6 @@
 import {parseUnits} from 'viem'
 import {EVM_PLATFORM_TREASURY, PLATFORM_FEE_BPS} from '../../src/lib/platformFees.js'
-/** Shared explicit platform fee for Pocket, XPay and hosted local payouts. */
+/** Explicit fee for checkout flows. Personal bank transfers use the provider profile. */
 // The customer pays the network cost on top of our full platform fee.
 // Pin this per order; Paycrest's profile default deducts costs from our fee.
 export function xpaySenderFee(){return {senderFeePercent:String(PLATFORM_FEE_BPS/100),senderFeeAddress:EVM_PLATFORM_TREASURY,transactionFeePayer:'customer' as const}}
@@ -19,4 +19,30 @@ export function assertXPaySenderFee(data:unknown){
  const precise=fee>=expected-10n**12n&&fee<=expected+10n**12n
  if(!precise&&fee!==providerRounded)fail()
  if(d!.senderFeeAddress&&String(d!.senderFeeAddress).toLowerCase()!==EVM_PLATFORM_TREASURY.toLowerCase())fail()
+}
+
+export function assertPocketProfileFee(data: unknown, token: 'USDC' | 'USDT') {
+  const order = data as Record<string, unknown> | null
+  const fail = (): never => { throw Object.assign(Error('The bank fee could not be verified. Please try again.'), {status:503}) }
+  const units = (value: unknown) => {
+    if (typeof value !== 'string' || !/^\d{1,20}(?:\.\d{1,18})?$/.test(value)) return fail()
+    return parseUnits(value,18)
+  }
+  const account = (order?.providerAccount ?? order?.provider_account) as Record<string, unknown> | undefined
+  const amount = units(order?.amount)
+  const fee = units(order?.senderFee)
+  const network = units(order?.transactionFee)
+  const total = units(account?.amountToTransfer ?? account?.amount_to_transfer)
+  const percent = units(order?.senderFeePercent)
+  // Never add a top-up if the configured profile gives a lower rate.
+  if (percent > parseUnits('0.5',18) || amount <= 0n || total <= 0n || account?.currency !== token) fail()
+  const calculated = amount * percent / parseUnits('100',18)
+  const capped = calculated > parseUnits('50',18) ? parseUnits('50',18) : calculated
+  const step = 10n ** 14n
+  const rounded = (capped + step / 2n) / step * step
+  const micro = 10n ** 12n
+  if (fee !== rounded && (fee < capped - micro || fee > capped + micro)) fail()
+  if (order?.senderFeeAddress && String(order.senderFeeAddress).toLowerCase() !== EVM_PLATFORM_TREASURY.toLowerCase()) fail()
+  const difference = total - amount - fee - network
+  if (total % micro !== 0n || difference < -micro || difference > micro) fail()
 }

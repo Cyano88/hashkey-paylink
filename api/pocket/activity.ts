@@ -1,3 +1,8 @@
+import { formatUnits, parseUnits } from 'viem'
+import {arcGiftActivity,mergeArcGiftActivity} from './gifts/arc-activity.js'
+import {readMarketEvents,mergeMarketEvents} from './polymarket-activity.js'
+import {queryDurablePostgres} from '../render-durable-store.js'
+import {yearContract} from './year-contract.js'
 import {readPocketMarketplaceActivity} from './marketplace-activity.js'
 import {merchantFeeTotal} from '../../src/lib/merchantPaymentFees.js'
 import {readCrossBridgeActivity} from './cross-bridge-activity.js'
@@ -31,6 +36,9 @@ import { createPocketBillsStore, PocketBillsStoreError, type PocketBillsIntent }
 import { readVtpassPhase0Config } from '../vtpass-config.js'
 import { listRegisteredPaymentsForEventIds, listRegisteredPosPurchases, paymentReceiptId } from '../event-registry.js'
 import { pocketPaylinkRepository, type PocketCollectionLink } from './paylink-store.js'
+import {markCashWithdrawals} from './gateway-cash-notification.js'
+import {cashSendHistory} from './gateway-send-history.js'
+import {withBankFundingSource} from './gateway-bank-history.js'
 import { paymentExecutionRepository, type PaymentExecutionIntent } from './payment-execution-intents.js'
 import { listCirclePocketActions, type CirclePocketActionRecord } from '../circle-pocket-action-journal.js'
 
@@ -61,6 +69,24 @@ type PocketActivityHandlerDependencies = {
 
 type PocketActivityReadOptions = { recent: boolean; limit: number }
 
+function displayTokenUnits(value: string | undefined, decimals = 6): string | undefined {
+  if (!value || value.length > 80 || !/^\d+$/.test(value) || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) return undefined
+  const units = BigInt(value)
+  const scale = 10n ** BigInt(decimals)
+  const whole = (units / scale).toString()
+  const fraction = (units % scale).toString().padStart(decimals, '0').replace(/0+$/, '')
+  return fraction ? whole + '.' + fraction : whole
+}
+
+const predictionAssetNames: Record<string, string> = {BTC:'Bitcoin', ETH:'Ethereum', SOL:'Solana', NVDA:'NVIDIA',ZEC:'Zcash',ANT:'Anthropic',HYPE:'Hyperliquid', XRP:'XRP'}
+function predictionDurationLabel(series?:string, ticker?:string) {
+  const duration = /(\d+)(M|H)(?:$|[-_])/i.exec(series || '') || /(\d+)(M|H)(?:$|[-_])/i.exec(ticker || '')
+  if (!duration) return ''
+  const minutes = Number(duration[1]) * (duration[2].toUpperCase() === 'H' ? 60 : 1)
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 24 * 60) return ''
+  return minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`
+}
+
 function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow | undefined {
   if(record.action==='wallet.bsc-bridge'&&record.metadata?.approvalCancelled==='true'&&!record.metadata.txHash)return undefined
   const unsuccessfulCashApproval=record.action==='wallet.native-swap'&&record.metadata?.purpose==='cash'&&record.status==='not_submitted'&&record.metadata.approvalOutcome!=='cancelled'&&!record.metadata.txHash
@@ -68,10 +94,40 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
   if(record.action==='wallet.bsc-swap'&&record.metadata){const m=record.metadata;return bscSwapActivity({id:m.operationId,wallet:m.walletAddress,from:m.from,to:m.to,amount:m.amount,amountOut:m.amountOut,fee:m.feeEstimated==='false'?m.fee:undefined,feeAsset:m.feeAsset,txHash:m.txHash,status:record.status,createdAt:record.createdAt,updatedAt:record.updatedAt})}
   if(record.action==='wallet.cash-conversion'&&record.metadata){const m=record.metadata;return cashConversionActivity({id:record.idempotencyKey.replace(/^pocket:cash-conversion:/,''),wallet:m.walletAddress,amount:m.amount,amountOut:m.amountOut,fee:m.feeAmount,txHash:m.txHash,status:record.status,createdAt:record.createdAt,updatedAt:record.updatedAt})}
   if(record.action==='wallet.bsc-send'&&record.metadata){const m=record.metadata;return {eventId:'pocket-bsc-send:'+m.operationId,txHash:m.txHash||'',chain:'bsc',payer:m.walletAddress,recipient:m.recipientAddress,amount:m.amount,feeAmount:m.fee,assetSymbol:m.assetSymbol,memo:'Sent',ts:record.createdAt,source:'wallet-withdrawal',settlementType:'wallet_transfer',direction:'out',paycrestStatus:record.status==='completed'?'confirmed':record.status==='failed'?'failed':'processing',activityLabel:'Sent '+m.assetSymbol}}
-  if(record.action==='wallet.native-send'&&record.metadata)return {eventId:'pocket-native-send:'+record.id,txHash:record.metadata.txHash||'',chain:record.metadata.network,payer:record.metadata.walletAddress,recipient:record.metadata.recipient,amount:record.metadata.amount,feeAmount:record.metadata.feeAmount,assetSymbol:record.metadata.assetSymbol,memo:'Sent',ts:record.createdAt,source:'wallet-withdrawal',settlementType:'wallet_transfer',direction:'out',paycrestStatus:record.status==='completed'?'confirmed':record.status==='failed'?'failed':'processing',activityLabel:'Sent '+record.metadata.assetSymbol}
+  if(record.action==='wallet.native-send'&&record.metadata)return {eventId:'pocket-native-send:'+record.id,txHash:record.metadata.txHash||'',chain:record.metadata.network,payer:record.metadata.walletAddress,recipient:record.metadata.recipient,amount:record.metadata.amount,feeAmount:record.metadata.feeAmount,feeAsset:record.metadata.feeAsset||record.metadata.assetSymbol,assetSymbol:record.metadata.assetSymbol,memo:'Sent',ts:record.createdAt,source:'wallet-withdrawal',settlementType:'wallet_transfer',direction:'out',paycrestStatus:record.status==='completed'?'confirmed':record.status==='failed'?'failed':'processing',activityLabel:'Sent '+record.metadata.assetSymbol}
   if(record.action==='wallet.native-swap'&&record.metadata){
     const m=record.metadata
+    // A Circle challenge without a signed transaction is a draft, not a conversion.
+    if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
     return {...(record.status==='completed'&&m.amountOut&&m.toAsset?{receivedAmount:m.amountOut,destinationAsset:m.toAsset}:{}),eventId:'pocket-native-swap:'+record.id,txHash:m.txHash||'',chain:m.network,payer:m.walletAddress,memo:m.assetSymbol+' to '+m.toAsset,amount:m.amount,assetSymbol:m.assetSymbol,ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'wallet-swap',contextLabel:m.amount+' '+m.assetSymbol+' to '+(m.amountOut?m.amountOut+' ':'')+m.toAsset,settlementType:'wallet_swap',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'Token swap',...(unsuccessfulCashApproval?{paycrestStatus:'failed'}:{}),...(m.purpose==='cash'&&m.network==='base'&&m.toAsset==='USDC'?{cashFunding:true,activityLabel:'Cash funding',destination:'Cash balance'}:{}),direction:'out'}
+  }
+  if(record.action==='wallet.world-order'&&record.metadata){
+    const m=record.metadata
+    // A Circle challenge without a signed transaction is a draft, not a trade.
+    if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
+    const contract=yearContract(m.ticker)
+    const sideLabel=contract?(m.side==='up'?'Yes':'No'):m.side==='up'?'Up':'Down'
+    const selling=m.direction==='sell'
+    const assetCode=/^WX(ANT|NVDA|ZEC|BTC|ETH|SOL|HYPE|XRP)/.exec(m.ticker||'')?.[1]
+    const marketName=contract?contract.label:assetCode?predictionAssetNames[assetCode]:'Market'
+    const marketDuration=predictionDurationLabel(m.series,m.ticker)
+    const marketLabel=marketName+' '+sideLabel+(marketDuration?' · '+marketDuration:'')
+    const buyPartial=record.status==='completed'&&!selling&&m.partialFill==='true'&&Boolean(m.filledInputUnits)
+    const amount=displayTokenUnits(selling?(m.filledInputUnits||m.amount):(buyPartial?m.filledInputUnits:m.amount))
+    if(!amount)return undefined
+    const requestedAmount=buyPartial?displayTokenUnits(m.amount):undefined
+    const receivedAmount=displayTokenUnits(selling?m.amountOut:(m.amountOut||m.outcomeUnits))
+    const feeAmount=record.status==='failed'&&m.actualFeeLamports?displayTokenUnits(m.actualFeeLamports,9):undefined
+    return {eventId:'pocket-world-order:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:(selling?'Position sold · ':'')+marketLabel,amount,...(requestedAmount?{requestedAmount}:{}),assetSymbol:selling?marketName+' '+sideLabel:m.assetSymbol==='CASH'?'CASH':'USDC',predictionTicker:m.ticker,predictionSide:m.side==='up'?'up':'down',...(m.failureReason?{failureReason:m.failureReason}:{}),...(feeAmount?{feeAmount,feeAsset:'SOL'}:{}),...(record.status==='completed'&&selling&&receivedAmount?{receivedAmount,destinationAsset:'CASH'}:{}),...(record.status==='completed'&&!selling&&receivedAmount?{receivedAmount,destinationAsset:marketName+' '+sideLabel}:{}),ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'prediction-order',contextLabel:marketLabel,settlementType:'prediction_order',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:selling?'Prediction sale':'Prediction placed',direction:'out',destination:selling?'Pocket CASH':'World'}
+  }
+  if(record.action==='wallet.world-cash-withdrawal'&&record.metadata){
+    const m=record.metadata
+    if(['started','submitted'].includes(record.status)&&!m.txHash&&!m.signedTransaction)return undefined
+    const amount=displayTokenUnits(m.amount)
+    if(!amount)return undefined
+    const receivedAmount=record.status==='completed'?displayTokenUnits(m.amountOut):undefined
+    if(m.cashFlow==='deposit')return {eventId:'pocket-world-cash-deposit:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:'World cash deposit',amount,assetSymbol:'USDC',...(receivedAmount?{receivedAmount,destinationAsset:'CASH'}:{}),feeAmount:m.feeLamports?String(Number(m.feeLamports)/1e9):undefined,feeAsset:'SOL',ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'wallet-withdrawal',contextLabel:'World cash deposit',settlementType:'wallet_transfer',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'World cash deposit',direction:'out',destination:'World balance'}
+    return {eventId:'pocket-world-cash-withdrawal:'+record.id,txHash:m.txHash||'',chain:'solana',payer:m.walletAddress,memo:'Cash withdrawal',amount,assetSymbol:'CASH',...(receivedAmount?{receivedAmount,destinationAsset:'USDC'}:{}),feeAmount:m.feeLamports?String(Number(m.feeLamports)/1e9):undefined,feeAsset:'SOL',ts:record.createdAt,statusUpdatedAt:record.updatedAt,source:'wallet-withdrawal',contextLabel:'Prediction cash withdrawal',settlementType:'wallet_withdrawal',paycrestStatus:['started','submitted'].includes(record.status)?'processing':record.status,activityLabel:'Prediction cash withdrawal',direction:'out',destination:'Pocket Solana wallet'}
   }
   if(record.action.startsWith('gift.'))return giftActivityRow(record)
   if (record.action === 'wallet.swap' && record.metadata) return {
@@ -99,7 +155,7 @@ function bridgeActivityRow(record: CirclePocketActionRecord): PocketActivityRow 
     contextLabel: `${source} to ${destination}`,
     settlementType: 'wallet_bridge',
     paycrestStatus: record.metadata.paymentState === 'refunded' ? 'refunded' : record.status === 'completed' ? 'completed' : record.status === 'failed' ? 'failed' : 'processing',
-    activityLabel: record.metadata.purpose==='cash'&&destination==='base'?'Cash funding':record.action === 'wallet.usdt-bridge' || record.metadata.assetSymbol === 'USDT' ? 'USDT bridge' : 'USDC bridge',
+    activityLabel: record.metadata.gatewayFunding==='true'&&source==='base'&&destination==='arc'?'Cash top-up':record.metadata.purpose==='cash'&&destination==='base'?'Cash funding':record.action === 'wallet.usdt-bridge' || record.metadata.assetSymbol === 'USDT' ? 'USDT bridge' : 'USDC bridge',
     assetSymbol: record.action === 'wallet.usdt-bridge' || record.metadata.assetSymbol === 'USDT' ? 'USDT' : 'USDC',
     destinationTxHash: record.metadata.destinationTxHash,
     ...(record.metadata.paymentState==='refunded'?{refundAsset:(record.metadata.refundAsset||record.metadata.assetSymbol||(record.action==='wallet.usdt-bridge'?'USDT':'USDC'))==='USDT'?'USDT' as const:'USDC' as const,refundAmount:record.metadata.refundAmount,refundNetwork:record.metadata.refundNetwork,refundTxHash:record.metadata.refundTxHash||record.metadata.destinationTxHash}:{}),
@@ -157,7 +213,7 @@ function closedBankPayoutActivityRow(intent: PaymentExecutionIntent): PocketActi
     contextLabel: `${bank}${last4}`,
     settlementType: 'instant_fiat',
     amountNgn: intent.metadata.amountNgn,
-    fiatCurrency: intent.metadata.fiatCurrency === 'UGX' ? 'UGX' : intent.metadata.fiatCurrency === 'KES' ? 'KES' : 'NGN',
+    fiatCurrency: intent.metadata.fiatCurrency === 'TZS' ? 'TZS' : intent.metadata.fiatCurrency === 'UGX' ? 'UGX' : intent.metadata.fiatCurrency === 'KES' ? 'KES' : 'NGN',
     paycrestStatus: reverted ? 'reversed' : 'pending',
     activityLabel: reverted ? 'Reversed payment' : 'Payment pending',
     direction: 'out',
@@ -172,8 +228,10 @@ function closedBankPayoutActivityRow(intent: PaymentExecutionIntent): PocketActi
   }
 }
 
-function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabled: boolean; treasuryAddress: string }): PocketActivityRow | undefined {
+export function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabled: boolean; treasuryAddress: string }): PocketActivityRow | undefined {
   if (!intent.txHash && !intent.submittedTxHash) return undefined
+  // The quoted debit already includes the platform fee. Gateway reports its fee separately.
+  const addCashFee = (value: string) => formatUnits(parseUnits(value, 6) + parseUnits(intent.cashFeeUsdc || '0', 6), 6)
   const sandboxTest = intent.providerEnvironment === 'sandbox'
   const refundEligible = refundPolicy.enabled
     && Boolean(refundPolicy.treasuryAddress)
@@ -209,11 +267,13 @@ function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabled: boo
     chain: intent.network,
     payer: 'Circle Pocket',
     memo: intent.serviceName,
-    amount: intent.paymentAmountUsdc || intent.amountUsdc,
-    ...(intent.platformFeeUsdc ? { feeAmount: intent.platformFeeUsdc } : {}),
-    ...(intent.asset === 'USDT' ? {assetSymbol: 'USDT'} : {}),
+    amount: intent.serviceCash ? addCashFee(intent.amountUsdc) : intent.paymentAmountUsdc || intent.amountUsdc,
+    ...(intent.serviceCash ? { assetSymbol: 'USD', feeAmount: addCashFee(intent.platformFeeUsdc || '0') }
+      : { ...(intent.platformFeeUsdc ? { feeAmount: intent.platformFeeUsdc } : {}),
+          ...(intent.asset === 'USDT' ? { assetSymbol: 'USDT' } : {}) }),
     ts: intent.updatedAt,
     source: 'bills',
+    statusUpdatedAt: intent.statusUpdatedAt || intent.refundConfirmedAt || intent.providerAttemptedAt || intent.createdAt,
     merchantId: intent.id,
     contextLabel: `${intent.serviceName} · ${intent.phone.slice(0, 4)}***${intent.phone.slice(-4)}`,
     settlementType: 'bill_payment',
@@ -234,6 +294,8 @@ function billActivityRow(intent: PocketBillsIntent, refundPolicy: { enabled: boo
       ? { billToken: intent.purchasedCode }
       : {}),
     ...(refundAction ? { refundAction } : {}),
+    ...(intent.serviceCash && ['refund_eligible','refund_submitted','refunding','refunded'].includes(intent.state)
+      ? { refundAmount: intent.amountUsdc } : {}),
     ...(intent.refundTxHash ? { refundTxHash: intent.refundTxHash } : {}),
   }
 }
@@ -275,10 +337,11 @@ function sanitizedActivityRow(value: unknown): PocketActivityRow {
     ...(value.paymentMethod !== undefined ? { paymentMethod: value.paymentMethod } : {}),
     ...(value.contextLabel !== undefined ? { contextLabel: value.contextLabel } : {}),
     ...(value.settlementType !== undefined ? { settlementType: value.settlementType } : {}),
-    ...(value.fiatCurrency === 'UGX' || value.fiatCurrency === 'NGN' || value.fiatCurrency === 'KES' ? { fiatCurrency: value.fiatCurrency } : {}),
+    ...(value.fiatCurrency === 'UGX' || value.fiatCurrency === 'NGN' || value.fiatCurrency === 'KES' || value.fiatCurrency === 'TZS' ? { fiatCurrency: value.fiatCurrency } : {}),
     ...(value.amountNgn !== undefined ? { amountNgn: value.amountNgn } : {}),
     ...(value.paycrestStatus !== undefined ? { paycrestStatus: value.paycrestStatus } : {}),
     ...(value.handoffVerified !== undefined ? { handoffVerified:value.handoffVerified } : {}),
+    ...(value.source==='bank-withdraw'&&value.payer==='Pocket Cash'&&value.bankCashDebit&&value.bankCashFee?{bankCashDebit:value.bankCashDebit,bankCashFee:value.bankCashFee}:{}),
     ...(value.bankSettlementStatus !== undefined ? { bankSettlementStatus:value.bankSettlementStatus } : {}),
     ...(value.activityLabel !== undefined ? { activityLabel: value.activityLabel } : {}),
     ...(value.direction !== undefined ? { direction: value.direction } : {}),
@@ -401,9 +464,17 @@ export function createPocketActivityHandler(dependencies: PocketActivityHandlerD
   }
 }
 
+// A Gateway mint funds the bank order. Its value excludes the source-side fee.
+async function pocketBankHistory(owner:string) {
+  const history=await listNgPosHistoryForOwner(owner,{repair:false})
+  if(!history.payments.some(row=>'source' in row && row.source==='bank-withdraw'))return history
+  const intents=await paymentExecutionRepository.listOwned(owner,['bank_payout']).catch(()=>[])
+  return {...history,payments:withBankFundingSource(owner,history.payments,intents)}
+}
+
 const activityDependencies: PocketActivityHandlerDependencies = {
   verifyUser: verifiedPrivyUser,
-  readHistory: owner => listNgPosHistoryForOwner(owner, { repair: false }),
+  readHistory: pocketBankHistory,
   readCollections: ownerId => pocketPaylinkRepository.listOwned(ownerId),
   readCollectionPayments: listRegisteredPaymentsForEventIds,
   readWalletHistory: (ownerId, options) => readPocketWalletChainActivity(ownerId, {
@@ -459,7 +530,7 @@ const sourceGroups: Record<string, Partial<PocketActivityHandlerDependencies>> =
 export async function transformPocketActivitySnapshot(owner:string, snapshot:import('../../src/pocket/lib/pocketSchemas.js').PocketActivityReadData) {
     // Read persisted bank context before publishing wallet logs. This does not
     // poll Paycrest or wait for bank settlement; the workers own that work.
-    const [hashes, history, bankRoutes, assetActions, marketplaceRows] = await Promise.all([readXPayConversionHashes(owner), listNgPosHistoryForOwner(owner, { repair: false }), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner)])
+    const [hashes, history, bankRoutes, assetActions, marketplaceRows, sendRows, cashRows, giftRows, markets] = await Promise.all([readXPayConversionHashes(owner), pocketBankHistory(owner), listCirclePocketActions(owner, 500, 'bank-withdraw.route'), listCirclePocketActions(owner, 500),readPocketMarketplaceActivity(owner),cashSendHistory(owner).then(rows=>markCashWithdrawals(owner,rows)).catch(error=>{if(error?.code!=='42P01')console.warn('[pocket-activity] cash send history unavailable');return []}),process.env.POCKET_GATEWAY_ARC_DEPOSIT==='true'?import('./gateway-base-deposits.js').then(m=>m.baseDeposits.cashHistory(owner)).catch(()=>[]):[],process.env.POCKET_ARC_GIFTS_DISABLED==='true'||!process.env.POCKET_ARC_GIFT_AUTHORITY_KEY?[]:arcGiftActivity(owner,queryDurablePostgres,'0x9430879Ea41304a26289E85F4cefcCcaCa85c2b0').catch(()=>{console.warn('[pocket-activity] Arc gifts unavailable');return []}),readMarketEvents(owner).catch(()=>undefined)])
     const bankRows = history.payments.map(sanitizedActivityRow)
     const assetRows = assetActions.flatMap(record => { const row = bridgeActivityRow(record); return row ? [row] : [] })
     const closedRecords=assetActions.filter(record=>['cancelled','not_submitted'].includes(record.status)&&!record.metadata?.txHash)
@@ -475,12 +546,16 @@ export async function transformPocketActivitySnapshot(owner:string, snapshot:imp
       const parent = route?.metadata?.intentId && bankRows.find(item => item.source === 'bank-withdraw' && item.providerReference === route.metadata!.intentId)
       return parent ? {...row,fundingParent:'bank-withdraw:'+route!.metadata!.intentId,fundingPayment:parent} : row
     })
-    const payments = collapsePocketAssetMoves(groupPocketPaymentFunding(mergePocketActivityRows(linkedRows, [...bankRows,...marketplaceRows])))
+    const key=(row:PocketActivityRow)=>row.chain+':'+(row.chain==='solana'?row.txHash:row.txHash?.toLowerCase())
+    const creditedHashes=new Set([...cashRows,...sendRows].filter(row=>row.txHash).map(key))
+    const ngnRows=process.env.POCKET_NAIRA_FUNDING==='true'&&(await import('./naira-access.js')).nairaOwner(owner)?await import('./naira-orders.js').then(m=>m.nairaHistory(owner)).catch(()=>[]):[]
+    const payments:PocketActivityRow[] = [...ngnRows,...sendRows,...cashRows,...collapsePocketAssetMoves(groupPocketPaymentFunding(mergePocketActivityRows(linkedRows, [...bankRows,...marketplaceRows]))).filter(row=>!creditedHashes.has(key(row)))].sort((a,b)=>b.ts-a.ts)
     for (const row of payments) for (const funding of row.paymentFunding || []) {
       hashes.add(funding.txHash.toLowerCase())
       if (funding.destinationTxHash) hashes.add(funding.destinationTxHash.toLowerCase())
     }
-    return { ...snapshot, dismissedSwapApprovalIds:[...new Set([...(snapshot.dismissedSwapApprovalIds||[]),...closedApprovals,...closedNativeEvents])], groupedTransactionHashes: [...hashes], payments: payments.filter(row => !row.txHash || !hashes.has(row.txHash.toLowerCase())) }
+    const visible=mergeArcGiftActivity(payments.filter(row => !row.txHash || !hashes.has(row.txHash.toLowerCase())),giftRows)
+    return { ...snapshot, dismissedSwapApprovalIds:[...new Set([...(snapshot.dismissedSwapApprovalIds||[]),...closedApprovals,...closedNativeEvents])], groupedTransactionHashes: [...hashes], payments: markets?mergeMarketEvents(visible,markets):visible }
   }
 
 export default createDurablePocketActivityHandler({

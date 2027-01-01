@@ -8,14 +8,14 @@ import type {MarketplaceBook} from './accounting.js'
 
 /** Accounting only: consumes existing server-bound checkouts. Never creates a
  * checkout, authorizes a release, signs, or starts an execution worker. */
-export function createMarketplaceCollectionObserver(d:{read:()=>Promise<MarketplaceStore|undefined>;sync:(book:MarketplaceBook)=>Promise<unknown>}){
+export function createMarketplaceCollectionObserver(d:{include?:(b:MarketplaceBook)=>boolean;read:()=>Promise<MarketplaceStore|undefined>;sync:(book:MarketplaceBook)=>Promise<unknown>}){
  let running=false,cursor=0
  return {async drain(limit=5){
   if(running)return {skipped:true,checked:0,failed:0}
   if(!Number.isInteger(limit)||limit<1||limit>50)throw Error('Invalid collection observer batch size.')
   running=true
   try{
-   const books=(await d.read())?.books.filter(b=>b.collectionCheckout&&!b.fundingEvidence)??[]
+   const books=(await d.read())?.books.filter(b=>b.collectionCheckout&&(!b.fundingEvidence||d.include?.(b)))??[]
    if(!books.length){cursor=0;return {skipped:false,checked:0,failed:0}}
    const start=cursor%books.length,batch=Array.from({length:Math.min(limit,books.length)},(_,i)=>books[(start+i)%books.length]);cursor=(start+batch.length)%books.length
    let failed=0
@@ -34,8 +34,13 @@ export function startMarketplaceCollectionObserver(env:NodeJS.ProcessEnv=process
  // The verifier checks chain ID 8453. Hash-only block reads need no OP-specific
  // expanded transaction formatter.
  const chain=createPublicClient({transport:http(env.PRIVATE_RPC_URL||base.rpcUrls.default.http[0],{timeout:10000,retryCount:0})})
- observer=createMarketplaceCollectionObserver({read:()=>readDurableJson<MarketplaceStore>('hashpaylink:marketplace-accounting-foundation:v1'),sync:async book=>{
+ const cash=env.XPAY_GATEWAY_DELIVERY_ENABLED==='true'
+ observer=createMarketplaceCollectionObserver({include:book=>cash&&/^xp_[a-f0-9]{64}$/.test(book.plan.paymentId)&&book.balances.some(b=>BigInt(b.pending)>0n),read:()=>readDurableJson<MarketplaceStore>('hashpaylink:marketplace-accounting-foundation:v1'),sync:async book=>{
   const checkout=await readVerifiedHostedCheckoutRecord(book.collectionCheckout!.checkoutId,{allowExpiredForReconciliation:true})
+  if(cash&&checkout?.marketplaceCashOnly&&/^xp_[a-f0-9]{64}$/.test(book.plan.paymentId)){
+   const result=await (await import('../pocket/xpay-payment.js')).reconcileXPay(checkout.id)
+   if(result!=='unrelated')return
+  }
   if(!checkout?.payment)return
   const runtime=createMarketplaceCollectionRuntime({env:{...env,MARKETPLACE_PROJECT_IDS:book.plan.projectId,MARKETPLACE_COLLECTIONS_ENABLED:'true'},chain})
   await runtime.syncCollection(book.plan.projectId,book.plan.paymentId)

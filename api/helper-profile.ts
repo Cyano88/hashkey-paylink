@@ -1,3 +1,4 @@
+import { monitorPostgres } from './postgres-connection.js'
 import type { Request, Response } from 'express'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -22,6 +23,7 @@ const pool = DATABASE_URL
         : { rejectUnauthorized: false },
     })
   : null
+monitorPostgres(pool, 'helper-profile')
 
 const STORE_PATH = process.env.HELPER_PROFILE_STORE
   ?? (process.env.DATA_PATH ? `${process.env.DATA_PATH}/helper-profiles.json` : './data/helper-profiles.json')
@@ -247,7 +249,7 @@ async function ensurePgSchema() {
       add column if not exists paylink jsonb;
     create index if not exists helper_thread_messages_profile_created_idx
       on helper_thread_messages(profile_id, created_at desc);
-  `).then(() => undefined)
+  `).then(() => undefined).catch(error => { pgSchemaReady = null; throw error })
   await pgSchemaReady
 }
 

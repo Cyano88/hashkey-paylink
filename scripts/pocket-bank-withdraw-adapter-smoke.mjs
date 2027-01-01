@@ -63,18 +63,21 @@ let persistedOrder = processingOrder
 let refreshedOrder = processingOrder
 let historyReads = 0
 let handlerNow = 2
+let authCalls=0
+const reviewUsers=[]
 let allowanceBlocked=false;const allowances=[]
 const handler = createPocketBankWithdrawHandler({
   executions,
   reserveAllowance: async (owner,input) => {if(allowanceBlocked)throw Object.assign(Error('Daily allowance reached.'),{status:403,code:'KYC_ADVANCED_REQUIRED',remainingNgn:0,dailyLimitNgn:50000});allowances.push({owner,input})},
   now: () => handlerNow,
-  verifyUser: async () => ({ userId: 'privy-user-1', email: 'ada@example.com' }),
-  authorizeBankAccount: async () => ({ verification: { account_name: 'ADA LOVELACE' } }),
+  verifyUser: async () => {authCalls++;return {userId:'privy-user-1',email:'ada@example.com'}},
+  authorizeBankAccount: async (_req,_body,_deps,identity) => {reviewUsers.push(identity?.userId);return { verification: { account_name: 'ADA LOVELACE' } }},
   readBridgeStatus: async () => {
     if (bridgeState === 'unavailable') throw new Error('Circle bridge status is temporarily unavailable.')
     return { status: bridgeState, destinationTxHash: bridgeState === 'confirmed' ? `0x${'4'.repeat(64)}` : undefined }
   },
-  createBankReceive: async req => {
+  createBankReceive: async (req,_body,review) => {
+    reviewUsers.push(review?.identity.userId)
     calls.push({ kind: 'create', body: req.body, headers: req.headers })
     return { ok: true, link: { intent_id: processingOrder.intent_id, merchant_id: processingOrder.merchant_id } }
   },
@@ -89,7 +92,8 @@ const handler = createPocketBankWithdrawHandler({
     routeAction = { id: 'route-1', ownerId: input.ownerId, idempotencyKey: input.idempotencyKey, action: input.action, status: input.status, resourceId: input.resourceId, metadata: input.metadata, createdAt: 1, updatedAt: 2 }
     return routeAction
   },
-  invokeLegacy: async (_req, body) => {
+  invokeLegacy: async (_req, body, review) => {
+    if(review)reviewUsers.push(review.identity.userId)
     calls.push({ kind: 'legacy', body })
     if (body.action === 'offrampStatus') return { status: 200, body: { ok: true, order: body.refresh ? refreshedOrder : persistedOrder } }
     if (body.action === 'markOfframpPaid') { persistedOrder = { ...processingOrder, status: 'deposited', tx_hash: body.tx_hash }; return { status: 200, body: { ok: true, order: persistedOrder } } }
@@ -110,8 +114,10 @@ const prepareBody = {
   wallet_address: '0x2222222222222222222222222222222222222222',
 }
 const idempotencyKey = 'pocket:bank-withdraw:test-request-0001'
-const prepared = await request(handler, prepareBody, { authorization: 'Bearer privy-token', 'idempotency-key': idempotencyKey })
+const prepared = await request(handler, {...prepareBody,identity:{userId:'spoofed'}}, { authorization: 'Bearer privy-token', 'idempotency-key': idempotencyKey })
 assert.equal(prepared.statusCode, 200)
+assert.equal(authCalls,1)
+assert.deepEqual(reviewUsers,Array(3).fill('privy-user-1'))
 assert.equal(prepared.body.data.state, 'processing')
 assert.equal(prepared.body.data.amountUsdc, '1')
 assert.equal(prepared.body.data.executionId, 'pex_bank_withdraw_test')
@@ -134,14 +140,29 @@ assert.equal(calls.filter(call => call.kind === 'create').length, 1)
 const unavailableHandler = createPocketBankWithdrawHandler({
   executions,
   verifyUser: async () => ({ userId: 'privy-user-1', email: 'ada@example.com' }),
-  authorizeBankAccount: async () => undefined,
+  authorizeBankAccount: async () => ({verification:{bank_code:'001',account_name:'ADA LOVELACE'}}),
   createBankReceive: async () => {
     throw Object.assign(new Error('no provider available for USDC to NGN conversion with amount 1 on base'), { status: 503 })
   },
 })
+const changedRecipient = await request(unavailableHandler, {...prepareBody,account_name:'OLD NAME'}, {authorization:'Bearer privy-token','idempotency-key':'pocket:bank-withdraw:changed-recipient'})
+assert.equal(changedRecipient.statusCode,409)
+assert.equal(changedRecipient.body.code,'recipient-changed')
 const unavailablePayout = await request(unavailableHandler, prepareBody, { authorization: 'Bearer privy-token', 'idempotency-key': 'pocket:bank-withdraw:test-request-0002' })
 assert.equal(unavailablePayout.statusCode, 503)
 assert.equal(unavailablePayout.body.error, 'This Naira amount is unavailable right now. Try another amount.')
+
+const disconnected = createPocketBankWithdrawHandler({
+  executions,
+  verifyUser: async () => ({ userId: 'privy-user-1', email: 'ada@example.com' }),
+  authorizeBankAccount: async () => ({verification:{bank_code:'001',account_name:'ADA LOVELACE'}}),
+  createBankReceive: async () => { throw new Error('Connection terminated unexpectedly') },
+})
+const interrupted = await request(disconnected, prepareBody, { authorization: 'Bearer privy-token', 'idempotency-key': 'pocket:bank-withdraw:test-request-0003' })
+assert.equal(interrupted.statusCode, 503)
+assert.equal(interrupted.body.code, 'BANK_SERVICE_INTERRUPTED')
+assert.match(interrupted.body.error, /Continue again/)
+assert.doesNotMatch(interrupted.body.error, /terminated|postgres/i)
 
 const authorized = await request(handler, {
   action: 'authorize',

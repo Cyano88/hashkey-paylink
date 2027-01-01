@@ -1,9 +1,9 @@
 import { formatUnits } from 'viem'
-import { paymentFeeBreakdown } from '../src/lib/platformFees.js'
+import { paymentFeeBreakdown,type CheckoutRouting } from '../src/lib/platformFees.js'
 
 /** Return the exact authenticated quote breakdown; never guess a gas charge. */
-export function paymentBalanceError(available: bigint, amount: bigint, networkFee: bigint, mode: 'gross' | 'net', exempt = false, asset: 'USDC' | 'USDT' = 'USDC') {
-  const fees = paymentFeeBreakdown(amount, networkFee, mode, exempt)
+export function paymentBalanceError(available: bigint, amount: bigint, networkFee: bigint, mode: 'gross' | 'net', exempt = false, asset: 'USDC' | 'USDT' = 'USDC', routing:CheckoutRouting={}) {
+  const fees = paymentFeeBreakdown(amount, networkFee, mode, exempt,routing)
   if (available >= fees.total) return null
   const shortfall = formatUnits(((fees.total - available + 9_999n) / 10_000n) * 10_000n, 6)
   return {

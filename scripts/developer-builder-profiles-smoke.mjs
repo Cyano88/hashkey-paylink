@@ -9,7 +9,9 @@ const recorder=()=>({statusCode:200,setHeader(){},status(n){this.statusCode=n;re
 async function call(body,query={}){const r=recorder();await handler({method:body?'POST':'GET',body,query,headers:{}},r);return r}
 let response=await call();assert.deepEqual(response.body.builderProfiles,[{id:'personal',name:'Personal',type:'individual'}])
 const app=(name,extra={})=>call({action:'create',name,checkoutMode:'human',capabilities:['hosted_checkout'],...extra})
-assert.equal((await app('Country required',{accountType:'individual',builderProfileId:'personal'})).statusCode,409)
+const early=await app('Before verification',{accountType:'individual',builderProfileId:'personal'})
+assert.equal(early.statusCode,201)
+assert.equal(early.body.project.profileCountry,undefined)
 assert.equal((await call({action:'set-builder-country',profileId:'personal',country:'ZZ'})).statusCode,400)
 assert.equal((await call({action:'set-builder-country',profileId:'personal',country:'NG',fullName:'Example Builder'})).statusCode,200)
 const personal=(await app('Personal app',{accountType:'individual',builderProfileId:'personal'})).body.project
@@ -23,7 +25,7 @@ assert.equal(businessApp.builderProfileId,business.id)
 assert.equal(businessApp.businessVerification.status,'not_started')
 assert.equal((await app('Mismatched type',{accountType:'individual',builderProfileId:business.id})).statusCode,400)
 response=await call(undefined,{profileId:business.id});assert.deepEqual(response.body.projects.map(p=>p.id),[businessApp.id])
-response=await call(undefined,{profileId:'personal'});assert.deepEqual(response.body.projects.map(p=>p.id),[personal.id])
+response=await call(undefined,{profileId:'personal'});assert.deepEqual(response.body.projects.map(p=>p.id),[early.body.project.id,personal.id])
 assert.equal((await call({action:'revoke-key',projectId:businessApp.id,builderProfileId:'personal',keyId:'fake'})).statusCode,409)
 assert.equal((await call({action:'create-builder-profile',name:'x'})).statusCode,400)
 owner='owner-b'
@@ -33,7 +35,7 @@ assert.deepEqual((await call()).body.builderProfiles.map(p=>p.id),['personal'])
 owner='owner-a'
 response=await call();const unset=response.body.builderProfiles.find(p=>p.id===legacy.builderProfileId)
 assert.equal(unset.name,'Business profile not set');assert.equal(unset.needsSetup,true);assert.equal(unset.legacyAppName,'Existing company')
-assert.equal((await app('Blocked until named',{builderProfileId:legacy.builderProfileId})).statusCode,409)
+assert.equal((await app('Additional workspace app',{builderProfileId:legacy.builderProfileId})).statusCode,201)
 owner='owner-b';assert.equal((await call({action:'setup-builder-profile',profileId:legacy.builderProfileId,name:'Stolen'})).statusCode,404);owner='owner-a'
 assert.equal((await call({action:'setup-builder-profile',profileId:legacy.builderProfileId,name:'x'})).statusCode,400)
 const before=structuredClone(stores.get('hashpaylink:developer-projects:v1'))

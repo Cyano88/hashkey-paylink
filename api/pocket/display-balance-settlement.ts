@@ -7,7 +7,7 @@ const same=(chain:string,a:unknown,b:string)=>typeof a==='string'&&(chain==='sol
 /** A successful HTTP response is not fresh balance evidence when its token
  * snapshot predates a proven receipt. Only that wallet/asset falls back to RPC.
  * Share the journal read across all Home and selector balance consumers. */
-export function createDisplaySettlementReader(read=()=>readDurableJson<CrossBridgeJournal>((process.env.CIRCLE_POCKET_ACTION_STORE_KEY??'hashpaylink:circle-pocket-actions').trim()),now=Date.now){
+export function createDisplaySettlementReader(read=async()=>({crossBridge:await readDurableJson<CrossBridgeJournal['crossBridge']>((process.env.CIRCLE_POCKET_ACTION_STORE_KEY??'hashpaylink:circle-pocket-actions').trim(),['crossBridge'])}) as CrossBridgeJournal,now=Date.now){
  let snapshot:CrossBridgeJournal|undefined,at=-Infinity,pending:Promise<void>|undefined
  return async(link:CircleLinkRecord,asset:Asset)=>{
   if(now()-at>=15000){

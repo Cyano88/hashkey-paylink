@@ -1,3 +1,4 @@
+import {isMarketSigner} from './polymarket-signer.js'
 import {isEvmReplacementCandidate} from '../../src/lib/circleEvmReplacement.js'
 import {POCKET_CANONICAL_EVM_REF_ID,type CircleEvmWalletRecord} from '../../src/lib/circleEvmWalletTopology.js'
 import {additionalBlockchain,type AdditionalNetwork} from './wallet-additional-alignment.js'
@@ -10,7 +11,7 @@ const sameBatch = (left:CircleEvmWalletRecord,right:CircleEvmWalletRecord) => le
 export function developerAdditionalWallet(inventory:CircleEvmWalletRecord[],network:AdditionalNetwork,anchor?:CircleEvmWalletRecord){
  const fail=():never=>{throw Object.assign(Error('Your '+(network==='ethereum'?'Ethereum':'Polygon')+' wallet history needs review. Contact support; your existing wallets are unchanged.'),{status:409})}
  if(inventory.length>=50||new Set(inventory.map(w=>w.id)).size!==inventory.length)fail()
- const original=inventory.filter(w=>w.blockchain===additionalBlockchain[network]&&!isEvmReplacementCandidate(w))
+ const original=inventory.filter(w=>w.blockchain===additionalBlockchain[network]&&!isMarketSigner(w)&&!isEvmReplacementCandidate(w))
  if(original.length>1){
   // Repeated canonical setup can leave two complete batches. The authenticated,
   // server-linked Base wallet identifies the active batch, never creation order.

@@ -12,7 +12,7 @@ for(const accountType of ['individual','business']){
  const denied=await call({...configuration,projectId:id});assert.equal(denied.statusCode,403);assert.equal(bankCalls,0)
  // A client cannot change legal entity type or forge its approval during setup.
  assert.equal((await call({...configuration,projectId:id,accountType:accountType==='individual'?'business':'individual',personalKycVerified:true,businessVerification:{status:'approved'}})).statusCode,403)
- if(accountType==='individual')kyc=true;else store.projects[id].businessVerification.status='approved'
+ if(accountType==='individual'){kyc=true;store.projects[id].profileCountry='NG'}else store.projects[id].businessVerification.status='approved'
  const ready=await call({...configuration,projectId:id});assert.equal(ready.statusCode,200,ready.body.error);assert.equal(ready.body.project.productionAccess,true)
  const key=await call({action:'create-key',projectId:id,environment:'live'});assert.equal(key.statusCode,201,key.body.error)
  assert.equal(developerPolicyFromStore(store,key.body.apiKey,secret).settlementMode,'ngn')
@@ -21,3 +21,18 @@ for(const accountType of ['individual','business']){
 }
 assert.ok(kycCalls>=4)
 console.log('Production access: individual personal KYC, business KYB, client forgery rejection, account type immutability and pre-provider gate passed.')
+
+const wallet=(await call({action:'create',name:'Wallet only',checkoutMode:'human',accountType:'individual',capabilities:['hosted_checkout']})).body.project
+const request={action:'create-key',projectId:wallet.id,environment:'live'}
+Object.assign(store.projects[wallet.id],{settlementStatus:'ready',website:'https://example.test',allowedOrigins:['https://example.test'],networks:['base'],defaultNetwork:'base',recipients:{base:address}})
+assert.equal((await call(request)).statusCode,409)
+store.projects[wallet.id].profileCountry='NG'
+kyc=false
+assert.equal((await call({...request,personalKycVerified:true})).statusCode,403)
+kyc=true
+const issued=await call(request)
+assert.equal(issued.statusCode,201,issued.body.error)
+assert.ok(developerPolicyFromStore(store,issued.body.apiKey,secret))
+kyc=false
+assert.equal((await call(request)).statusCode,403)
+console.log('PASS new wallet-only app checks residence and current owner verification at live key issuance.')

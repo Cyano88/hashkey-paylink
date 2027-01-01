@@ -1,9 +1,8 @@
 import {MARKETPLACE_PAYMENTS} from './marketplacePayments.js'
 export type ProductCapability = 'marketplace_payments' | 'hosted_checkout' | 'arc_agreements' | 'xstocks_agreements' | 'swap_arc' | 'swap_xlayer' | 'polymarket_funding'
 export const PRODUCT_GROUPS = [
-  { id: 'checkout', title: 'Checkout', description: 'Accept payments, with optional funding for supported external accounts.', options: [
+  { id: 'checkout', title: 'Checkout', description: 'Accept payments for your business.', options: [
     { capability: 'hosted_checkout', title: 'Hosted checkout', detail: 'Choose settlement networks below. Agent checkout supports Base and Arc.' },
-    { capability: 'polymarket_funding', title: 'Polymarket funding', detail: 'USDC on Base and Arbitrum. Separate funding verification and minimum amounts apply. Stocks are not supported.' },
   ] },
   { id: 'agreements', title: 'Agreements', description: 'Choose the assets and network for protected payments.', options: [
     { capability: 'arc_agreements', title: 'Arc', detail: 'USDC. Mainnet funding requires separate activation.' },
@@ -38,13 +37,12 @@ export function effectiveProductCapabilities(project: {
 // Public onboarding catalog. Legacy capability definitions above remain for existing integrations.
 export const CHECKOUT_PRODUCTS = [{
   id: 'checkout', title: 'What would you like to do?', description: 'Choose the available payment flows for your app.', options: [
-    { capability: 'hosted_checkout', title: 'Accept payments', detail: 'Let customers pay on a checkout page hosted by Hash PayLink.' },
-    { capability: MARKETPLACE_PAYMENTS.capability, title: MARKETPLACE_PAYMENTS.title, detail: 'Register your marketplace app, then request whitelist review from Products. Payment access requires separate approval and activation.' },
-    { capability: 'polymarket_funding', title: 'Fund Polymarket accounts', detail: 'Let customers add USDC to their Polymarket account using Base or Arbitrum.' },
+    { capability: 'hosted_checkout', title: 'Merchant', detail: 'Let customers pay on a checkout page hosted by Hash PayLink.' },
+    { capability: MARKETPLACE_PAYMENTS.capability, title: 'Marketplace', detail: 'Collect payments for sellers and track your commission. Approval is required before accepting payments.' },
   ],
 }] as const
 export function isOpenCheckoutProduct(capability: string) {
-  return capability === 'hosted_checkout' || capability === 'polymarket_funding'
+  return capability === 'hosted_checkout'
 }
 
 // Registration records product intent; it does not grant payment execution access.

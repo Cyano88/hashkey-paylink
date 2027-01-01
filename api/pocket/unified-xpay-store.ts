@@ -1,7 +1,7 @@
 ﻿import {readDurableJson} from '../render-durable-store.js'
 import type {XPayCheckout} from '../../src/pocket/lib/pocketUnifiedXPay.js'
 export const UNIFIED_XPAY_KEY='pocket:unified-xpay:v1'
-export type UnifiedXPayRecord=Omit<XPayCheckout,'destinations'>&{owner:string;destinationIds:string[];revisions:string[];key:string;version?:number;setupKeys?:Array<{key:string;kind:string}>;pastDestinations?:Array<{id:string;revision:string}>;legacyDestinationIds?:string[]}
+export type UnifiedXPayRecord=Omit<XPayCheckout,'destinations'>&{cashAccount?:{projectId:string;sellerId:string;beneficiaryId:string;commissionBps:number;settlement:string;commissionBeneficiaryId?:string};owner:string;destinationIds:string[];revisions:string[];key:string;version?:number;setupKeys?:Array<{key:string;kind:string}>;pastDestinations?:Array<{id:string;revision:string}>;legacyDestinationIds?:string[]}
 export type UnifiedXPayStore={checkouts:UnifiedXPayRecord[]}
 export const readUnifiedXPayStore=async()=>await readDurableJson<UnifiedXPayStore>(UNIFIED_XPAY_KEY)||{checkouts:[]}
 export async function assertUnifiedXPayPaymentRoute(id:unknown,destinationId:string,revision:string,network:string,asset:string){

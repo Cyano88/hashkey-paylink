@@ -30,9 +30,12 @@ try{const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.p
 
  }
  await page.goto(base+'/docs');await page.getByRole('link',{name:'Integrate hosted checkout'}).click();await page.getByRole('heading',{name:'Accept your first payment'}).waitFor()
- const routes=['/docs','/docs/getting-started','/docs/api','/docs/funding','/docs/pocket','/docs/pocket/pay','/docs/pocket/transfers','/docs/pocket/exchange','/docs/pocket/stocks','/docs/pocket/earn','/docs/pocket/esim','/docs/pocket/local-payments','/docs/pocket/gifts','/docs/pocket/collect','/docs/pocket/account','/docs/environment','/docs/security','/docs/compliance','/docs/terms','/docs/privacy','/docs/account-deletion'];
+ const routes=['/docs','/docs/getting-started','/docs/api','/docs/funding','/docs/pocket','/docs/pocket/pay','/docs/pocket/transfers','/docs/pocket/exchange','/docs/pocket/stocks','/docs/pocket/earn','/docs/pocket/esim','/docs/pocket/local-payments','/docs/pocket/gifts','/docs/pocket/collect','/docs/pocket/account','/docs/environment','/docs/security','/docs/compliance','/docs/terms','/docs/business-agreement','/docs/privacy','/docs/account-deletion'];
  for(const width of [390,1280]){
   await page.setViewportSize({width,height:900});
+  await page.goto(base+'/docs/business-agreement')
+  await page.getByRole('heading',{name:'Hash PayLink Business Agreement',exact:true}).waitFor({timeout:6000})
+  assert.equal(await page.locator('main').getByText('10. Acceptance and updates',{exact:true}).count(),1)
   for(const path of routes){await page.goto(base+path);await page.locator('main h1').waitFor();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),path+' overflows');assert.equal(await page.locator('aside nav > div').count(),3);}
   await page.goto(base+'/docs');await page.screenshot({path:'output/playwright/docs-reorganized-'+width+'.png',fullPage:true});
   await page.goto(base+'/docs/pocket');await page.screenshot({path:'output/playwright/pocket-expanded-'+width+'.png',fullPage:true});

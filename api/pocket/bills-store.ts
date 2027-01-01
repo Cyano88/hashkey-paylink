@@ -32,6 +32,9 @@ export type PocketBillsIntentState =
   | 'needs_review'
 
 export type PocketBillsIntent = {
+  cashFeeUsdc?:string
+  statusUpdatedAt?:number
+  serviceCash?: import('./gateway-services.js').ServiceReservation
   asset?: 'USDC' | 'USDT'
   id: string
   international?: InternationalBill
@@ -88,6 +91,7 @@ export type PocketBillsIntent = {
 
 export type PublicPocketBillsIntent = Omit<
   PocketBillsIntent,
+  | 'serviceCash'
   | 'providerEmail'
   | 'ownerId'
   | 'idempotencyKey'
@@ -233,6 +237,7 @@ function assertState(intent: PocketBillsIntent, allowed: PocketBillsIntentState[
 
 function publicIntent(intent: PocketBillsIntent): PublicPocketBillsIntent {
   const {
+    serviceCash: _serviceCash,
     providerEmail: _providerEmail,
     ownerId: _ownerId,
     idempotencyKey: _idempotencyKey,
@@ -246,7 +251,7 @@ function publicIntent(intent: PocketBillsIntent): PublicPocketBillsIntent {
     refundLastCheckedAt: _refundLastCheckedAt,
     ...safe
   } = intent
-  return { ...safe }
+  return { ...safe, ...(_serviceCash?{paidWithCash:true}:{}) }
 }
 
 export function publicPocketBillsIntent(intent: PocketBillsIntent) {
@@ -600,14 +605,19 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
     return mutate(store => {
       const intent = assertOwner(store.intents[intentId], ownerId)
       const timestamp = now()
+      const previous = intent.state
       fn(intent, store, timestamp)
+      // Requerying a receipt must not turn old outcomes into fresh push events.
+      if (previous !== intent.state) intent.statusUpdatedAt = timestamp
       intent.updatedAt = timestamp
       return intent
     })
   }
 
-  async function markAwaitingPayment(ownerId: string, intentId: string) {
+  async function markAwaitingPayment(ownerId: string, intentId: string, cash?: PocketBillsIntent['serviceCash']) {
     return updateOwned(ownerId, intentId, (intent, store, timestamp) => {
+      if (intent.serviceCash || (cash && intent.state !== 'quoted')) throw new PocketBillsStoreError('BILLS_CONFLICT','Payment already started.',409)
+      if (cash) intent.serviceCash = cash
       if (intent.state === 'awaiting_payment') return
       assertState(intent, ['quoted'], 'Payment authorization')
       if (intent.quoteExpiresAt <= timestamp) throw new PocketBillsStoreError('BILLS_QUOTE_EXPIRED', 'Bill quote expired. Request a new quote.', 409)
@@ -630,13 +640,18 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
     if (!EVM_TX_PATTERN.test(txHash)) throw new PocketBillsStoreError('BILLS_INVALID_TX_HASH', 'A valid Base transaction hash is required.')
     return updateOwned(ownerId, intentId, intent => {
       if (intent.txHash) return
+      if (intent.serviceCash) throw new PocketBillsStoreError('BILLS_CONFLICT','Check Pocket Cash payment.',409)
       assertState(intent, ['awaiting_payment'], 'Payment submission')
+      // Repeated-byte fixtures must not reserve the only submission slot in live mode.
+      if (intent.providerEnvironment === 'live' && /^0x([0-9a-f]{2})\1{31}$/.test(txHash)) {
+        throw new PocketBillsStoreError('BILLS_INVALID_TX_HASH', 'A valid Base transaction hash is required.')
+      }
       if (intent.submittedTxHash && intent.submittedTxHash !== txHash) throw new PocketBillsStoreError('BILLS_TX_HASH_MISMATCH', 'This bill already has a submitted payment.', 409)
       intent.submittedTxHash = txHash
     })
   }
 
-  async function recordVerifiedPayment(input: { ownerId: string; intentId: string; txHash: string; paymentAmountUsdc?: string; confirmedAt?: string | number }) {
+  async function recordVerifiedPayment(input: { ownerId: string; intentId: string; txHash: string; paymentAmountUsdc?: string; confirmedAt?: string | number; serviceRevision?:string;cashFeeUsdc?:string }) {
     const txHash = cleanText(input.txHash, 80).toLowerCase()
     if (!EVM_TX_PATTERN.test(txHash)) throw new PocketBillsStoreError('BILLS_INVALID_TX_HASH', 'A valid Base transaction hash is required.')
     const confirmedAt = input.confirmedAt === undefined
@@ -649,13 +664,14 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
     }
     return updateOwned(input.ownerId, input.intentId, (intent, store, timestamp) => {
       if (intent.txHash === txHash && ['payment_confirmed', 'vending', 'pending', 'delivered', 'provider_failed_unverified', 'refund_pending', 'refund_eligible', 'refunding', 'refund_submitted', 'refunded', 'needs_review'].includes(intent.state)) return
+      if (intent.serviceCash?.revision !== input.serviceRevision) throw new PocketBillsStoreError('BILLS_CONFLICT','Payment method changed.',409)
       assertState(intent, ['quoted', 'awaiting_payment'], 'Payment confirmation')
       // Payment authorization must begin before quote expiry. Once authorized,
       // Base may mine the transfer shortly after that deadline, so confirmation
       // receives a separate bounded grace period. This prevents a successful
       // transfer from becoming untracked solely because block production was slow.
       // Direct callers without chain confirmation proof still fail closed.
-      const effectiveConfirmationTime = confirmedAt ?? timestamp
+      const effectiveConfirmationTime = intent.serviceCash?.authorizedAt ?? confirmedAt ?? timestamp
       const confirmationDeadline = intent.quoteExpiresAt + (confirmedAt === null ? 0 : POCKET_BILLS_CONFIRMATION_GRACE_MS)
       if (effectiveConfirmationTime < intent.createdAt || effectiveConfirmationTime > confirmationDeadline) {
         throw new PocketBillsStoreError('BILLS_QUOTE_EXPIRED', 'Bill quote expired before payment confirmation.', 409)
@@ -672,6 +688,7 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
       if (BigInt(decimalToMinor(paymentAmountUsdc, 6)) < BigInt(decimalToMinor(intent.amountUsdc, 6))) {
         throw new PocketBillsStoreError('BILLS_PAYMENT_AMOUNT_MISMATCH', 'Verified USDC amount is below the bill quote.', 409)
       }
+      if(intent.serviceCash&&input.cashFeeUsdc)intent.cashFeeUsdc=input.cashFeeUsdc
       intent.paymentAmountUsdc = paymentAmountUsdc
       intent.state = 'payment_confirmed'
     })
@@ -795,8 +812,17 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
     })
   }
 
+  async function retireUnsentCash(owner:string,id:string,revision:string){
+    return updateOwned(owner,id,intent=>{
+      if(intent.state!=='awaiting_payment'||!intent.serviceCash||intent.serviceCash.revision!==revision||intent.txHash)return
+      intent.state='failed'
+      intent.failureReason='Payment was not submitted.'
+    })
+  }
+
   async function failBeforePayment(ownerId: string, intentId: string, reason: string) {
     return updateOwned(ownerId, intentId, intent => {
+      if (intent.serviceCash) throw new PocketBillsStoreError('BILLS_CONFLICT','Check Pocket Cash payment.',409)
       assertState(intent, ['quoted', 'awaiting_payment'], 'Bill cancellation')
       intent.failureReason = cleanText(reason, 240) || 'Bill payment was cancelled.'
       intent.state = 'failed'
@@ -942,6 +968,7 @@ export function createPocketBillsStore(options: BillsStoreOptions) {
     readLimitUsage,
     getIntentById,
     markAwaitingPayment,
+    retireUnsentCash,
     recordSubmittedPayment,
     recordVerifiedPayment,
     backfillVerifiedPaymentAmount,

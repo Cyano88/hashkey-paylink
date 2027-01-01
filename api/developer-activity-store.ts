@@ -45,7 +45,7 @@ export async function mutateWithDeveloperActivity<T>(source:JournalSource,key:st
   })
 }
 
-export type ActivityQuery = {projectId:string;environment:'live'|'test';cursor?:string;limit?:number;recordId?:string}
+export type ActivityQuery = {projectId:string;throughSequence?:string;environment:'live'|'test';cursor?:string;limit?:number;recordId?:string}
 export function activityQuery(input:ActivityQuery) {
   if (!/^dev_[a-z0-9]{8,64}$/i.test(input.projectId) || !['live','test'].includes(input.environment)) throw Object.assign(new Error('Invalid activity project or environment.'),{status:400})
   if (input.cursor && (!/^[1-9][0-9]{0,18}$/.test(input.cursor)||BigInt(input.cursor)>9223372036854775807n)) throw Object.assign(new Error('Invalid activity cursor.'),{status:400})
@@ -56,7 +56,10 @@ export function activityQuery(input:ActivityQuery) {
     occurred_at as "occurredAt", recorded_at as "recordedAt", details
     from developer_activity_events where project_id=$1 and environment=$2
     and ($3::bigint is null or sequence<$3::bigint) and ($4::text is null or record_id=$4)
-    order by sequence desc limit $5`,values:[input.projectId,input.environment,input.cursor||null,input.recordId||null,limit+1],limit}
+    ${input.throughSequence&&!input.recordId?`and not exists (select 1 from developer_activity_events old
+      where old.project_id=$1 and old.environment=$2 and old.product=developer_activity_events.product
+      and old.record_id=developer_activity_events.record_id and old.sequence<=$6::bigint)`:''}
+    order by sequence desc limit $5`,values:[input.projectId,input.environment,input.cursor||null,input.recordId||null,limit+1,...(input.throughSequence&&!input.recordId?[input.throughSequence]:[])],limit}
 }
 export async function listDeveloperActivity(input:ActivityQuery) {
   const query=activityQuery(input)

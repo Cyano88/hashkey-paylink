@@ -4,7 +4,7 @@ import { readCirclePaymentFeeQuote, type CirclePaymentFeeQuote } from '../../lib
 import { readSolanaPaymentQuote, sendQuotedSolanaPayment, readSolanaRelayStatus } from '../../lib/solanaPaymentFees'
 import { reconcileCircleSolanaTransfer, sendCircleSolanaTransfer } from '../../lib/circleSolanaEmailWallet'
 import { executePocketEvmTransfer } from '../api/pocketEvmTransferClient'
-import { claimSendAttempt, releaseSendAttempt, readSendAttempts, saveSendAttempt, updateSendAttempt, migrateLegacySends, POCKET_SENDS_UPDATED, sendOwner, type PocketSendAttempt } from '../lib/pocketSendAttempts'
+import { sendFailureHint, claimSendAttempt, releaseSendAttempt, readSendAttempts, saveSendAttempt, updateSendAttempt, migrateLegacySends, POCKET_SENDS_UPDATED, sendOwner, type PocketSendAttempt } from '../lib/pocketSendAttempts'
 import { registerPocketPaymentPreparer } from '../lib/pocketPaymentApproval'
 import type { PocketNetwork } from '../lib/pocketSchemas'
 import type { CirclePocketWallet } from '../models/pocketWallet'
@@ -13,7 +13,6 @@ import { reconcileCircleEvmEmailWithdraw, resumeCircleEvmEmailWithdraw, type Cir
 import { validatePocketWithdrawal } from './pocketWithdrawalValidation'
 
 function sendError(reason: unknown, asset: 'USDC' | 'USDT' = 'USDC') {
-  if (String((reason as {code?: unknown})?.code) === '155509') return 'Sending is temporarily unavailable on this network. Please try another network or contact Pocket support.'
   const message = reason instanceof Error ? reason.message : 'Could not prepare this transfer.'
   return /transfer amount exceeds balance|insufficient.*funds|insufficient usd[ct]/i.test(message)
     ? `Insufficient ${asset} to cover the amount and fees. Try a lower amount.` : message
@@ -65,10 +64,11 @@ export default function usePocketWithdrawalController({
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
   const [status, setStatus] = useState<'idle' | 'pending' | 'submitted' | 'successful'>('idle')
+  const [blockedReference,setBlockedReference]=useState('')
   const [submissionReference, setSubmissionReference] = useState('')
   const [txHash, setTxHash] = useState('')
   const [error, setError] = useState('')
-  useEffect(() => { setFeeQuote(null) }, [asset, network, address, amount, chargeFees])
+  useEffect(() => { setFeeQuote(null);setBlockedReference('') }, [asset, network, address, amount, chargeFees])
   const feePreview = feeQuote ? { platform: formatUnits(BigInt(feeQuote.quote.platformFeeUnits), 6), network: formatUnits(BigInt(feeQuote.quote.networkFeeUnits), 6), total: formatUnits(BigInt(feeQuote.quote.totalUnits), 6) } : null
   const acceptedFeeToken = () => {
     if (!chargeFees) return undefined
@@ -85,7 +85,7 @@ export default function usePocketWithdrawalController({
   preparationScope.current = JSON.stringify([currentScope.current, address, amount, wallet?.address, balance, chargeFees])
   const operationId = useRef('')
   const running = useRef(false)
-  const reset = useCallback(() => { operationId.current=''; setFeeQuote(null);setAmount('');setAddress('');setError('');setNotice('');setTxHash('');setSubmissionReference('');setStatus('idle');setPending(false) }, [])
+  const reset = useCallback(() => { setBlockedReference('');operationId.current=''; setFeeQuote(null);setAmount('');setAddress('');setError('');setNotice('');setTxHash('');setSubmissionReference('');setStatus('idle');setPending(false) }, [])
   useEffect(() => { reset() }, [asset, resetKey, owner, reset])
   useEffect(() => {
     if (!owner || !wallet?.address) return
@@ -138,15 +138,26 @@ export default function usePocketWithdrawalController({
     }
   }, [pending])
 
+  const matchingAttempt=useCallback((source:string,recipient:string)=>{
+    const normalize=(value:string)=>network==='solana'?value:value.toLowerCase()
+    return readSendAttempts(owner).find(r=>!['confirmed','failed'].includes(r.state)&&r.network===network&&(r.asset??'USDC')===asset&&normalize(r.sourceAddress)===normalize(source)&&normalize(r.recipient)===normalize(recipient)&&parseUnits(r.amount,6)===parseUnits(amount,6)&&(r.context===operationContext||(allowLegacyOperation&&r.context==='send')))
+  },[owner,network,asset,amount,operationContext,allowLegacyOperation])
+
   const prepare = useCallback(async (options?: { walletOverride?: CirclePocketWallet }) => {
     const scope = preparationScope.current
     const isCurrent = () => mounted.current && preparationScope.current === scope
     clearExternalError()
     setError('')
     try {
-      validatePocketWithdrawal({ asset, network, address, amount, balance })
+      const {recipient}=validatePocketWithdrawal({ asset, network, address, amount, balance })
       const selectedWallet = options?.walletOverride ?? wallet ?? await ensureWallet(network)
       if (!selectedWallet) throw new Error('Circle wallet setup was cancelled.')
+      if (chargeFees && operationContext==='send') {
+        if(!isCurrent()) throw Error('SEND_PREPARATION_CHANGED')
+        const prior=matchingAttempt(selectedWallet.address,recipient)
+        setBlockedReference(prior ? 'send:'+prior.idempotencyKey : '')
+        if(prior)throw Error('This transfer is already being checked. No new payment was started.')
+      }
       if (network === 'solana') await getSolanaSession(selectedWallet.address)
       else await getEvmSession(network, selectedWallet.address)
       if (chargeFees) {
@@ -165,7 +176,7 @@ export default function usePocketWithdrawalController({
       if (isCurrent()) setError(reason instanceof Error && reason.message === 'FEE_REVIEW_REQUIRED' ? '' : sendError(reason, asset))
       throw reason
     }
-  }, [asset, address, amount, balance, chargeFees, feeQuote, clearExternalError, ensureWallet, getEvmSession, getSolanaSession, network, wallet])
+  }, [asset, address, amount, balance, chargeFees, operationContext, matchingAttempt, feeQuote, clearExternalError, ensureWallet, getEvmSession, getSolanaSession, network, wallet])
 
   useEffect(() => registerPocketPaymentPreparer(prepare), [prepare])
 
@@ -191,23 +202,36 @@ export default function usePocketWithdrawalController({
       migrateLegacySends(owner,{[network]:selectedWallet})
       const normalize=(value:string)=>network==='solana'?value:value.toLowerCase()
       const fingerprint=[asset,network,normalize(selectedWallet.address),normalize(recipient),parseUnits(amount,6).toString()].join(':')
-      const existing=readSendAttempts(owner).find(r=>!['confirmed','failed'].includes(r.state)&&r.network===network&&(r.asset??'USDC')===asset&&normalize(r.sourceAddress)===normalize(selectedWallet.address)&&normalize(r.recipient)===normalize(recipient)&&parseUnits(r.amount,6)===parseUnits(amount,6)&&(r.context===operationContext||(allowLegacyOperation&&r.context==='send')))
-      if(existing&&operationContext==='send'){setStatus('idle');onActivity('Transfer awaiting confirmation');onTracked?.();return false}
+      const existing=matchingAttempt(selectedWallet.address,recipient)
+      if(existing&&operationContext==='send'){
+        setBlockedReference('send:'+existing.idempotencyKey)
+        setError('This transfer is already being checked. No new payment was started.')
+        setStatus('idle')
+        onActivity('Transfer awaiting confirmation')
+        return false
+      }
       recoveredAttempt=Boolean(existing)
       operation=existing??{owner:sendOwner(owner),idempotencyKey:crypto.randomUUID(),fingerprint,asset,context:operationContext,network,sourceAddress:selectedWallet.address,recipient,amount:amount.trim(),state:'preparing',challengeId:'',transactionId:'',txHash:'',createdAt:Date.now(),updatedAt:Date.now()}
       operationId.current=operation.idempotencyKey
       claimed=claimSendAttempt(owner,operation.idempotencyKey)
       if(!claimed){setStatus('submitted');setSubmissionReference(operation.challengeId||operation.idempotencyKey);return false}
       saveSendAttempt(operation)
+      const stopIfLeft=()=>{
+        if(visible())return false
+        if(!recoveredAttempt && operationContext==='send' && !submissionStarted){
+          publish({state:'failed',error:'Transfer cancelled before approval.'})
+        }
+        return true
+      }
       const accessToken=await getAccessToken()
-      if(!visible())return false
+      if(stopIfLeft())return false
       if(!accessToken)throw Error('Sign in again to continue.')
       const onChallenge=(ids:{challengeId:string;transactionId:string})=>{publish({...ids,state:'submitted'});if(visible())setSubmissionReference(ids.challengeId)}
       const onAccepted=(ids:{challengeId:string;transactionId:string})=>publish({...ids,state:'accepted'})
       let result:{state:'confirmed'|'submitted';txHash:string|null}
       if(network==='solana'){
         const session=await getSolanaSession(selectedWallet.address)
-        if(!visible())return false
+        if(stopIfLeft())return false
         if(existing?.challengeId?.startsWith('relay:')) {
           const hash=existing.challengeId.slice('relay:'.length)
           const confirmed=await readSolanaRelayStatus(hash,accessToken,undefined,session.wallet.address)
@@ -215,12 +239,15 @@ export default function usePocketWithdrawalController({
         }
         else if(existing?.challengeId)result=await reconcileCircleSolanaTransfer({accessToken,session,challengeId:existing.challengeId,transactionId:existing.transactionId,timeoutMs:30_000})
         else {
-          const feeQuoteToken=acceptedFeeToken();saveSendAttempt(operation);submissionStarted=true
-          result=chargeFees?await sendQuotedSolanaPayment({asset,session,recipient,amount:amount.trim(),feeQuoteToken:feeQuoteToken!,accessToken,onChallenge}):await sendCircleSolanaTransfer({asset,session,recipient,amount:amount.trim(),idempotencyKey:operation.idempotencyKey,onChallenge,onAccepted})
+          const feeQuoteToken=acceptedFeeToken();saveSendAttempt(operation)
+          // Quoted Solana sends sign locally. The callback persists the relay
+          // signature before the first broadcast. Direct Circle sends differ.
+          submissionStarted=!chargeFees
+          result=chargeFees?await sendQuotedSolanaPayment({asset,session,recipient,amount:amount.trim(),feeQuoteToken:feeQuoteToken!,accessToken,onChallenge:ids=>{onChallenge(ids);submissionStarted=true}}):await sendCircleSolanaTransfer({asset,session,recipient,amount:amount.trim(),idempotencyKey:operation.idempotencyKey,onChallenge,onAccepted})
         }
       }else{
         const session=await getEvmSession(network,selectedWallet.address)
-        if(!visible())return false
+        if(stopIfLeft())return false
         if(existing?.challengeId)result=await resumeCircleEvmEmailWithdraw({session,challengeId:existing.challengeId,transactionId:existing.transactionId,timeoutMs:30_000})
         else{
           const feeQuoteToken=acceptedFeeToken();saveSendAttempt(operation);submissionStarted=true
@@ -244,16 +271,21 @@ export default function usePocketWithdrawalController({
       const rejectedBeforeChallenge=failure?.submissionRejected===true&&!recoveredAttempt&&!operation?.challengeId&&!operation?.transactionId&&!operation?.txHash
       const terminal=rejectedBeforeChallenge||failure?.terminalFailure===true||(!recoveredAttempt&&(failure?.code===4001||/reverted on-chain|user (rejected|cancelled)|user denied/i.test(sendError(reason, asset))))
       const unknown=Boolean(operation&&(recoveredAttempt||submissionStarted||operation.challengeId||operation.state==='accepted'||operation.txHash))&&!terminal
-      if(operation)publish({state:unknown?(operation.challengeId?'submitted':'preparing'):'failed',error:sendError(reason, asset),...(failure?.txHash?{txHash:failure.txHash}:{})})
+      const message=sendError(reason, asset)
+      const directFailure=operation && operationContext==='send' && chargeFees && !unknown && !operation.challengeId && !operation.transactionId && !operation.txHash && !/wallet session needs to be reconnected/i.test(message)
+      const failureText=directFailure ? sendFailureHint(message) : message
+      if(visible()&&directFailure)setFeeQuote(null)
+      if(operation)publish({state:unknown?(operation.challengeId?'submitted':'preparing'):'failed',error:failureText,...(failure?.txHash?{txHash:failure.txHash}:{})})
       if(operation?.state==='confirmed'){if(visible()){setTxHash(operation.txHash);setStatus('successful');setError('')}return true}
       if(operation?.state==='failed'){if(visible()){setTxHash(operation.txHash);setStatus('idle');setError(operation.error||'Transfer failed.')}return false}
       if(unknown&&visible()&&operationContext==='send'){onActivity('Transfer awaiting confirmation');onTracked?.()}
-      if(visible()){setStatus(unknown?'submitted':'idle');setError(unknown?'':sendError(reason, asset));if(failure?.txHash)setTxHash(failure.txHash);if(/quote|fees changed/i.test(sendError(reason, asset)))setFeeQuote(null)}
+      if(visible()){setStatus(unknown?'submitted':'idle');setError(unknown?'':failureText);if(failure?.txHash)setTxHash(failure.txHash);if(/quote|fees changed/i.test(sendError(reason, asset)))setFeeQuote(null)}
       return false
     }finally{if(claimed&&operation)releaseSendAttempt(owner,operation.idempotencyKey);running.current=false;if(visible())setPending(false)}
-  },[asset,owner,address,allowLegacyOperation,amount,balance,chargeFees,feeQuote,getAccessToken,clearExternalError,ensureWallet,getEvmSession,getSolanaSession,network,onActivity,onTracked,operationContext,refreshBalances,wallet])
+  },[asset,owner,address,matchingAttempt,allowLegacyOperation,amount,balance,chargeFees,feeQuote,getAccessToken,clearExternalError,ensureWallet,getEvmSession,getSolanaSession,network,onActivity,onTracked,operationContext,refreshBalances,wallet])
 
   return {
+    blockedReference,
     recheckFunding: async () => { await refreshBalances(); setFeeQuote(null); setError('') },
     reset,
     reference: txHash || submissionReference,

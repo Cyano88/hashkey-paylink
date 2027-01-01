@@ -132,9 +132,18 @@ export function createPocketBalancesHandler(dependencies: PocketBalancesHandlerD
     if (req.method !== 'GET') return fail(405, 'VALIDATION_FAILED', 'Method not allowed.', false)
 
     try {
+      const started=Date.now()
       const identity = await dependencies.verifyUser(req)
+      const verified=Date.now()
       if(req.query?.assets === 'eurc') return res.json({ok:true,rows:await readPocketEurcBalances(identity.userId,dependencies.readLink,undefined,undefined,req.query.refresh==='1')})
-      if(req.query?.assets === 'native') return res.json({ok:true,rows:await (dependencies.readNativeBalances??readPocketNativeBalances)(identity.userId,dependencies.readLink)})
+      if(req.query?.assets === 'native'){
+        const rows=await (dependencies.readNativeBalances??readPocketNativeBalances)(identity.userId,dependencies.readLink)
+        const elapsed=Date.now()-verified
+        const failed=rows.filter(row=>row.status==='error'||row.valueUsd===null).map(row=>row.network)
+        if(verified-started>1500||elapsed>2500||failed.length)
+          console.warn('[pocket-native-balance]',{authMs:verified-started,readMs:elapsed,failed})
+        return res.json({ok:true,rows})
+      }
       if (req.query?.routing === 'bank') {
         // Routing-only snapshot: never publish this partial set as a home total.
         const networks: PocketNetwork[] = ['base', 'arbitrum', 'arc', 'solana', 'polygon']

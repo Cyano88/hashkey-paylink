@@ -115,7 +115,7 @@ export function createEsimCatalogProvider({ accessCode, fetchImpl = fetch, now =
       const row = cachedOptions?.rows.find(item => item.slug === packageCode || item.packageCode === packageCode)
       const destination = options.find(item => item.plans.some(plan => plan.id === (row?.packageCode || '')))
       const plan = destination?.plans.find(item => item.id === row?.packageCode)
-      if (!row || !plan) throw new Error('ESIM_TOPUP_UNAVAILABLE')
+      if (!row || !destination || !plan) throw new Error('ESIM_TOPUP_UNAVAILABLE')
       const price = priceEsim(row, days, policy)
       return { ...price, packageCode: typeof row.slug === 'string' ? row.slug : row.packageCode, packageLabel: `${pocketEsimAllowanceLabel(plan)} · ${days} ${days === 1 ? 'day' : 'days'} · ${destination.name}`, slug: typeof row.slug === 'string' ? row.slug : row.packageCode, daily: Number(row.dataType) === 2 }
     },

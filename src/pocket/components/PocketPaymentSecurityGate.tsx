@@ -75,6 +75,7 @@ export default function PocketPaymentSecurityGate({ email, getAccessToken, onIni
   const [existingPin, setExistingPin] = useState('')
   const [approvalPin, setApprovalPin] = useState('')
   const [approvalOpen, setApprovalOpen] = useState(false)
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
   const [approvalFocused, setApprovalFocused] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -278,17 +279,22 @@ export default function PocketPaymentSecurityGate({ email, getAccessToken, onIni
     </section>
   </PocketSecuritySurface>
 
-  return <>{children}{pending.current && approvalOpen && <PocketBottomSheet title="Enter Pocket PIN" showCloseButton onClose={cancelApproval} dismissible={!busy} dismissOnBackdrop={false} layer={90}>
-    <section className='pb-1 pt-2 text-center'>
+  return <>{children}{pending.current && approvalOpen && <PocketBottomSheet title={resetConfirmOpen?'Reset Pocket PIN?':'Enter Pocket PIN'} showCloseButton onClose={resetConfirmOpen?()=>setResetConfirmOpen(false):cancelApproval} dismissible={!busy} dismissOnBackdrop={false} layer={90}>
+    {resetConfirmOpen?<section className='pb-1 pt-2 text-center'>
+      <p className='text-sm leading-6 text-gray-600 dark:text-gray-300'>You’ll be signed out and asked to verify your email again. Your PIN will only change after you complete the reset.</p>
+      {error&&<p role='alert' className='mt-3 text-xs font-semibold text-red-500'>{error}</p>}
+      <button type='button' disabled={busy} onClick={()=>setResetConfirmOpen(false)} className='pocket-cta-secondary mt-5 w-full'>Keep entering PIN</button>
+      <button type='button' disabled={busy} onClick={()=>void forgotPin()} className='mt-3 min-h-11 w-full text-sm font-semibold text-red-600 dark:text-red-300'>{busy?'Preparing reset…':'Reset PIN and sign out'}</button>
+    </section>:<section className='pb-1 pt-2 text-center'>
       <p className='text-xs text-gray-500 dark:text-gray-400'>{pending.current.purpose==='settings'?'Enter your PIN to save changes.':'Enter your PIN to approve.'}</p>
       <div className='relative mx-auto mt-4 w-fit' onClick={() => document.getElementById('pocket-payment-pin')?.focus()}>
         <PaymentPinSlots value={approvalPin} focused={approvalFocused} length={pinLength} />
         <input id='pocket-payment-pin' autoFocus value={approvalPin} onFocus={() => setApprovalFocused(true)} onBlur={() => setApprovalFocused(false)} onChange={event => setApprovalPin(event.target.value.replace(/\D/g, '').slice(0, pinLength))} onKeyDown={event => { if (event.key === 'Enter') void approveWithPin() }} inputMode='numeric' type='password' autoComplete='current-password' aria-label={pinLength+'-digit Pocket PIN'} disabled={busy} className='absolute inset-0 h-full w-full cursor-text opacity-[0.01]' />
       </div>
-      <button type='button' disabled={busy} onClick={()=>void forgotPin()} className='mt-3 block min-h-9 w-full text-xs text-gray-500 dark:text-gray-400'>Forgot PIN?</button>
+      <button type='button' disabled={busy} onClick={()=>{setError('');setResetConfirmOpen(true)}} className='mt-3 block min-h-9 w-full text-xs text-gray-500 dark:text-gray-400'>Forgot PIN?</button>
       {pocketPaymentBiometricsEnabled() && <button type='button' disabled={busy} onClick={()=>void retryBiometric()} className='block min-h-9 w-full text-xs font-semibold'>Use biometric</button>}
       {error && <p className='mt-3 text-xs font-semibold text-red-500'>{error}</p>}
       <button type='button' onClick={() => void approveWithPin()} disabled={busy || approvalPin.trim().length !== pinLength} className='pocket-cta-primary mt-4 w-full'>{busy ? 'Confirming…' : 'Confirm'}</button>
-    </section>
+    </section>}
   </PocketBottomSheet>}</>
 }

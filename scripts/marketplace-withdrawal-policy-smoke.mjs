@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {assertMarketplaceWithdrawalMinimum as minimum,marketplaceWithdrawalEligibility as eligibility} from '../src/lib/marketplaceWithdrawalPolicy.ts'
 import {createMarketplacePlan,createMarketplaceBook,applyMarketplaceCommand,marketplaceSellerBalances} from '../api/marketplace/accounting.ts'
-for(const [route,units] of [['wallet',500000n],['bank',1000000n]]){
+for(const [route,units] of [['wallet',1000000n],['bank',1000000n]]){
  assert.throws(()=>minimum(route,(units-1n).toString()),e=>e.code==='MARKETPLACE_WITHDRAWAL_BELOW_MINIMUM')
  minimum(route,units.toString());minimum(route,(units+1n).toString())
  assert.equal(eligibility(units.toString(),route).status,'quote_required')
@@ -24,7 +24,7 @@ const seller=summary.withdrawalAccounts.find(x=>x.role==='seller'),platform=summ
 assert.equal(seller.availableUnits,'600000');assert.equal(seller.largestSingleAllocationUnits,'300000')
 assert.equal(seller.crossOrderWithdrawalEnabled,true)
 assert.equal(platform.availableUnits,'200000');assert.equal(platform.withdrawal.status,'below_minimum')
-assert.equal(platform.withdrawal.shortfallUnits,'300000')
+assert.equal(platform.withdrawal.shortfallUnits,'800000')
 // A tiny buyer refund remains valid and a reservation stops those funds from being counted as available.
 a=applyMarketplaceCommand(a,'project_one','refund_one',{type:'reserve',kind:'refund',operationId:'refund_operation',allocationId:'seller_share',amountUnits:'1'})
 summary=marketplaceSellerBalances([a,b],'project_one','recipient_one')[0]

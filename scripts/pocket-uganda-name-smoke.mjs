@@ -8,7 +8,7 @@ let binds=0
 const dependencies={verifyUser:async()=>identity,verifyAccount:async()=>result,profiles:{get:async()=>({nameStatus:'kyc_verified',resolvedName:'Fixture Owner'})},repository:{bindBankResolvedName:async()=>{binds++}}}
 const handler=createPocketBankVerifyHandler(dependencies)
 const body={currency:'UGX',bank_code:'AIRTUGPC',bank_name:'Airtel Money',account_number:'0752123456'}
-async function call(body){const r={statusCode:200,status(v){this.statusCode=v;return this},json(v){this.body=v;return this}};await handler({method:'POST',body},r);return r}
+async function call(body){const r={statusCode:200,setHeader(){},status(v){this.statusCode=v;return this},json(v){this.body=v;return this}};await handler({method:'POST',body},r);return r}
 const response=await call(body)
 assert.equal(response.statusCode,200)
 assert.deepEqual(parsePocketBankVerification(response.body),result)

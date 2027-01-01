@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { PaycrestRequestError, resolvePaycrestOfframpAvailability, verifyPaycrestAccount } from '../api/paycrest-pos.ts'
+import { PaycrestRequestError, resolvePaycrestOfframpAvailability as resolveAvailability, verifyPaycrestAccount } from '../api/paycrest-pos.ts'
 
+const resolvePaycrestOfframpAvailability=input=>resolveAvailability({readBand:async()=>'0.5',...input})
 const unavailable = amount => {
   throw new PaycrestRequestError(`No provider available for ${amount}`, 404, 'PAYCREST_ROUTE_UNAVAILABLE')
 }
@@ -77,7 +78,7 @@ else process.env.PAYCREST_API_KEY = originalApiKey
 
 console.log('Paycrest provider-boundary smoke tests passed: exact quotes, conservative available amounts, and service failures stay distinct.')
 
-for (const [fiat,rate,minimum] of [['NGN',1374.32,687.16],['UGX',4332.55,2166.28]]) {
+for (const [fiat,rate,minimum] of [['NGN',1374.32,687.16],['UGX',4332.55,2167]]) {
  await assert.rejects(resolvePaycrestOfframpAvailability({amount:'0.1',fiat,quote:async ({amount})=>Number(amount)>=0.5?rate:unavailable(amount)}),e=>e.code==='BANK_AMOUNT_BELOW_MINIMUM'&&e.minimumFiat===minimum&&e.currency===fiat);
 }
 await assert.rejects(resolvePaycrestOfframpAvailability({amount:'0.1',quote:async()=>unavailable('all')}),e=>e.code==='PAYCREST_ROUTE_UNAVAILABLE');

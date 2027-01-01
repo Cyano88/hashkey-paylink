@@ -1,5 +1,8 @@
+import PocketSendPicker from '../components/PocketSendPicker'
+import {useDigitalRecipient,SendAvailable,SendError,sendPresets} from '../components/PocketDigitalRecipient'
 import {formatPocketDisplayAmount,formatPocketPaymentAmount} from '../lib/pocketMoney'
 import {PocketSendBalance,PocketSendAddress,PocketSendAmount} from '../components/PocketSendFormParts'
+import PocketAssetFiatValue from '../components/PocketAssetFiatValue'
 import usePocketSendKeypad from '../hooks/usePocketSendKeypad'
 ﻿import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {useNavigate,useSearchParams} from 'react-router-dom'
@@ -9,7 +12,6 @@ import usePocketIdentity from '../hooks/usePocketIdentity'
 import usePocketBscBalances from '../hooks/usePocketBscBalances'
 import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'
-import PocketSelect from '../components/PocketSelect'
 import PocketAmountKeypad,{pocketAmountKeyDown} from '../components/PocketAmountKeypad'
 import PocketAmountShimmer from '../components/PocketAmountShimmer'
 import PocketBottomSheet from '../components/PocketBottomSheet'
@@ -20,8 +22,6 @@ import {takePocketPaymentApproval} from '../lib/pocketPaymentApproval'
 import {pocketActivityReceipt} from '../lib/pocketReceipt'
 import {createBscSendClient,type BscSendReview,type BscSendResult} from '../lib/pocketBscSendClient'
 import {POCKET_BASE_PATH,POCKET_ROUTES,pocketApiUrl} from '../lib/pocketRoutes'
-const networks=[['base','Base'],['arbitrum','Arbitrum'],['solana','Solana'],['ethereum','Ethereum'],['polygon','Polygon'],['xlayer','X Layer'],['bsc','BNB Chain']]
-const field='min-h-14 w-full rounded-full border border-gray-200 bg-gray-50 px-4 text-sm outline-none dark:border-[#262626] dark:bg-[#181818]'
 export default function PocketBscSendPage(){
  const identity=usePocketIdentity(),[params]=useSearchParams()
  return <BscSendForm key={(identity.user?.id||'')+':'+params.get('asset')} asset={params.get('asset')==='USDT'?'USDT':'USDC'}/>
@@ -95,28 +95,28 @@ function BscSendForm({asset}:{asset:'USDC'|'USDT'}){
   catch(e){if(mounted.current){setReviewOpen(false);setError((e as Error).message)}}finally{lock.current=false;if(mounted.current)setBusy(false)}
  }
  const blocked=busy||approvalBusy||!!pending
+ const digital=useDigitalRecipient({owner:identity.email,network:'bsc',asset,address:recipient,change:value=>{setRecipient(value);setError('')},getAccessToken:identity.getAccessToken,disabled:blocked||reviewOpen})
  const row=balances.holdings.find(r=>r.symbol===asset)
  const quote=(pending||result)?.quote||review?.quote
  const displayAsset=quote?.asset||asset,displayAmount=quote?formatUnits(BigInt(quote.amountUnits),18):amount
  const fee=quote?formatUnits(BigInt(quote.reimbursementUnits),18):null,total=quote?formatUnits(BigInt(quote.amountUnits)+BigInt(quote.reimbursementUnits),18):null
  const insufficient=!!review&&BigInt(review.balanceUnits)<BigInt(review.quote.amountUnits)+BigInt(review.quote.reimbursementUnits)
- const route=(network:string,nextAsset=asset)=>navigate(POCKET_BASE_PATH+POCKET_ROUTES.send+'?'+new URLSearchParams({mode:'address',network,asset:nextAsset}))
  const details=<PocketConfirmationDetails amount={formatPocketPaymentAmount(displayAmount)+' '+displayAsset} rows={[["Wallet address",<span className="break-all">{quote?.recipient||recipient}</span>],["Network","BNB Chain"],["Fee",fee?formatPocketPaymentAmount(fee)+' '+displayAsset:busy?<PocketAmountShimmer label="Updating fee"/>:'Unavailable'],["Total",total?formatPocketPaymentAmount(total)+' '+displayAsset:busy?<PocketAmountShimmer label="Updating total"/>:'Unavailable']]}/>
  return <PocketRouteShell active="home" fixedPage refreshEnabled={false} navigationDisabled={blocked} onSelect={()=>{if(!blocked)navigate(POCKET_BASE_PATH+POCKET_ROUTES.home)}}>
  <PocketFlowHeader centered title="Send" onBack={()=>{if(!blocked)navigate(POCKET_BASE_PATH+POCKET_ROUTES.transfer)}}/>
  <section className="pocket-send-form flex min-h-0 flex-1 flex-col">
  <div className="pocket-form-fields min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain">
- <PocketSelect ariaLabel="Send asset" buttonClassName={field} value={asset} disabled={blocked} options={['USDC','USDT'].map(value=>({value,label:value}))} onChange={value=>route('bsc',value as 'USDC'|'USDT')}/>
- <div className="space-y-2.5"><p className="text-xs font-semibold text-gray-500 dark:text-gray-400">Network</p><PocketSelect ariaLabel="Send network" buttonClassName={field} value="bsc" disabled={blocked} options={[...networks,...(asset==='USDC'?[['arc','Arc']]:[])].map(([value,label])=>({value,label}))} onChange={network=>route(network)}/></div>
- <PocketSendBalance>{row?.known&&!row.stale?formatPocketDisplayAmount(row.quantity)+' '+asset:balances.unavailable?'Unavailable':<PocketAmountShimmer label="Updating balance"/>}</PocketSendBalance>
- <PocketSendAddress value={recipient} onChange={setRecipient} disabled={blocked} network="bsc"/>
+ <SendAvailable symbol={asset}>{row?.known&&!row.stale?formatPocketDisplayAmount(row.quantity):balances.unavailable?"Unavailable":<PocketAmountShimmer label="Updating balance"/>}</SendAvailable>
+ <PocketSendPicker asset={asset} network="bsc" disabled={blocked}/>
+ {digital.fields}
  <PocketSendAmount value={amount} onChange={setAmount} symbol={asset} decimals={18} disabled={blocked} onActivate={sendKeypad.show}/>
- {!checking&&!enabled&&<p className="text-xs text-gray-500">Transfers on this network are temporarily unavailable.</p>}
- {!reviewOpen&&error&&<p role="alert" className="text-xs text-red-500">{error}</p>}
- </div><div className="pocket-keypad-dock" style={{visibility:reviewOpen||pending?'hidden':undefined}}><button className="pocket-cta-primary w-full" disabled={blocked||checking||!enabled||!isAddress(recipient)||! /^(0|[1-9]\d*)(\.\d{1,18})?$/.test(amount)||Number(amount)<=0} onClick={()=>void prepare()}>Continue</button>{sendKeypad.open&&<PocketAmountKeypad value={amount} onChange={setAmount} decimals={18} disabled={blocked||reviewOpen}/>}</div>
+ </div><div className="pocket-keypad-dock" style={{visibility:reviewOpen||pending?'hidden':undefined}}>
+ {sendKeypad.open&&<PocketAmountKeypad presets={sendPresets(row?.known&&!row.stale?row.quantity:null,18,setAmount)} value={amount} onChange={setAmount} decimals={18} disabled={blocked||reviewOpen}/>}
+ <SendError message={digital.error||error||(!checking&&!enabled?"Transfers on this network are temporarily unavailable.":null)} retry={digital.retry}/>
+ <button className="pocket-cta-primary w-full" disabled={blocked||checking||!enabled||!digital.ready||!isAddress(recipient)||! /^(0|[1-9]\d*)(\.\d{1,18})?$/.test(amount)||Number(amount)<=0} onClick={()=>void prepare()}>Continue</button></div>
  </section>
- {reviewOpen&&<PocketBottomSheet title="Confirm send" showCloseButton dismissible={!blocked} dismissOnBackdrop={false} onClose={()=>{setReviewOpen(false);setReview(null);setError('')}}>{details}{notice&&<p role="status" className="mt-3 text-xs text-gray-500">{notice}</p>}{error&&<p role="alert" className="mt-3 text-xs text-red-500">{error}</p>}<div className="mt-5">{review?<PocketSlideAction onPrepare={refreshBeforeApproval} onApprovalBusyChange={setApprovalBusy} onConfirm={confirm} status={busy?'pending':'idle'} disabled={busy||insufficient} labels={{idle:'Confirm send',disabled:insufficient?'Insufficient balance':'Confirm send',pending:'Processing transfer'}}/>:<button className="pocket-cta-primary w-full" disabled={busy} onClick={()=>void prepare()}>{busy?'Confirm send':'Retry fee quote'}</button>}</div></PocketBottomSheet>}
- {pending&&!reviewOpen&&<PocketBottomSheet title="Sending" dismissible={false} showCloseButton={false} onClose={()=>{}}>{details}<p role="status" className="mt-4 text-sm text-gray-500">Checking your transfer.</p>{error&&<p role="alert" className="mt-3 text-xs text-red-500">{error}</p>}<button className="pocket-cta-primary mt-5 w-full" disabled={busy} onClick={()=>void check()}>Check status</button></PocketBottomSheet>}
+ {reviewOpen&&<PocketBottomSheet title="Confirm send" showCloseButton dismissible={!blocked} dismissOnBackdrop={false} onClose={()=>{setReviewOpen(false);setReview(null);setError('')}}>{details}{notice&&<p role="status" className="mt-3 text-xs text-gray-500">{notice}</p>}{error&&<p role="alert" className="mt-3 text-xs text-red-500">{error}</p>}<div className="mt-5">{review?<PocketSlideAction onPrepare={refreshBeforeApproval} onApprovalBusyChange={setApprovalBusy} onConfirm={confirm} status={busy?'pending':'idle'} disabled={busy||insufficient} labels={{idle:'Confirm send',disabled:insufficient?'Insufficient balance':'Confirm send',pending:'Confirming'}}/>:<button className="pocket-cta-primary w-full" disabled={busy} onClick={()=>void prepare()}>{busy?'Confirm send':'Retry fee quote'}</button>}</div></PocketBottomSheet>}
+ {pending&&!reviewOpen&&<PocketBottomSheet title="Sending" dismissible={false} showCloseButton={false} onClose={()=>{}}>{details}<p role="status" className="mt-4 text-sm text-gray-500">Checking your transfer.</p>{error&&<p role="alert" className="mt-3 text-xs text-red-500">{error}</p>}<button className="pocket-cta-primary mt-5 w-full" onClick={()=>navigate(POCKET_BASE_PATH+POCKET_ROUTES.home)}>Done</button></PocketBottomSheet>}
  {result&&<PocketTransactionSheet title="Outgoing" state={result.state==='completed'?'successful':'failed'} amount={displayAmount+' '+displayAsset} receipt={result.hash?pocketActivityReceipt({eventId:'pocket-bsc-send:'+result.operationId,txHash:result.hash,chain:'bsc',payer:result.quote.walletAddress,recipient:result.quote.recipient,amount:displayAmount,feeAmount:result.state==='completed'?formatUnits(BigInt(result.quote.reimbursementUnits),18):'0',assetSymbol:displayAsset,memo:'Sent',ts:result.quote.issuedAt,source:'wallet-withdrawal',settlementType:'wallet_transfer',direction:'out',paycrestStatus:result.state==='completed'?'confirmed':'failed'}):null} onDone={()=>{setResult(null);clear();setAmount('');setRecipient('')}}/>}
  </PocketRouteShell>
 }

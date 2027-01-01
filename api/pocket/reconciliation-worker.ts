@@ -7,6 +7,9 @@ import {reconcileBscSwaps} from './bsc-service.js'
 import {reconcileNativeSolanaSwap} from './native-solana-swap-reconciliation.js'
 import {reconcileNativeEvmSwap} from './native-evm-swap-reconciliation.js'
 import {reconcileCashConversion} from './cash-conversion-reconciliation.js'
+import {reconcileWorldCashWithdrawalRecord} from './world-cash-withdrawal.js'
+import {reconcileBaseStock} from './base-stock-reconciliation.js'
+import {reconcileWorldOrder} from './world-prediction-reconciliation.js'
 import {reconcileNativeSend} from './native-send-reconciliation.js'
 import {reconcileXLayerOutboundBridge} from './xlayer-sponsorship.js'
 import {checkXLayerBillingCoverage} from './xlayer-billing-guard.js'
@@ -39,6 +42,9 @@ type Dependencies = {
   reconcileBscOutbound:typeof reconcileBscOutboundBridges
   reconcileBsc:typeof reconcileBscSwaps
   reconcileCash:typeof reconcileCashConversion
+  reconcileWorldCashWithdrawal:typeof reconcileWorldCashWithdrawalRecord
+  reconcileBaseStock:typeof reconcileBaseStock
+  reconcileWorldOrder:typeof reconcileWorldOrder
   reconcileSolanaSwap:typeof reconcileNativeSolanaSwap
   reconcileNativeSwap: typeof reconcileNativeEvmSwap
   reconcileNative: typeof reconcileNativeSend
@@ -110,6 +116,11 @@ function providerWindowExpired(order: any, intent: PaymentExecutionIntent, now: 
 }
 
 async function reconcileExecution(intent: PaymentExecutionIntent, dependencies: Dependencies): Promise<ItemResult> {
+  if(intent.kind==='bank_payout'&&intent.metadata?.funding==='gateway-direct'&&intent.resourceId){
+    const {reconcileDirect}=await import('./gateway-bank-pilot.mjs')
+    const r=await reconcileDirect(intent.ownerId,intent.resourceId)
+    return {id:intent.id,kind:intent.kind,result:['settled','refunded'].includes(r.state)?'reconciled':'unchanged'}
+  }
   if (intent.kind === 'bank_payout' || intent.kind === 'pos_settlement') {
     if (!intent.resourceId) return { id: intent.id, kind: intent.kind, result: 'review', message: 'Missing Paycrest order reference.' }
     const result = await dependencies.reconcilePaycrest(intent.resourceId, { allowTerminalScan: true, fundingTxHash: intent.transactionHash })
@@ -140,7 +151,9 @@ async function reconcileExecution(intent: PaymentExecutionIntent, dependencies: 
   if (intent.kind === 'bill_payment') {
     if (!intent.resourceId) return { id: intent.id, kind: intent.kind, result: 'review', message: 'Missing VTpass intent reference.' }
     const result = await dependencies.reconcileBill(intent.resourceId)
-    if (['quoted', 'awaiting_payment'].includes(result.intent.state) && result.intent.quoteExpiresAt <= dependencies.now()) {
+    // Quote expiry applies to unused quotes only. Dispatched orders can settle later.
+    if (!result.intent.serviceCash && !result.intent.txHash && !result.intent.submittedTxHash &&
+        ['quoted', 'awaiting_payment'].includes(result.intent.state) && result.intent.quoteExpiresAt <= dependencies.now()) {
       await advance(dependencies.executions, intent, 'expired', { failureCode: 'BILL_QUOTE_EXPIRED' })
     }
     return { id: intent.id, kind: intent.kind, result: 'reconciled' }
@@ -302,9 +315,12 @@ export async function runPocketReconciliation(overrides: Partial<Dependencies> =
     reconcileBscInbound:reconcileBscInboundBridge,
     reconcileBscOutbound:reconcileBscOutboundBridges,
     reconcileBsc:reconcileBscSwaps,
-    reconcileCash:reconcileCashConversion,
+    reconcileCash:record=>reconcileCashConversion(record,{recoverSource:true}),
+    reconcileWorldCashWithdrawal:reconcileWorldCashWithdrawalRecord,
+    reconcileBaseStock,
+    reconcileWorldOrder:reconcileWorldOrder,
     reconcileSolanaSwap:reconcileNativeSolanaSwap,
-    reconcileNativeSwap:reconcileNativeEvmSwap,
+    reconcileNativeSwap:record=>reconcileNativeEvmSwap(record,{recoverSource:true}),
     reconcileNative:reconcileNativeSend,
     auditXLayerBilling:scheduledBillingAudit,
     executions: paymentExecutionRepository, reconcilePaycrest: reconcilePaycrestOrderPayment,
@@ -346,6 +362,34 @@ export async function runPocketReconciliation(overrides: Partial<Dependencies> =
     if(record.action!=='wallet.cash-conversion')continue
     try{const result=await dependencies.reconcileCash(record);results.push({id:record.id,kind:'cash_conversion',result:['completed','failed'].includes(result.status)?'reconciled':'unchanged'})}
     catch(error){results.push({id:record.id,kind:'cash_conversion',result:'error',message:errorText(error)})}
+  }
+  for(const record of await dependencies.listBridges('wallet.world-cash-withdrawal',Math.min(limit,20))){
+    if(record.action!=='wallet.world-cash-withdrawal')continue
+    try{const result=await dependencies.reconcileWorldCashWithdrawal(record);results.push({id:record.id,kind:'world_cash_withdrawal',result:['completed','failed','not_submitted'].includes(result.status)?'reconciled':'unchanged'})}
+    catch(error){results.push({id:record.id,kind:'world_cash_withdrawal',result:'error',message:errorText(error)})}
+  }
+  if(process.env.POCKET_BASE_STOCK_RECONCILIATION==='true'||overrides.reconcileBaseStock){
+    try{
+      const rows=await dependencies.listBridges('wallet.base-stock',1000)
+      const waiting=rows.filter(r=>r.action==='wallet.base-stock'&&r.status==='started'&&r.metadata?.funding==='gateway-stock')
+      if(waiting.length){
+        const {attachCashDelivery}=await import('./base-stock-legacy.mjs')
+        for(const row of waiting.slice(0,limit)){
+          try{await attachCashDelivery(row)}
+          catch{results.push({id:row.id,kind:'base_stock',result:'error',message:'Stock delivery check unavailable.'})}
+        }
+      }
+      const due=rows.filter(r=>r.action==='wallet.base-stock'&&r.status==='submitted'&&!(Number(r.metadata?.nextStockCheck)>Date.now()))
+      await Promise.all(due.slice(0,Math.min(limit,3)).map(async record=>{
+        try{results.push({id:record.id,kind:'base_stock',result:await dependencies.reconcileBaseStock(record)})}
+        catch{results.push({id:record.id,kind:'base_stock',result:'error',message:'Stock settlement check unavailable.'})}
+      }))
+    }catch{results.push({id:'base-stock',kind:'base_stock',result:'error',message:'Stock journal unavailable.'})}
+  }
+  for(const record of await dependencies.listBridges('wallet.world-order',Math.min(limit,20))){
+    if(record.action!=='wallet.world-order'||record.metadata?.network!=='solana')continue
+    try{const result=await dependencies.reconcileWorldOrder(record);results.push({id:record.id,kind:'world_order',result:['completed','failed','not_submitted','cancelled'].includes(String(result.status))?'reconciled':'unchanged'})}
+    catch(error){results.push({id:record.id,kind:'world_order',result:'error',message:errorText(error)})}
   }
   results.push(...await reconcileBankPayoutRoutes(dependencies, limit))
   for(const record of await dependencies.listBridges('wallet.bsc-bridge',Math.min(limit,20))){if(record.metadata?.source!=='bsc'&&record.metadata?.destination==='bsc'&&record.metadata.quoteToken)try{const result=await dependencies.reconcileBscInbound(record.ownerId,record.metadata.quoteToken);results.push({id:record.id,kind:'wallet_bridge',result:['completed','failed','refunded'].includes(result.status)?'reconciled':result.status==='needs_attention'?'review':'unchanged'})}catch(error){results.push({id:record.id,kind:'wallet_bridge',result:'error',message:errorText(error)})}}

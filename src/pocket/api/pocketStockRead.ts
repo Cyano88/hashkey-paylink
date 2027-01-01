@@ -15,8 +15,8 @@ export async function stockApiResponse(response: Response): Promise<any> {
  }
  return data
 }
-export function invalidateStockReads(token: string) {
- for (const key of readers.keys()) if (key.startsWith(token + ':')) readers.delete(key)
+export function invalidateStockReads(token: string, resource?: string) {
+ for (const key of readers.keys()) if (resource ? key === token + ':' + resource : key.startsWith(token + ':')) readers.delete(key)
 }
 export async function stockRead<T>(token: string, resource: string, read: () => Promise<T>): Promise<T> {
  const key = token + ':' + resource

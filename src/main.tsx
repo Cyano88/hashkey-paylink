@@ -50,7 +50,7 @@ const rootAppModule = surface === 'pocket' ? import('./pocket/PocketHostApp')
 const RootApp = lazy(() => rootAppModule)
 
 function AppBootFallback() {
-  if (surface === 'developer' || surface === 'admin') return <DeveloperLoadingSkeleton fullPage />
+  if (surface === 'developer' || surface === 'admin') return <DeveloperLoadingSkeleton fullPage workspace={surface === 'developer'} />
   if (isPocketNativeRuntime()) {
     return <PocketBootFallback />
   }
@@ -125,7 +125,7 @@ function AppProviders() {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ThemeProvider forcedTheme={surface === 'checkout' ? 'light' : undefined}>
-      <AppErrorBoundary checkout={surface === 'checkout'}>
+      <AppErrorBoundary checkout={surface === 'checkout'} pocketWeb={surface === 'pocket' && !isPocketNativeRuntime()}>
         <AppProviders />
       </AppErrorBoundary>
     </ThemeProvider>

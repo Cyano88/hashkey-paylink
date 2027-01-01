@@ -89,7 +89,8 @@ export function validateCrossBridgeLifiQuote(q:CrossBridgeLifiQuote,i:CrossBridg
  const platformFee={provider:'lifi',amount:String(fee.amount)}
  const id=bridge.transactionId as Hex
  const refundOptions=[{network:'celo' as const,asset:'cNGN',address:CNGN,decimals:6,recipient:i.sender},{network:'base' as const,asset:'USDC',address:BASE_USDC,decimals:6,recipient:i.recipient}]
- return {provider:'lifi' as const,platformFee,orderId:id,requestId:id,source:i.source,destination:i.destination,tokenIn,tokenOut,amountUnits:i.amountUnits,receiveUnits:String(e.toAmount),minimumUnits:String(e.toAmountMin),expiresAt:q.expiresAt,refundOptions,execution,lifi:{transactionId:id,providerFeeUnits:String(fee.amount),integratorFeeUnits:String(platformUnits),nativeValueUnits:String(value),bridgeTokenAddress:AXL_USDC,bridgeMinimumUnits:String(bridge.minAmount),tool:'squid' as const}}
+ const lifi:CrossBridgeLifiDetails={transactionId:id,providerFeeUnits:String(fee.amount),integratorFeeUnits:String(platformUnits),nativeValueUnits:String(value),bridgeTokenAddress:AXL_USDC,bridgeMinimumUnits:String(bridge.minAmount),tool:'squid' as const}
+ return {provider:'lifi' as const,platformFee,orderId:id,requestId:id,source:i.source,destination:i.destination,tokenIn,tokenOut,amountUnits:i.amountUnits,receiveUnits:String(e.toAmount),minimumUnits:String(e.toAmountMin),expiresAt:q.expiresAt,refundOptions,execution,lifi}
 }
 
 /** Verify the Base cNGN -> USDC -> LayerSwap -> Celo cNGN route. The provider
@@ -162,7 +163,8 @@ function validateBaseCeloCngnLifiQuote(q:CrossBridgeLifiQuote,i:CrossBridgeInput
  const receiveUsdValue=receiveUsd>0&&Number.isFinite(marketValue)&&marketValue>0&&
   Math.abs(marketValue-receiveUsd)<=Math.max(0.0001,marketValue*0.01)?receiveUsd:undefined
  const tokenIn=crossBridgeAsset('base',i.from),tokenOut=crossBridgeAsset('celo','cNGN'),refundOptions=[{network:'base' as const,asset:i.from,address:inputToken,decimals:6,recipient:i.sender},{network:'celo' as const,asset:'cNGN',address:CNGN,decimals:6,recipient:i.recipient}]
- return {provider:'lifi' as const,platformFee:{provider:'lifi',amount:String(fee.amount)},orderId:bridge.transactionId as Hex,requestId:bridge.transactionId as Hex,source:i.source,destination:i.destination,tokenIn,tokenOut,amountUnits:i.amountUnits,receiveUnits:String(e.toAmount),minimumUnits:String(e.toAmountMin),expiresAt:q.expiresAt,refundOptions,execution,lifi:{transactionId:bridge.transactionId as Hex,providerFeeUnits:String(fee.amount),...(receiveUsdValue?{receiveUsdValue}:{}),bridgeFeeInputUnits:String(bridgeFeeInputUnits),providerFeeUsd:String(bridgeFee.amountUSD),...(expectedRevenue>0n?{integratorFeeUnits:String(expectedRevenue)}:{}),nativeValueUnits:'0',bridgeTokenAddress:BASE_USDC,bridgeMinimumUnits:String(bridge.minAmount),tool:'layerswap' as const}}
+ const lifi:CrossBridgeLifiDetails={transactionId:bridge.transactionId as Hex,providerFeeUnits:String(fee.amount),...(receiveUsdValue?{receiveUsdValue}:{}),bridgeFeeInputUnits:String(bridgeFeeInputUnits),providerFeeUsd:String(bridgeFee.amountUSD),...(expectedRevenue>0n?{integratorFeeUnits:String(expectedRevenue)}:{}),nativeValueUnits:'0',bridgeTokenAddress:BASE_USDC,bridgeMinimumUnits:String(bridge.minAmount),tool:'layerswap' as const}
+ return {provider:'lifi' as const,platformFee:{provider:'lifi',amount:String(fee.amount)},orderId:bridge.transactionId as Hex,requestId:bridge.transactionId as Hex,source:i.source,destination:i.destination,tokenIn,tokenOut,amountUnits:i.amountUnits,receiveUnits:String(e.toAmount),minimumUnits:String(e.toAmountMin),expiresAt:q.expiresAt,refundOptions,execution,lifi}
 }
 
 export async function fetchCrossBridgeLifiReview(i:CrossBridgeInput,fetcher=fetch,now=Date.now,revenue?:PocketBridgeRevenue){

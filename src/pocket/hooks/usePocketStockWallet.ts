@@ -1,4 +1,7 @@
+import {rememberStockReceipt} from '../lib/pocketStockReceipt'
 import {xLayerFeeAssets,type XLayerFeeAsset} from '../lib/pocketXLayerFeeAssets'
+import {stockSignedOwnerMatches,validateStockSignedTransaction} from '../lib/pocketStockSignedTransaction'
+import {validateSponsoredSwap,reimbursedSwapAsset,type SponsoredSwapReview} from '../lib/pocketSponsoredSwap'
 import {executeStockGiftFunding} from '../api/pocketStockGiftExecution'
 import {stockGiftFundingReview,prepareStockGiftSettlement} from '../api/pocketStockGiftSettlement'
 import type {StockGiftIntent} from '../api/pocketStockGiftIntent'
@@ -6,15 +9,15 @@ import {validateXPayBankCall,type XPayBankPayment,type XPayBankResponse} from '.
 import usePocketEmbeddedWallet from './usePocketEmbeddedWallet'
 import {sendOutboundBridge,quoteOutboundBridge,validateOutboundBridge,outboundTokens,type OutboundBridgeReview} from '../api/pocketOutboundBridge'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAuthorizationSignature, useSendTransaction, useWallets } from '@privy-io/react-auth'
+import { useAuthorizationSignature, useSendTransaction, useSignTransaction, useWallets } from '@privy-io/react-auth'
 import {sendSponsoredTransfer,sponsoredTransferRequest} from '../api/pocketSponsoredTransfer'
 import {quoteSponsoredStablecoin,refreshApprovedStablecoinQuote,sendSponsoredStablecoin,validateSponsoredStablecoinQuote} from '../api/pocketSponsoredStablecoin'
 import {isXLayerSendStablecoin} from '../lib/pocketStockSendMinimum'
 import {SponsoredTransferNotSubmitted} from '../lib/pocketSponsoredRequest'
-import {reconcileSponsoredStockAttempt} from '../lib/pocketStockSubmission'
+import {acknowledgeStockBroadcast,recoverStockSigningDrafts,takeStockSignedRebroadcast,reconcileSponsoredStockAttempt} from '../lib/pocketStockSubmission'
 import { getAddress, encodeFunctionData, parseAbi, parseUnits, type Address, type Hex } from 'viem'
 import { stockSwapRequest } from '../api/pocketStockSwapClient'
-import { validateStockSwap, type StockSwapQuote } from '../lib/pocketXStocksSwap'
+import { stockExecutionQuote, validateStockSwap, type StockSwapQuote } from '../lib/pocketXStocksSwap'
 import { settleStockGiftProof, settleXPaySourceProof, hasStockSubmission, readStockAttempts, STOCK_ATTEMPTS_UPDATED, readStockLast, readStockPending, runStockSubmission, settleStockPending, type StockPending, type StockTradeStage } from '../lib/pocketStockSubmission'
 import { ensurePocketXLayerWallet } from '../lib/pocketStockWalletNetwork'
 import { registerStockNotifications } from '../api/pocketStockNotificationsClient'
@@ -34,6 +37,7 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
   useEffect(() => { setWalletWaitExpired(false); if (ready || hasEmbedded) return; const timer = window.setTimeout(() => setWalletWaitExpired(true), 15_000); return () => window.clearTimeout(timer) }, [ready, hasEmbedded])
   const setup=usePocketEmbeddedWallet()
   const { sendTransaction } = useSendTransaction()
+  const { signTransaction } = useSignTransaction()
   const {generateAuthorizationSignature}=useAuthorizationSignature()
   const embedded = wallets.filter(w => w.walletClientType === 'privy')
   const wallet = authenticated && embedded.length === 1 && setup.address?.toLowerCase()===embedded[0].address.toLowerCase() ? embedded[0] : undefined
@@ -42,7 +46,7 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
   useEffect(() => { if (!address || !user?.id) return; const register = () => { void registerStockNotifications(user.id, address, getAccessToken).catch(() => undefined) }; register(); const timer = window.setInterval(register, 60_000); return () => clearInterval(timer) }, [address, user?.id, getAccessToken])
   const ownerKey = user?.id + ':' + (address || '')
   const scope = useRef(ownerKey); scope.current = ownerKey
-  const { snapshot, displaySnapshot, balanceStale, balanceError, refresh } = usePocketStockBalances(ownerKey, address, getAccessToken)
+  const { snapshot, displaySnapshot, balanceStale, balanceError, balanceBusy, refresh } = usePocketStockBalances(ownerKey, address, getAccessToken)
   const [uncertain, setUncertain] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -54,13 +58,14 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
     const recover=async()=>{
       if(stopped||running||inFlight.current||document.visibilityState==='hidden')return
       running=true
-      try{for(const r of readStockAttempts(ownerKey).filter(r=>r.relay==='privy'&&r.status==='pending'&&!r.hash)){
+      try{recoverStockSigningDrafts(ownerKey);for(const r of readStockAttempts(ownerKey).filter(r=>r.relay==='privy'&&r.status==='pending'&&!r.hash)){
         try{const result=await sponsoredTransferRequest({action:'status',wallet:address,attemptId:r.id},getAccessToken);if(!stopped&&result.hash)reconcileSponsoredStockAttempt(r,{hash:result.hash})}
         catch(error){if(!stopped&&error instanceof SponsoredTransferNotSubmitted)reconcileSponsoredStockAttempt(r,{notSubmitted:true})}
       }}finally{running=false;if(!stopped){setUncertain(!!localStorage.getItem('pocket.xstocks.signing:'+ownerKey));setPending(readStockPending(ownerKey)||readStockLast(ownerKey))}}
     }
     void recover();const timer=window.setInterval(()=>void recover(),8000)
-    return()=>{stopped=true;window.clearInterval(timer)}
+    window.addEventListener('focus',recover);window.addEventListener('online',recover);document.addEventListener('visibilitychange',recover)
+    return()=>{stopped=true;window.clearInterval(timer);window.removeEventListener('focus',recover);window.removeEventListener('online',recover);document.removeEventListener('visibilitychange',recover)}
   },[ownerKey,address,authenticated,getAccessToken])
   const [pending, setPending] = useState<StockPending | null>(null)
   const inFlight = useRef(false)
@@ -80,7 +85,13 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
       if (cancelled || inFlight.current || checking || document.visibilityState === 'hidden' || navigator.onLine === false) return
       checking = true
       try {
-        for(const record of outstanding){try{const receipt=await stockClient.getTransactionReceipt({hash:record.hash});if(cancelled)return;const settled=settleStockPending(record,receipt.status==='success');setPending(current=>current?.hash===record.hash?settled:current);void refresh().catch(() => undefined)}catch{/* Retain unknown outcome. */}}
+        for(const record of outstanding){try{const receipt=record.relay==='privy'&&record.kind==='trade'?await sponsoredTransferRequest({action:'status',wallet:address,attemptId:record.id},getAccessToken).then(r=>{if(!['completed','failed'].includes(r.status||''))throw Error('Swap pending');return {status:r.status==='completed'?'success':'reverted'}}):await stockClient.getTransactionReceipt({hash:record.hash});if(cancelled)return;const settled=settleStockPending(record,receipt.status==='success');setPending(current=>current?.hash===record.hash?settled:current);void refresh().catch(() => undefined)}catch(error){
+          if(!cancelled&&record.signed&&address&&(error as {name?:string})?.name==='TransactionReceiptNotFoundError'&&await stockSignedOwnerMatches(record.signed.serialized,address)){
+            const serialized=takeStockSignedRebroadcast(record)
+            if(serialized&&!cancelled)await stockClient.sendRawTransaction({serializedTransaction:serialized}).then(hash=>acknowledgeStockBroadcast(record,hash)).catch(()=>undefined)
+          }
+          /* Retain unknown outcome; never sign a replacement. */
+        }}
       } catch { /* Missing receipt is pending, never success. */ } finally { checking = false }
     }
     void check()
@@ -98,7 +109,7 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
     const key=ownerKey,current=()=>{if(!mounted.current||scope.current!==key)throw Error('Your Pocket account changed.')}
     const review=await prepareStockTransfer(address,asset,recipient,amount)
     current()
-    if(merchantPaymentId&&(!review.sponsored||!Object.hasOwn(xLayerFeeAssets,asset.symbol)))throw Error('Merchant payment sponsorship is unavailable.')
+    if(merchantPaymentId&&(!review.sponsored||!Object.prototype.hasOwnProperty.call(xLayerFeeAssets,asset.symbol)))throw Error('Merchant payment sponsorship is unavailable.')
     if(!review.sponsored||(!isXLayerSendStablecoin(review.to)&&!merchantPaymentId))return review
     const reimbursement=await quoteSponsoredStablecoin(address,{...(merchantPaymentId?{merchantPaymentId}:{}),asset:asset.symbol as XLayerFeeAsset,recipient:review.recipient,amountUnits:review.units.toString()},{getAccessToken,assertCurrent:current})
     const balance=await stockClient.readContract({address:review.to,abi:stockTokenAbi,functionName:'balanceOf',args:[address]})
@@ -116,7 +127,7 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
       validateOutboundBridge(approved,address,approved.quote.destinationAddress,approved.quote.asset,approved.quote.amount)
       await requestPocketPaymentApproval();if(!takePocketPaymentApproval())throw Error('Payment approval expired.')
       current();await ensurePocketXLayerWallet(()=>walletRef.current,address,current);current()
-      const fresh=await quoteOutboundBridge({owner:address,destination:approved.quote.destinationAddress,network:approved.quote.destination,asset:approved.quote.asset,amount:approved.quote.amount},getAccessToken)
+      const fresh=await quoteOutboundBridge({cashPurpose:approved.quote.purpose,owner:address,destination:approved.quote.destinationAddress,network:approved.quote.destination,asset:approved.quote.asset,amount:approved.quote.amount},getAccessToken)
       current()
       if(parseUnits(fresh.quote.total,6)>parseUnits(approved.quote.total,6)||parseUnits(fresh.quote.minimumReceive,6)<parseUnits(approved.quote.minimumReceive,6))throw new SponsoredTransferNotSubmitted('The bridge amount changed. Review the updated quote.')
       approved=fresh
@@ -165,30 +176,51 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
     } finally { inFlight.current = false; setBusy(false) }
   }
 
-  const trade = async (review: StockSwapQuote, quoteToken: string, onProgress: (stage: StockTradeStage) => void = () => {}) => {
+  const trade = async (review: StockSwapQuote, quoteToken: string, onProgress: (stage: StockTradeStage) => void = () => {}, onAttempt: (attempt: StockPending) => void = () => {}, sponsorship?:SponsoredSwapReview,exactConversionTerms=false) => {
     if(!wallet)throw Error('Your XStocks wallet is reconnecting. Try again in a moment.')
     if (!address || inFlight.current || hasStockSubmission(ownerKey) || pending?.status === 'pending') throw Error('Wait for the current transaction to finish.')
     validateStockSwap(review, address)
+    if(reimbursedSwapAsset(review)){if(!sponsorship)throw Error('Review the swap fee again.');validateSponsoredSwap(review,sponsorship)}else if(sponsorship)throw Error('Unexpected swap fee.')
     const key = ownerKey
     const stillCurrent = () => { if (!mounted.current || scope.current !== key) throw Error('Your Pocket account changed. Review the trade again.') }
     inFlight.current = true; setBusy(true); setError('')
     onProgress('preparing')
+    let approvalCompleted=false,swapSubmitted=false
     const submit = async (to: Address, data: Hex, value = 0n, swapQuote?: StockSwapQuote) => {
       stillCurrent()
       if (await stockClient.getChainId() !== 196) throw Error('X Layer connection could not be verified.')
       await ensurePocketXLayerWallet(() => walletRef.current, address, stillCurrent)
       await stockClient.call({ account: address, to, data, value })
       const gas = await stockClient.estimateGas({ account: address, to, data, value })
-      const fee = gas * await stockClient.getGasPrice() * 120n / 100n
+      const gasLimit=(gas*120n+99n)/100n,gasPrice=await stockClient.getGasPrice()
+      const fee = gasLimit * gasPrice
       if (await stockClient.getBalance({ address }) < value + fee) throw Error('Add OKB on X Layer for network fees.')
       stillCurrent()
       if (swapQuote) { validateStockSwap(swapQuote, address); if (fee > parseUnits(review.gasFee, 18) * 120n / 100n) throw Error('Network fee changed. Review the updated amount.') }
       return runStockSubmission({key,kind:swapQuote?'trade':'approval',
-        send: () => sendTransaction({chainId:196,from:address,to,data,value},{address,uiOptions:{showWalletUIs:false}}),
-        wait: hash => stockClient.waitForTransactionReceipt({hash,timeout:120_000}),
-        onPending: next => { if(scope.current===key) setPending(next) },
+        prepare:async()=>{
+          stillCurrent()
+          const nonce=await stockClient.getTransactionCount({address,blockTag:'pending'})
+          const intent={owner:address,to,data,value,nonce,gas:gasLimit,gasPrice}
+          const {signature}=await signTransaction({chainId:196,type:0,from:address,to,data,value,nonce,gasLimit,gasPrice},{address,uiOptions:{showWalletUIs:false}})
+          stillCurrent();await validateStockSignedTransaction(signature,intent)
+          if(swapQuote)validateStockSwap(swapQuote,address)
+          return {serialized:signature,expiresAt:Date.now()+10*60_000}
+        },
+        send:async(_id,serialized)=>{
+          stillCurrent()
+          if(!serialized)throw new SponsoredTransferNotSubmitted('Review the trade again.')
+          return {hash:await stockClient.sendRawTransaction({serializedTransaction:serialized})}
+        },
+        wait:async hash=>{
+          const receipt=await stockClient.waitForTransactionReceipt({hash,timeout:30_000})
+          if(receipt.transactionHash.toLowerCase()!==hash.toLowerCase())throw Error('The original transaction is still being checked.')
+          rememberStockReceipt(receipt)
+          return receipt
+        },
+        onPending: next => { if(scope.current===key) { onAttempt(next); setPending(next) } },
         onUncertain: value => { if(scope.current===key) setUncertain(value) },
-        onSubmitted: () => { if(swapQuote) onProgress('confirming') },
+        onSubmitted: () => { if(swapQuote) { swapSubmitted=true; onProgress('confirming') } },
       })
     }
     try {
@@ -198,6 +230,28 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
       const verified = await requestSwap(getAccessToken, { action: 'verify', wallet: address, quoteToken })
       validateStockSwap(verified.quote, address)
       if (JSON.stringify(verified.quote) !== JSON.stringify(review)) throw Error('The amount changed. Review it again.')
+      if(sponsorship){
+        const approved=structuredClone(sponsorship);validateSponsoredSwap(review,approved)
+        onProgress('processing')
+        const hash=await runStockSubmission({key,kind:'trade',sponsored:true,attemptId:review.id,
+          send:async()=>{
+            let dispatched=false
+            try{
+              stillCurrent();validateSponsoredSwap(review,approved)
+              const {signature}=await generateAuthorizationSignature(structuredClone(approved.request))
+              stillCurrent();validateSponsoredSwap(review,approved);dispatched=true
+              const result=await sponsoredTransferRequest({action:'send',purpose:'swap',wallet:address,routeToken:quoteToken,feeToken:approved.feeToken,request:approved.request,signature},getAccessToken)
+              if(result.hash&&/^0x[0-9a-f]{64}$/i.test(result.hash))return {hash:result.hash as Hex}
+              throw Error('Your swap is being checked.')
+            }catch(e){if(!dispatched&&!(e instanceof SponsoredTransferNotSubmitted))throw new SponsoredTransferNotSubmitted('Swap was not sent. Review it again.');throw e}
+          },
+          wait:async hash=>{const receipt=await stockClient.waitForTransactionReceipt({hash,timeout:30000});const result=await sponsoredTransferRequest({action:'status',wallet:address,attemptId:review.id},getAccessToken);if(!['completed','failed'].includes(result.status||''))throw Error('Your swap is being verified.');if(result.status==='completed'&&receipt.transactionHash.toLowerCase()===hash.toLowerCase())rememberStockReceipt(receipt);return {status:result.status==='completed'?'success':'reverted'}},
+          onPending:next=>{if(scope.current===key){onAttempt(next);setPending(next)}},
+          onUncertain:value=>{if(scope.current===key)setUncertain(value)},
+          onSubmitted:()=>{swapSubmitted=true;onProgress('confirming')},
+        })
+        stillCurrent();onProgress('completed');void refresh().catch(()=>undefined);return hash
+      }
       const units = BigInt(review.amountUnits)
       if (review.tokenIn.address !== 'native') {
         const token = getAddress(review.tokenIn.address)
@@ -205,24 +259,24 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
         if (balance < units) throw Error('Insufficient ' + review.tokenIn.symbol + ' balance.')
         const allowance = await stockClient.readContract({ address: token, abi: stockApprovalAbi, functionName: 'allowance', args: [address, review.spender] })
         if (allowance < units) {
+          onProgress('approving')
           if (allowance > 0n) await submit(token, encodeFunctionData({ abi: stockApprovalAbi, functionName: 'approve', args: [review.spender, 0n] }))
           await submit(token, encodeFunctionData({ abi: stockApprovalAbi, functionName: 'approve', args: [review.spender, units] }))
+          approvalCompleted=true
         }
       }
       stillCurrent()
-      // Approval can consume quote lifetime. Refresh, but never lower the minimum the user accepted.
-      const fresh = await requestSwap(getAccessToken, { action: 'quote', wallet: address, tokenIn: review.tokenIn.address, tokenOut: review.tokenOut.address, amount: review.amount })
-      validateStockSwap(fresh.quote, address)
-      if (JSON.stringify(fresh.quote.positiveSlippageFee) !== JSON.stringify(review.positiveSlippageFee) || fresh.quote.amountUnits !== review.amountUnits || fresh.quote.tokenIn.address !== review.tokenIn.address || fresh.quote.tokenOut.address !== review.tokenOut.address
-        || BigInt(fresh.quote.minimumOutUnits) < BigInt(review.minimumOutUnits) || Number(fresh.quote.gasFee) > Number(review.gasFee) * 1.2) throw Error('Price or network fee changed. Review the updated amount. Any completed approval is limited to your trade amount.')
+      // Do not replace a still-valid approved route after an allowance transaction.
+      const executable = await stockExecutionQuote(review,address,async()=>(await requestSwap(getAccessToken, { action: 'quote', wallet: address, tokenIn: review.tokenIn.address, tokenOut: review.tokenOut.address, amount: review.amount })).quote,Date.now(),exactConversionTerms)
       onProgress('processing')
-      const hash = await submit(fresh.quote.tx.to, fresh.quote.tx.data, BigInt(fresh.quote.tx.value), fresh.quote)
+      const hash = await submit(executable.tx.to, executable.tx.data, BigInt(executable.tx.value), executable)
       stillCurrent()
       onProgress('completed')
       void refresh().catch(() => undefined)
       return hash
     } catch (reason) {
       onProgress((reason as {transactionPending?:boolean})?.transactionPending ? 'confirming' : 'failed')
+      if(approvalCompleted&&!swapSubmitted&&reason instanceof Error)Object.assign(reason,{approvalCompleted:true})
       throw reason
     } finally { inFlight.current = false; setBusy(false) }
   }
@@ -294,5 +348,5 @@ export default function usePocketStockWallet(options: {swapRequest?:typeof stock
   const reconcileGift=(id:string,operation:'funding'|'claim'|'refund',hash:Hex)=>{
     settleStockGiftProof(ownerKey,id,operation,hash);setPending(readStockPending(ownerKey));setUncertain(!!localStorage.getItem('pocket.xstocks.signing:'+ownerKey))
   }
-  return { bridgeOutbound, prepareTransfer, signGift, recoverGiftFunding, reconcileGift, attempts:attempts.filter(r=>r.key===ownerKey), address, ready: ready || !!address || !!setup.error, busy: busy || setup.busy, uncertain, balanceError, actionError: error || setup.error, error: error || setup.error || balanceError || (!ready && !address && !wallet && walletWaitExpired ? 'Wallet connection is taking longer. Reopen Pocket to try again.' : ''), connect, refresh, send, trade, signXPay, reconcileXPay, balanceStale, displaySnapshot: displaySnapshot?.key === ownerKey ? displaySnapshot : null, snapshot: snapshot?.key === ownerKey ? snapshot : null, pending: pending?.key === ownerKey ? pending : null }
+  return { balanceBusy, bridgeOutbound, prepareTransfer, signGift, recoverGiftFunding, reconcileGift, attempts:attempts.filter(r=>r.key===ownerKey), address, ready: ready || !!address || !!setup.error, busy: busy || setup.busy, uncertain, balanceError, actionError: error || setup.error, error: error || setup.error || balanceError || (!ready && !address && !wallet && walletWaitExpired ? 'Wallet connection is taking longer. Reopen Pocket to try again.' : ''), connect, refresh, send, trade, signXPay, reconcileXPay, balanceStale, displaySnapshot: displaySnapshot?.key === ownerKey ? displaySnapshot : null, snapshot: snapshot?.key === ownerKey ? snapshot : null, pending: pending?.key === ownerKey ? pending : null }
 }

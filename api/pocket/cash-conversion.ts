@@ -13,6 +13,7 @@ import {reconcileCashConversion} from './cash-conversion-reconciliation.js'
 import {cashFundingReference,cashDeliveredUnits} from '../../src/pocket/lib/pocketCashFundingReference.js'
 
 const balanceAbi=parseAbi(['function balanceOf(address owner) view returns(uint256)'])
+import {cashBinding} from './cash-continuation.js'
 const defaults={multichain:()=>process.env.POCKET_CASH_MULTICHAIN_ENABLED==='true',identity:verifiedPrivyUser,readLink:readCircleLink,claim:claimCirclePocketAction,find:findCirclePocketAction,list:listCirclePocketActions,record:recordCirclePocketAction,approval:consumePocketPaymentApproval,estimate:estimateCircleNativeSend,challenge:createCircleGasStationEvmChallenge,challengeStatus:readCircleEvmChallenge,recoverChallenge:recoverCircleNativeSendChallenge,rpc:nativeSendRpc,quote:quoteCashConversion,rate:readEthUsdcRate,now:Date.now,enabled:()=>process.env.POCKET_CASH_CONVERSION_ENABLED==='true'&&Boolean(process.env.PRIVATE_RPC_URL)}
 export function cashConversionReview(q:CashConversionQuote){
  const asset=(symbol:'USDT'|'USDC')=>({symbol,...BASE_STABLECOINS[symbol],native:false})
@@ -74,7 +75,7 @@ export function createCashConversionHandler(overrides:Partial<typeof defaults>={
     if(!await d.approval(String(req.headers['x-pocket-payment-approval']||''),ownerId))return res.status(403).json({ok:false,error:'Confirm with your PIN or fingerprint.'})
     if(await readBalance()<BigInt(quote.amountUnits))return res.status(409).json({ok:false,error:'Insufficient USDT for this amount.'})
     if(nativeFeeToUsdcUnits(await estimate(quote.callData),await d.rate())>BigInt(quote.feeUnits)||quote.expiresAt<=d.now())return res.status(409).json({ok:false,error:'Network fees changed. Review the updated amount.'})
-    const metadata={...(fundingBridge?{fundingBridge}:{}),quoteToken:token,network:'base',walletAddress,amount:quote.amount,feeAmount:formatUnits(BigInt(quote.feeUnits),6),feeAsset:'USDC',assetSymbol:'USDT',toAsset:'USDC',intentFingerprint:'base:'+walletId}
+    const metadata={...(fundingBridge?{fundingBridge}:{cashBinding:cashBinding(String(req.headers['x-pocket-payment-approval']))}),quoteToken:token,network:'base',walletAddress,amount:quote.amount,feeAmount:formatUnits(BigInt(quote.feeUnits),6),feeAsset:'USDC',assetSymbol:'USDT',toAsset:'USDC',intentFingerprint:'base:'+walletId}
     const claim=await d.claim({ownerId,idempotencyKey:key,action:CASH_CONVERSION_ACTION,metadata,dedupe:{metadataKey:'intentFingerprint',metadataValue:metadata.intentFingerprint,statuses:['started','submitted']},...(fundingBridge?{dedupeAlso:[{metadataKey:'fundingBridge',metadataValue:fundingBridge,statuses:['started','submitted','completed'] as Array<'started'|'submitted'|'completed'>}]}:{})})
     if(!claim.claimed)return res.status(409).json({ok:false,error:'Your earlier cash conversion is still being checked.'})
     const result=await d.challenge({chain:'base',userToken,walletId,walletAddress,callData:quote.callData,idempotencyKey:quote.id,refId:key})

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {createBoundMarketplaceHostedCheckout,drainHostedCheckoutWebhookOutbox} from '../api/hosted-checkouts.ts'
+import {markHostedCheckoutPaid,createBoundMarketplaceHostedCheckout,drainHostedCheckoutWebhookOutbox} from '../api/hosted-checkouts.ts'
 import {createMarketplaceRepository} from '../api/marketplace/repository.ts'
 import {createMarketplaceCheckoutCollections} from '../api/marketplace/checkout-collections.ts'
 import {createMarketplaceInstructions} from '../api/marketplace/instructions.ts'
@@ -33,3 +33,15 @@ const later={...dependencies,now:()=>new Date(now+16*60000)}
 await assert.rejects(()=>createBoundMarketplaceHostedCheckout(input,async()=>{},later),/expired/)
 assert.equal(ids,1)
 console.log('PASS Marketplace checkout creation: authenticated project/create scope, strict request fields, server-owned amount/routing, allowlisted return URL, failure before URL/webhook/execution, same-checkout recovery, atomic concurrent creation and request conflict/expiry/revocation.')
+
+const cashInput={...input,paymentId:'payment_cash',marketplaceCashOnly:true}
+const cash=await createBoundMarketplaceHostedCheckout(cashInput,async()=>{},dependencies)
+const cashRecord=hosted.checkouts[cash.checkoutId]
+assert.equal(cashRecord.marketplaceCashOnly,true)
+await assert.rejects(createBoundMarketplaceHostedCheckout({...cashInput,marketplaceCashOnly:undefined},async()=>{},dependencies),/conflicts/)
+const direct={id:cash.checkoutId,txHash:'0x'+'ab'.repeat(32),payer:'0x'+'33'.repeat(20),amount:cash.amount,confirmedAt:new Date(now+1000).toISOString(),network:'base'}
+await assert.rejects(markHostedCheckoutPaid(direct,dependencies),/Pocket Cash settlement verification required/)
+const tampered=structuredClone(hosted)
+delete tampered.checkouts[cash.checkoutId].marketplaceCashOnly
+await assert.rejects(markHostedCheckoutPaid(direct,{...dependencies,mutate:async(_key,fn)=>fn(tampered)}),/invalid/)
+console.log('PASS cash-only order rejects route changes, direct transfers and tampering')

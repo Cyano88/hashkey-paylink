@@ -38,13 +38,16 @@ export function cashConversionOutput(q:CashConversionQuote,trace:Trace):bigint|n
  if(netToken(matches[0],BASE_STABLECOINS.USDC.address,q.walletAddress)!==gross-fee||netToken(matches[0],BASE_STABLECOINS.USDT.address,q.walletAddress)!==-BigInt(q.amountUnits))return null
  return gross-fee
 }
-const defaults={rpc:nativeSendRpc,record:recordCirclePocketAction}
+import {recoverCashSource} from './cash-source-recovery.js'
+const defaults={rpc:nativeSendRpc,record:recordCirclePocketAction,recoverSource:false}
 export async function reconcileCashConversion(record:CirclePocketActionRecord,overrides:Partial<typeof defaults>={}){
  const d={...defaults,...overrides}
  if(record.action!==CASH_CONVERSION_ACTION)throw Error('Invalid cash conversion record.')
  const q=openCashConversion(record.metadata?.quoteToken||'',record.ownerId,true)
  if(record.idempotencyKey!==CASH_CONVERSION_PREFIX+q.id||record.metadata?.network!=='base')throw Error('Cash conversion reference mismatch.')
  if(['completed','failed'].includes(record.status))return {status:record.status,txHash:record.metadata?.txHash,amountOut:record.metadata?.amountOut}
+ if(d.recoverSource&&!q.fundingBridge&&!record.metadata?.txHash)
+  record=await recoverCashSource(record,q,d.record)
  const hash=record.metadata?.txHash
  if(!hash)return {status:'pending',challengeId:record.metadata?.challengeId}
  if(!/^0x[0-9a-f]{64}$/i.test(hash))throw Error('Invalid conversion reference.')

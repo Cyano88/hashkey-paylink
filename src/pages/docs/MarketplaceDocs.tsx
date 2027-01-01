@@ -53,5 +53,5 @@ export default function MarketplaceDocs(){return <DocPage>
     <p>The anchor identifies the withdrawal for status, cancellation and receipts; it does not mean only that order funded the payout. Cancellation is allowed before submission. After submission, keep funds reserved until the outcome is confirmed.</p>
     <p>Select <Code>marketplace_payments</Code> for this product. Ordinary checkout settles immediately and must not be used as a substitute for Marketplace holding and release.</p>
   </Section>
-  <NavFooter prev={{label:'Checkout API',path:'/docs/api'}} next={{label:'Polymarket funding',path:'/docs/funding'}}/>
+  <NavFooter prev={{label:'Checkout API',path:'/docs/api'}} next={{label:'Pocket',path:'/docs/pocket'}}/>
 </DocPage>}

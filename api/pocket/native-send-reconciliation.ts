@@ -50,7 +50,7 @@ export async function reconcileNativeSend(record:CirclePocketActionRecord,overri
  if(!block||block.hash!==receipt.blockHash)return {status:'pending'}
  // This hash was bound to the owned Circle challenge before being persisted.
  if(receipt.status==='0x0')return finish('failed')
- const trace=await d.rpc<NativeCallTrace>(q.network,'debug_traceTransaction',[hash,{tracer:'callTracer'}])
+ const trace=await d.rpc<NativeCallTrace>(q.network,'debug_traceTransaction',[hash,{tracer:'callTracer',...(q.asset==='EURC'?{tracerConfig:{withLog:true}}:{})}])
  if(revertedNativeBatch(q,trace))return finish('failed')
  if(!confirmsNativeSend(q,trace))return {status:'pending'}
  return finish('completed')

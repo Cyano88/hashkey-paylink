@@ -1,3 +1,4 @@
+import {baseStockSales} from './api/pocket/base-stock-execution.js'
 import {createQrRateLimit} from './api/pocket/qr-rate-limit.js'
 import {createMarketplaceSellerRouter} from './api/marketplace/seller-http.js'
 import {createMarketplaceOperationsHandler} from './api/marketplace/operations.js'
@@ -25,9 +26,15 @@ import pocketNativeSolanaSendHandler from './api/pocket/native-solana-send.js'
 import pocketBscInboundBridgeHandler from './api/pocket/bsc-inbound-bridge.js'
 import pocketBscOutboundBridgeHandler from './api/pocket/bsc-outbound-bridge.js'
 import usdAccountHandler, { usdAccountWebhook } from './api/pocket/usd-account.js'
+import sendDisplayPrice from './api/pocket/send-display-price.js'
 import pocketBscAccountHandler from './api/pocket/bsc-account.js'
 import pocketBscSwapHandler from './api/pocket/bsc-service.js'
 import {createExchangeRateLimit} from './api/pocket/exchange-rate-limit.js'
+import polymarketPositions from './api/pocket/polymarket-positions.js'
+import polymarketMarkets from './api/pocket/polymarket-markets.js'
+import worldPreviewHandler from './api/pocket/world-preview.js'
+import worldOrderHandler from './api/pocket/world-prediction-order.js'
+import worldCashWithdrawalHandler from './api/pocket/world-cash-withdrawal.js'
 import pocketNativeSolanaSwapHandler from './api/pocket/native-solana-swap.js'
 import pocketNativeEvmSwapHandler from './api/pocket/native-evm-swap.js'
 import pocketCashConversionHandler from './api/pocket/cash-conversion.js'
@@ -120,8 +127,13 @@ import pocketXPayHandler, { drainXPayPayments } from './api/pocket/xpay.js'
 import pocketEarnEarningsHandler from './api/pocket/earn-earnings.js'
 import pocketStockNotificationsHandler from './api/pocket/xstocks-notifications.js'
 import { drainStockNotifications } from './api/pocket/xstocks-notifications-store.js'
+import {baseStockHistory} from './api/pocket/base-stock-history.js'
+import stockWithdrawal from './api/pocket/base-stock-withdrawal.js'
+import baseStockPortfolio from './api/pocket/base-stock-portfolio.js'
+import {baseMarkets} from './api/pocket/base-stock-prices.js'
 import pocketStockBalancesHandler from './api/pocket/xstocks-balances.js'
 import pocketStockPricesHandler from './api/pocket/xstocks-prices.js'
+import pocketStockVolumeHandler from './api/pocket/xstocks-volume.js'
 import pocketStockHistoryHandler from './api/pocket/xstocks-history.js'
 import pocketStockSwapHandler from './api/pocket/xstocks-swap.js'
 import pocketXLayerSponsorshipHandler from './api/pocket/xlayer-sponsorship.js'
@@ -143,6 +155,10 @@ import pocketMarketplaceHandler from './api/pocket/marketplace.js'
 import pocketAgentAskHandler from './api/pocket/agent-ask.js'
 import pocketSupportCasesHandler, { startPocketSupportLifecycle } from './api/pocket/support-cases.js'
 import { readPocketOperationsHealth } from './api/pocket/operations-health.js'
+import baseEarn from './api/pocket/base-earn.js'
+import {stockPurchaseLocation} from './api/pocket/stock-purchase-location.js'
+import {purgeExpiredDepositProofs} from './api/pocket/naira-retention.js'
+import {gatewayReviewHandler,drainGatewayRecovery,gatewayReady} from './api/pocket/gateway-review.js'
 import { drainPocketReconciliation, pocketReconciliationHandler } from './api/pocket/reconciliation-worker.js'
 import { drainPocketMoneyPushWorker } from './api/pocket/money-push-worker.js'
 import pocketTransactionOperationsHandler from './api/pocket/transaction-operations.js'
@@ -196,7 +212,6 @@ import developerCliAuthHandler from './api/developer-cli-auth.js'
 import developerCliKeysHandler from './api/developer-cli-keys.js'
 import { cliRequestScope } from './api/developer-cli-grants.js'
 import agenticCheckoutWalletPayHandler from './api/agentic-checkout-wallet-pay.js'
-import polymarketFundingCheckoutsHandler from './api/polymarket-funding-checkouts.js'
 import { pocketBillsCatalogHandler, pocketBillsPayHandler, pocketBillsQuoteHandler, pocketBillsVerifyHandler } from './api/pocket/bills.js'
 import { pocketBillsRefundHandler, pocketBillsUserRefundHandler } from './api/pocket/bills-refunds.js'
 import vtpassBillsWebhookHandler from './api/pocket/bills-webhook.js'
@@ -249,6 +264,7 @@ app.use((_req, res, next) => {
 })
 
 // Keep third-party identity components isolated from Pocket's app origin.
+// TestFlight bundles run at capacitor://localhost. This grants framing only, never API access.
 app.get('/pocket/identity-frame', (req, res) => {
   if (req.hostname !== 'hashkey-paylink.onrender.com' && process.env.NODE_ENV === 'production') return res.sendStatus(404)
   res.removeHeader('X-Frame-Options')
@@ -256,7 +272,7 @@ app.get('/pocket/identity-frame', (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
   if (process.env.POCKET_KYC_ENROLLMENT_PAUSED === 'true') {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors https://app.hashpaylink.com https://pocket.hashpaylink.com https://developer.hashpaylink.com http://localhost:5173; base-uri 'none'; form-action 'none'")
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors capacitor://localhost https://app.hashpaylink.com https://pocket.hashpaylink.com https://developer.hashpaylink.com http://localhost:5173; base-uri 'none'; form-action 'none'")
     return res.sendFile(join(__dirname, 'vendor', 'smile-id', 'coming-soon.html'))
   }
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()')
@@ -269,7 +285,7 @@ app.get('/pocket/identity-frame', (req, res) => {
     "connect-src https: wss: data:",
     "worker-src blob: https://cdn.smileidentity.com https://cdn.usesmileid.com",
     "media-src blob:",
-    "frame-ancestors https://app.hashpaylink.com https://pocket.hashpaylink.com https://developer.hashpaylink.com http://localhost:5173",
+    "frame-ancestors capacitor://localhost https://app.hashpaylink.com https://pocket.hashpaylink.com https://developer.hashpaylink.com http://localhost:5173",
     "base-uri 'none'",
     "form-action 'none'",
     "sandbox allow-scripts allow-same-origin allow-forms allow-popups",
@@ -278,7 +294,6 @@ app.get('/pocket/identity-frame', (req, res) => {
 })
 
 const vtpassWebhookLimiter = rateLimit({ name: 'vtpass-webhook', windowMs: 60_000, max: 60 })
-const hashPayStreamArcWebhookLimiter = rateLimit({ name: 'hashpaystream-arc-webhook', windowMs: 60_000, max: 120 })
 
 app.post('/api/pocket/kyc/callback', rateLimit({ name: 'smile-callback', windowMs: 60_000, max: 120 }), express.json({ limit: '1536kb' }), pocketKycCallback)
 app.post('/api/paycrest-webhook', express.raw({ type: 'application/json', limit: '128kb' }), paycrestWebhookHandler)
@@ -382,11 +397,16 @@ app.delete('/api/pocket/account',         strictLimiter, pocketAccountHandler)
 app.all('/api/pocket/payment-security',  strictLimiter, pocketPaymentSecurityHandler)
 const pocketKycReadLimiter = rateLimit({ name: 'pocket-kyc-read', windowMs: 60_000, max: 60 })
 const pocketKycSessionLimiter = rateLimit({ name: 'pocket-kyc-session', windowMs: 60_000, max: 10 })
-app.all('/api/pocket/kyc', (req, res, next) => (['start', 'resume'].includes(req.body?.action) ? pocketKycSessionLimiter : pocketKycReadLimiter)(req, res, next), pocketKycHandler)
+app.all('/api/pocket/kyc', (req, res, next) => (['start', 'resume','deposit-identity'].includes(req.body?.action) ? pocketKycSessionLimiter : pocketKycReadLimiter)(req, res, next), pocketKycHandler)
 app.all('/api/pocket/pos',               strictLimiter, pocketPosHandler)
 app.all('/api/pocket/bank-receive',      strictLimiter, pocketBankReceiveHandler)
 app.all('/api/pocket/bank-receive/institutions', readLimiter, pocketBankInstitutionsHandler)
-app.all('/api/pocket/bank-receive/verify', strictLimiter, pocketBankVerifyHandler)
+const pocketBankLookupLimiter = rateLimit({ name: 'pocket-bank-lookup-ip', windowMs: 60_000, max: 60 })
+app.all('/api/pocket/bank-receive/verify', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.append('Access-Control-Expose-Headers', 'Retry-After')
+  next()
+}, pocketBankLookupLimiter, pocketBankVerifyHandler)
 app.all('/api/pocket/bank-send',          strictLimiter, pocketBankSendHandler)
 const pocketBankReadLimiter = rateLimit({ name: 'pocket-bank-read', windowMs: 60_000, max: 90 })
 const pocketBankWriteLimiter = rateLimit({ name: 'pocket-bank-write', windowMs: 60_000, max: 20 })
@@ -397,10 +417,15 @@ app.all('/api/pocket/transfers/submit',   strictLimiter, pocketSolanaTransferSub
 app.all('/api/pocket/bridge/solana/prepare', relayLimiter, pocketSolanaCctpPrepareHandler)
 app.all('/api/pocket/bridge/solana/submit', relayLimiter, pocketSolanaCctpSubmitHandler)
 app.all('/api/pocket/wallets',           readLimiter, pocketWalletsHandler)
+app.get('/api/pocket/gateway-ready',readLimiter,gatewayReady)
+app.post('/api/pocket/earn',exchangeLimiter,baseEarn)
+app.post('/api/pocket/naira-funding',exchangeLimiter,async(req,res)=>{const {personalNairaApi}=await import('./api/pocket/naira-api.js');return personalNairaApi(req,res)})
+app.post('/api/pocket/gateway-review',exchangeLimiter,gatewayReviewHandler())
 app.all('/api/pocket/balances',          readLimiter, pocketBalancesHandler)
 app.all('/api/pocket/native-solana-send', strictLimiter, pocketNativeSolanaSendHandler)
 app.all('/api/pocket/native-send', strictLimiter, pocketNativeSendHandler)
 app.get('/api/pocket/bsc-account', readLimiter, pocketBscAccountHandler)
+app.get('/api/pocket/send-display-price',readLimiter,sendDisplayPrice)
 app.post('/api/pocket/bsc-send', (req,res,next)=>(['capabilities','pending','status'].includes(req.body?.action)?readLimiter:exchangeLimiter)(req,res,next), bscSendHandler)
 app.post('/api/pocket/bsc-payment', (req,res,next)=>(['balance','pending'].includes(req.body?.action)?readLimiter:exchangeLimiter)(req,res,next), bscPaymentHandler)
 app.post('/api/pocket/bsc-swap', exchangeLimiter, pocketBscSwapHandler)
@@ -408,6 +433,11 @@ app.all('/api/pocket/native-evm-swap', exchangeLimiter, pocketNativeEvmSwapHandl
 app.all('/api/pocket/cash-conversion', exchangeLimiter, pocketCashConversionHandler)
 app.all('/api/pocket/bridge-sandbox', strictLimiter, bridgeSandboxHandler)
 app.all('/api/pocket/usd-account', strictLimiter, usdAccountHandler)
+app.get('/api/pocket/polymarket/positions', exchangeLimiter, polymarketPositions)
+app.get('/api/pocket/polymarket/markets', exchangeLimiter, polymarketMarkets)
+app.get('/api/pocket/world/preview', exchangeLimiter, worldPreviewHandler)
+app.all('/api/pocket/world/order', exchangeLimiter, worldOrderHandler)
+app.all('/api/pocket/world/cash-withdrawal', exchangeLimiter, worldCashWithdrawalHandler)
 app.all('/api/pocket/native-solana-swap', exchangeLimiter, pocketNativeSolanaSwapHandler)
 app.all('/api/pocket/wallet-update/status', readLimiter, pocketWalletUpdateStatusHandler)
 app.all('/api/pocket/wallet-update/flow', strictLimiter, pocketMigrationFlowHandler)
@@ -423,7 +453,7 @@ app.all('/api/pocket/paylinks',          strictLimiter, pocketPaylinksHandler)
 app.get('/api/pocket/notifications', readLimiter, pocketNotificationsHandler)
 app.post('/api/pocket/notifications', strictLimiter, pocketNotificationsHandler)
 app.get('/api/pocket/gifts', readLimiter, pocketGiftsHandler)
-app.all('/api/pocket/gifts', (req,res,next)=>(['prepare-claim','claim-status','owner-status'].includes(req.body?.action)?readLimiter:strictLimiter)(req,res,next), pocketGiftsHandler)
+app.all('/api/pocket/gifts', (req,res,next)=>(['prepare-claim','claim-status','owner-status','arc-history','arc-history-page'].includes(req.body?.action)?readLimiter:strictLimiter)(req,res,next), pocketGiftsHandler)
 app.get('/api/pocket/requests',          readLimiter, pocketRequestsHandler)
 app.all('/api/pocket/requests',          strictLimiter, pocketRequestsHandler)
 app.all('/api/pocket/push-devices',      strictLimiter, pocketPushDevicesHandler)
@@ -435,8 +465,25 @@ app.all('/api/pocket/xpay', qrLimiter, pocketUnifiedXPayHandler)
 app.all('/api/pocket/xstocks/xpay', qrLimiter, pocketXPayHandler)
 app.all('/api/pocket/earn/earnings', readLimiter, pocketEarnEarningsHandler)
 app.all('/api/pocket/xstocks/notifications', (req,res,next) => (req.method === 'GET' ? readLimiter : strictLimiter)(req,res,next), pocketStockNotificationsHandler)
+const baseSales=baseStockSales(process.env)
+app.post('/api/pocket/stocks/base/sell-preview',strictLimiter,stockPurchaseLocation(undefined,'sell'),baseSales.preview)
+app.post('/api/pocket/stocks/base/order',strictLimiter,stockPurchaseLocation(undefined,'order'),baseSales.order)
+app.post('/api/pocket/stocks/base/buy-preview',strictLimiter,stockPurchaseLocation(undefined,'buy'),baseSales.buyPreview)
+app.post('/api/pocket/stocks/base/withdraw',strictLimiter,stockPurchaseLocation(undefined,'withdraw'),stockWithdrawal)
+app.get('/api/pocket/stocks/base/history', readLimiter, baseStockHistory)
+app.get('/api/pocket/stocks/base/portfolio', readLimiter, baseStockPortfolio)
+app.get('/api/pocket/stocks/base/markets', readLimiter, async (req,res)=>{
+  try {
+    const all=await baseMarkets()
+    const items=req.query.catalog==='full'?all:all.filter(item=>item.symbol==='NVDAc'||item.symbol==='AAPLc')
+    if(items.every(item=>item.usd===null&&item.priceStatus==='unavailable'))return res.status(503).json({error:'Prices unavailable.'})
+    res.setHeader('Cache-Control','public, max-age=10')
+    return res.json({items})
+  } catch {return res.status(503).json({error:'Prices unavailable.'})}
+})
 app.post('/api/pocket/xstocks/balances', strictLimiter, pocketStockBalancesHandler)
 app.post('/api/pocket/xstocks/prices', readLimiter, pocketStockPricesHandler)
+app.get('/api/pocket/xstocks/volume', readLimiter, pocketStockVolumeHandler)
 app.get('/api/pocket/xstocks/history', readLimiter, pocketStockHistoryHandler)
 app.all('/api/pocket/xstocks/swap', exchangeLimiter, pocketStockSwapHandler)
 app.post('/api/pocket/xlayer/sponsorship', exchangeLimiter, pocketXLayerSponsorshipHandler)
@@ -528,7 +575,6 @@ app.get('/api/v2/checkouts',           readLimiter, hostedCheckoutsHandler)
 app.post('/api/v2/checkouts/stock-swap', strictLimiter, hostedStockCheckoutSwapHandler)
 app.post('/api/v2/checkouts',          strictLimiter, hostedCheckoutsHandler)
 app.all('/api/v2/checkouts',           strictLimiter, hostedCheckoutsHandler)
-app.all('/api/v2/funding/polymarket/checkouts', strictLimiter, polymarketFundingCheckoutsHandler)
 app.all('/api/pocket/bills/quote',     billsQuoteLimiter, billsBrowserBoundary, pocketBillsQuoteHandler)
 app.get('/api/pocket/bills/catalog',   billsQuoteLimiter, billsBrowserBoundary, pocketBillsCatalogHandler)
 app.post('/api/pocket/bills/verify',   billsQuoteLimiter, billsBrowserBoundary, pocketBillsVerifyHandler)
@@ -642,6 +688,9 @@ app.get('*', (_req, res) => {
 // ── Listen ───────────────────────────────────────────────────────────────────
 const PORT = Number(process.env.PORT) || 3000
 app.listen(PORT, () => {
+  if(process.env.POCKET_PM_ORDERS==='enabled'){
+    void import('./api/pocket/polymarket-origin.js').then(m=>m.originBlocked()).catch(()=>console.warn('[pm-origin] unavailable'))
+  }
   console.log(`HashKey PayLink running on port ${PORT}`)
 })
 
@@ -662,6 +711,15 @@ void drainHostedCheckoutWebhookOutbox().catch(error => {
   console.error('[developer-webhook] startup outbox drain failed:', error instanceof Error ? error.message : String(error))
 })
 
+if(process.env.POCKET_ARC_GIFT_AUTHORITY_KEY&&process.env.POCKET_ARC_GIFT_IDENTITY_KEY){
+ void Promise.all([import('./api/pocket/gifts/base-startup.js'),import('./api/pocket/gifts/base-pins.js')])
+  .then(([m,p])=>m.startBaseGifts(p.stockGiftPins))
+  .then(ready=>{if(ready)console.log('[stock-gifts] verified Base deployment ready')})
+  .catch(()=>console.error('[stock-gifts] configuration check failed; Base gifts disabled'))
+ void import('./api/pocket/gifts/arc-startup.js').then(m=>m.startArcGifts())
+  .then(ready=>{if(ready)console.log('[cash-gifts] verified Arc deployment ready')})
+  .catch(()=>console.error('[cash-gifts] configuration check failed; Arc gifts disabled'))
+}
 const pocketGiftTimer = setInterval(() => { void drainPocketGifts().catch(() => console.warn('[pocket-gifts] reconciliation deferred')) }, 30_000)
 const pocketWalletEventTimer = setInterval(() => { void drainWalletEvents().catch(() => console.warn('[wallet-events] worker deferred')) }, 30_000)
 pocketWalletEventTimer.unref()
@@ -669,13 +727,18 @@ pocketGiftTimer.unref()
 const pocketEsimTimer = setInterval(() => { void drainPocketEsimOrders().catch(() => console.warn('[pocket-esim] reconciliation deferred')) }, 30_000)
 pocketEsimTimer.unref()
 const pocketReconciliationTimer = setInterval(() => {
+  if(process.env.POCKET_NAIRA_FUNDING==='true')void import('./api/pocket/naira-orders.js')
+    .then(m=>m.drainExpiredNaira()).catch(()=>console.warn('[naira] expiry reconciliation deferred'))
+  void purgeExpiredDepositProofs().catch(()=>console.warn('[kyc] pending deposit proof cleanup deferred'))
   void drainCrossBridges().catch(() => console.warn('[cross-bridge] recovery deferred'))
+  void drainGatewayRecovery()
   void drainPocketReconciliation().catch(error => {
     console.error('[pocket-reconciliation] scheduled run failed:', error instanceof Error ? error.message : String(error))
   })
 }, Math.max(30_000, Number(process.env.POCKET_RECONCILIATION_INTERVAL_MS ?? 60_000)))
 pocketReconciliationTimer.unref()
 void drainCrossBridges().catch(() => console.warn('[cross-bridge] startup recovery deferred'))
+void drainGatewayRecovery()
 void drainPocketReconciliation().catch(error => {
   console.error('[pocket-reconciliation] startup run failed:', error instanceof Error ? error.message : String(error))
 })

@@ -3,18 +3,18 @@ import {pocketUsdtEnabled} from '../lib/pocketBaseUsdt'
 import { useNavigate } from 'react-router-dom'
 import PocketRouteShell from '../components/PocketRouteShell'
 import PocketFlowHeader from '../components/PocketFlowHeader'
-import { Coins, Landmark, UserRound, Deposit, RequestMoney, ChevronRight } from '../components/PocketIcons'
-import { POCKET_BASE_PATH, POCKET_ROUTES, pocketPathFor } from '../lib/pocketRoutes'
+import { Coins, Landmark, TrendingUp, Deposit, RequestMoney, ChevronRight } from '../components/PocketIcons'
+import { POCKET_BASE_PATH, POCKET_ROUTES, pocketPathFor, pocketPredictionTestMode } from '../lib/pocketRoutes'
 
 export default function PocketTransferMenuPage({ kind }: { kind: 'send' | 'receive' }) {
   const navigate = useNavigate()
   const open = (path: string) => navigate(POCKET_BASE_PATH + path)
   const actions = kind === 'send' ? [
-    { title: 'Stablecoins', detail: pocketUsdtEnabled ? 'Send USDC or USDT' : 'Send USDC to a wallet', Icon: Coins, path: POCKET_ROUTES.send + '?mode=address' },
+    { title: 'Digital assets', detail: 'Stablecoins and native assets', Icon: Coins, path: POCKET_ROUTES.send + '?mode=address' },
     { title: 'Bank transfer', detail: 'Send to a bank account', Icon: Landmark, path: POCKET_ROUTES.bank + '?mode=withdraw' },
-    { title: 'Pocket ID', detail: 'Send to a Pocket user', Icon: UserRound, path: POCKET_ROUTES.send + '?mode=pocket' },
+    { title: 'Stocks', detail: 'Send stocks you hold', Icon: TrendingUp, path: POCKET_ROUTES.send + '?mode=address&network=xlayer&category=stocks' },
   ] : [
-    { title: pocketUsdtEnabled ? 'Deposit' : 'Deposit USDC', detail: pocketUsdtEnabled ? 'Receive USDC or USDT' : 'Receive USDC into your wallet', Icon: Deposit, path: POCKET_ROUTES.deposit },
+    { title: pocketPredictionTestMode() || pocketUsdtEnabled ? 'Deposit' : 'Deposit USDC', detail: pocketPredictionTestMode() ? 'Receive crypto by network' : pocketUsdtEnabled ? 'Receive USDC or USDT' : 'Receive USDC into your wallet', Icon: Deposit, path: POCKET_ROUTES.deposit },
     { title: 'Request USDC', detail: 'Request a payment', Icon: RequestMoney, path: POCKET_ROUTES.usdc },
   ]
   return <PocketRouteShell active="home" onSelect={tab => open(tab === 'bills' ? POCKET_ROUTES.bills : tab === 'profile' ? POCKET_ROUTES.profile : tab === 'activity' ? pocketPathFor({ section: 'activity', view: 'all' }) : POCKET_ROUTES.home)}>

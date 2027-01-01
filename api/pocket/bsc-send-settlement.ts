@@ -2,7 +2,7 @@ import {parseAbi,parseEventLogs,type Hex} from 'viem'
 import {validateBscSend,bscSendCalls,type BscSendQuote} from '../../src/pocket/lib/pocketBscSend.js'
 import {POCKET_BSC} from '../../src/pocket/lib/pocketBsc.js'
 import {evmGasRecipient} from '../../src/lib/platformFees.js'
-import {encodeXLayerSponsoredBatch,XLAYER_ENTRY_POINT,type XLayerCostRpc} from './xlayer-sponsored-cost.js'
+import {encodePrivyValueBatch,XLAYER_ENTRY_POINT,type XLayerCostRpc} from './xlayer-sponsored-cost.js'
 import {sponsoredSwapOperationProof} from './sponsored-swap-operation-proof.js'
 const same=(a:unknown,b:string)=>typeof a==='string'&&a.toLowerCase()===b.toLowerCase()
 const hash=(v:unknown):v is Hex=>typeof v==='string'&&/^0x[0-9a-f]{64}$/i.test(v)
@@ -20,9 +20,13 @@ export async function readBscSendSettlement(q:BscSendQuote,txHash:Hex,rpc:XLayer
  const blockTime=Number(uint(block.timestamp))*1000
  if(!Number.isSafeInteger(blockTime)||blockTime<q.issuedAt-2000||blockTime>Date.now()+5000)return fail()
  if(uint(await rpc('eth_blockNumber',[]))<uint(r.blockNumber)+14n)return {status:'pending'}
- const calls=encodeXLayerSponsoredBatch(bscSendCalls(q,q.issuedAt))
+ const calls=encodePrivyValueBatch(bscSendCalls(q,q.issuedAt))
  if(sponsoredSwapOperationProof(tx,r,{owner:q.walletAddress,callData:calls,userOperationHash})==='failed')return {status:'failed'}
- const logs=parseEventLogs({abi,logs:r.logs.filter((l:any)=>same(l.address,POCKET_BSC.assets[q.asset].address))})
+ // Native value has no ERC-20 logs. The exact atomic Kernel batch and
+ // successful EntryPoint event above cover both native transfers.
+ const asset=q.asset
+ if(asset==='BNB')return {status:'completed'}
+ const logs=parseEventLogs({abi,logs:r.logs.filter((l:any)=>same(l.address,POCKET_BSC.assets[asset].address))})
  const outgoing=logs.filter(l=>same(l.args.from,q.walletAddress))
  const received=logs.filter(l=>same(l.args.to,q.recipient))
  const fees=logs.filter(l=>same(l.args.from,q.walletAddress)&&same(l.args.to,evmGasRecipient(q)))

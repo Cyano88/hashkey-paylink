@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePrivy } from '@privy-io/react-auth'
 import { UserRound, X, LogOut } from 'lucide-react'
 
-export default function AccountMenu({onLogout,profileSwitcher}:{onLogout:()=>Promise<void>;profileSwitcher?:React.ReactNode}) {
+export default function AccountMenu({onLogout,profileSwitcher,inline}:{inline?:boolean;onLogout:()=>Promise<void>;profileSwitcher?:React.ReactNode}) {
   const {getAccessToken} = usePrivy()
   const dialog = useRef<HTMLDialogElement>(null)
   const [open,setOpen]=useState(false)
@@ -22,7 +22,7 @@ export default function AccountMenu({onLogout,profileSwitcher}:{onLogout:()=>Pro
     if(!response.ok||!data.ok)throw Error(data.error||'Your profile could not be saved.')
     return {name:data.profile?.name||'',role:data.profile?.role||'',email:data.profile?.email||''}
   }
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!open)return
     dialog.current?.showModal()
     let cancelled=false
@@ -41,7 +41,7 @@ export default function AccountMenu({onLogout,profileSwitcher}:{onLogout:()=>Pro
   const content=<div className="flex items-center gap-2">
     {profileSwitcher}
     <button type="button" aria-label="Your profile" onClick={()=>setOpen(true)} className="grid h-11 w-11 place-items-center rounded-full text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10"><UserRound className="h-5 w-5"/></button>
-    <button type="button" onClick={()=>void onLogout()} className="inline-flex min-h-11 items-center gap-2 text-xs font-medium text-gray-500"><LogOut className="h-4 w-4"/><span className="hidden md:inline">Sign out</span><span className="sr-only md:hidden">Sign out</span></button>
+    <button type="button" onClick={()=>void onLogout()} title="Sign out" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-xs font-medium text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10"><LogOut className="h-4 w-4"/><span className="hidden md:inline">Sign out</span><span className="sr-only md:hidden">Sign out</span></button>
     {open&&<dialog ref={dialog} aria-labelledby="profile-title" onCancel={e=>{if(saving)e.preventDefault()}} onClose={()=>setOpen(false)} className="w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-gray-200 bg-white p-6 text-gray-950 backdrop:bg-black/40 dark:border-white/10 dark:bg-[#101114] dark:text-white">
       <div className="flex items-center justify-between"><h2 id="profile-title" className="text-xl font-semibold">Your profile</h2><button type="button" disabled={saving} onClick={()=>setOpen(false)} aria-label="Close profile" className="grid h-11 w-11 place-items-center"><X className="h-5 w-5"/></button></div>
       {loading?<div aria-label="Loading profile" role="status" className="mt-6 h-48 animate-pulse rounded-xl bg-gray-100 dark:bg-white/5"/>:<form onSubmit={save} className="mt-5 space-y-4">
@@ -56,6 +56,6 @@ export default function AccountMenu({onLogout,profileSwitcher}:{onLogout:()=>Pro
       </form>}
     </dialog>}
   </div>
-  const target=document.getElementById('developer-account-menu')
+  const target=!inline&&document.getElementById('developer-account-menu')
   return target?createPortal(content,target):content
 }

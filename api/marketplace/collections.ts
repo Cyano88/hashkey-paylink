@@ -1,5 +1,6 @@
+import {verifyGatewayCollection,type GatewayCollectionPlan} from './gateway-collection.js'
 import type {PayerCheckoutFeeEvidence} from '../merchant-checkout-fees.js'
-import {EVM_PLATFORM_TREASURY,paymentFeeBreakdown,evmFeeTransfers} from '../../src/lib/platformFees.js'
+import {checkoutTreasury,paymentFeeBreakdown,checkoutEvmTransfers} from '../../src/lib/platformFees.js'
 import {createHash} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {getAddress,parseAbi,parseEventLogs,type PublicClient} from 'viem'
@@ -13,9 +14,9 @@ import type {RefundCollection} from './refunds.js'
  * Transaction hash and payer identity must already be bound to that session.
  * issuedAt/expiresAt are Unix seconds; late verification of an on-time transfer is allowed.
  */
-export type MarketplaceCollectionSession={payerFees?:PayerCheckoutFeeEvidence;sessionId:string;projectId:string;paymentId:string;payerId:string;payerWallet:string;holdingId:string;holdingRevision:string;holdingAddress:string;network:'base';asset:'USDC';amountUnits:string;transactionHash:string;issuedAt:number;expiresAt:number}
+export type MarketplaceCollectionSession={gateway?:GatewayCollectionPlan;payerFees?:PayerCheckoutFeeEvidence;sessionId:string;projectId:string;paymentId:string;payerId:string;payerWallet:string;holdingId:string;holdingRevision:string;holdingAddress:string;network:'base';asset:'USDC';amountUnits:string;transactionHash:string;issuedAt:number;expiresAt:number}
 export type MarketplaceCollectionProof={session:MarketplaceCollectionSession;evidenceId:string;blockHash:string;blockNumber:string;finalizedBlockNumber:string;logIndex:number;verifiedAt:number}
-type Dependencies={read:()=>Promise<MarketplaceStore|undefined>;mutate:(fn:(s:MarketplaceStore)=>MarketplaceStore)=>Promise<MarketplaceStore>;now:()=>number;enabled?:boolean;holding:{id:string;revision:string;address:string;billsAddress:string};chain:Pick<PublicClient,'getChainId'|'getTransactionReceipt'|'getBlock'>;resolveSession:(request:{projectId:string;paymentId:string})=>Promise<MarketplaceCollectionSession|null>}
+type Dependencies={gatewayCollections?:boolean;read:()=>Promise<MarketplaceStore|undefined>;mutate:(fn:(s:MarketplaceStore)=>MarketplaceStore)=>Promise<MarketplaceStore>;now:()=>number;enabled?:boolean;holding:{id:string;revision:string;address:string;billsAddress:string};chain:Pick<PublicClient,'getChainId'|'getTransactionReceipt'|'getBlock'>;resolveSession:(request:{projectId:string;paymentId:string})=>Promise<MarketplaceCollectionSession|null>}
 const abi=parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)'])
 const hash=/^0x[0-9a-f]{64}$/i,zero='0x0000000000000000000000000000000000000000'
 function locate(s:MarketplaceStore|undefined,projectId:string,paymentId:string){const book=s?.books.find(b=>b.plan.projectId===projectId&&b.plan.paymentId===paymentId);if(!book)throw Error('Marketplace payment not found.');return book}
@@ -36,6 +37,7 @@ export function createMarketplaceCollections(input:Dependencies){
  function binding(value:MarketplaceCollectionSession|null,book:MarketplaceBook){
   if(!value)throw Error('Authoritative collection session is unavailable.')
   const s=structuredClone(value)
+  if(s.gateway!==undefined&&(!s.gateway||d.gatewayCollections!==true||!s.payerFees||!book.collectionCheckout||book.collectionCheckout.checkoutId!==s.sessionId))throw Error('Gateway marketplace collection is not authorized.')
   if(book.collectionCheckout&&!s.payerFees)throw Error('Marketplace checkout requires verified payer fees.')
   for(const id of [s.sessionId,s.projectId,s.paymentId,s.payerId,s.holdingId,s.holdingRevision])marketplaceReference(id)
   const holding=getAddress(d.holding.address),payer=getAddress(s.payerWallet),bills=getAddress(d.holding.billsAddress)
@@ -74,22 +76,26 @@ export function createMarketplaceCollections(input:Dependencies){
    const token=getAddress(BASE_STABLECOINS.USDC.address)
    const logs=parseEventLogs({abi,logs:receipt.logs}).filter(log=>getAddress(log.address)===token)
    const incoming=logs.filter(log=>getAddress(log.args.to)===session.holdingAddress)
-   if(incoming.length!==1||getAddress(incoming[0].args.from)!==session.payerWallet||incoming[0].args.value!==BigInt(session.amountUnits)||logs.some(log=>getAddress(log.args.from)===session.holdingAddress))throw Error('Collection requires one exact payer-to-holding USDC transfer and no holding outflow.')
+   if(incoming.length!==1||getAddress(incoming[0].args.from)!==(session.gateway?zero:session.payerWallet)||incoming[0].args.value!==BigInt(session.amountUnits)||logs.some(log=>getAddress(log.args.from)===session.holdingAddress))throw Error('Collection requires one exact payer-to-holding USDC transfer and no holding outflow.')
    const log=incoming[0]
    if(!Number.isSafeInteger(log.logIndex)||log.logIndex===null||log.logIndex<0||log.removed||log.transactionHash?.toLowerCase()!==session.transactionHash||log.blockHash?.toLowerCase()!==receipt.blockHash.toLowerCase()||log.blockNumber!==receipt.blockNumber)throw Error('Collection transfer log does not match its receipt.')
    if(session.payerFees){
-    const fees=session.payerFees,treasury=getAddress(EVM_PLATFORM_TREASURY)
+    const fees=session.payerFees,treasury=getAddress(checkoutTreasury(fees))
     if(treasury===session.holdingAddress||treasury===session.payerWallet||getAddress(fees.treasuryAddress)!==treasury||!fees.quoteId)throw Error('Marketplace fee destination is invalid.')
     for(const value of [fees.platformFeeUnits,fees.networkFeeUnits,fees.treasuryUnits,fees.totalUnits])if(!/^(0|[1-9]\d{0,30})$/.test(value))throw Error('Invalid Marketplace fee units.')
-    const amounts=paymentFeeBreakdown(BigInt(session.amountUnits),BigInt(fees.networkFeeUnits),'gross')
+    const amounts=paymentFeeBreakdown(BigInt(session.amountUnits),BigInt(fees.networkFeeUnits),'gross',false,fees)
     if(amounts.platformFee.toString()!==fees.platformFeeUnits||amounts.treasury.toString()!==fees.treasuryUnits||amounts.total.toString()!==fees.totalUnits)throw Error('Marketplace payer fee totals changed.')
-    const expectedFees=evmFeeTransfers(fees,amounts.platformFee,amounts.networkFee)
+    const expectedFees=checkoutEvmTransfers(fees,amounts.platformFee,amounts.networkFee)
     if(expectedFees.some(f=>getAddress(f.recipient)===session.holdingAddress||getAddress(f.recipient)===session.payerWallet))throw Error('Invalid fee recipient.')
+    if(session.gateway){
+     verifyGatewayCollection(session.gateway,session,receipt,expectedFees)
+    }else{
     const feeLogs=logs.filter(l=>getAddress(l.args.from)===session.payerWallet&&expectedFees.some(f=>getAddress(f.recipient)===getAddress(l.args.to)))
     if(feeLogs.length!==expectedFees.length||expectedFees.some(f=>!feeLogs.some(l=>getAddress(l.args.to)===getAddress(f.recipient)&&l.args.value===f.units)))throw Error('Marketplace requires the exact payer-to-treasury fee transfer.')
     if(feeLogs.some(l=>l.removed||l.logIndex===null||!Number.isSafeInteger(l.logIndex)||l.logIndex<0||l.transactionHash?.toLowerCase()!==session.transactionHash||l.blockHash?.toLowerCase()!==receipt.blockHash.toLowerCase()||l.blockNumber!==receipt.blockNumber))throw Error('Marketplace fee log does not match its receipt.')
     const payerOutflows=logs.filter(l=>getAddress(l.args.from)===session.payerWallet)
     if(payerOutflows.length!==1+expectedFees.length||payerOutflows.reduce((sum,l)=>sum+l.args.value,0n)!==amounts.total)throw Error('Marketplace payer debit differs from the accepted total.')
+    }
    }
    const latest=binding(await d.resolveSession(request),before)
    if(!isDeepStrictEqual(latest,session))throw Error('Collection session changed during verification.')
