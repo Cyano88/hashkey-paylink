@@ -82,7 +82,7 @@ export default function AgentConsent(){
  return <main className="portal-console min-h-screen px-5 py-8 text-gray-950 dark:text-white sm:py-16">
   <iframe hidden title="Local agent callback" ref={host} sandbox="allow-same-origin allow-popups"/>
   <div className="mx-auto max-w-md">
-   <div className="mb-7 flex justify-center text-base"><HashPayLinkBrand/></div>
+   {!connected&&<div className="mb-7 flex justify-center text-base"><HashPayLinkBrand/></div>}
    {!ready?<p>Loading sign-in...</p>:!authenticated?<PocketEmailLogin context="developer"/>:error?<p role="alert">{error}</p>:!review?<p>Loading request...</p>:connected?<section role="status" className="pt-12 text-center">
     <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-green-600 text-white"><Check size={30} aria-hidden/></span>
     <h1 className="mt-6 break-words text-2xl font-semibold tracking-tight">{review.client} connected</h1>

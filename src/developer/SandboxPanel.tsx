@@ -3,7 +3,7 @@ import {PortalAmount} from './PortalAmount'
 import {useEffect,useRef,useState} from 'react'
 import {usePrivy} from '@privy-io/react-auth'
 import ConnectAgent from './ConnectAgent'
-import {SANDBOX_ASSETS,SANDBOX_ENDPOINT,type SandboxSnapshot} from '../lib/developerSandbox'
+import {SANDBOX_ASSETS,supportedSandboxPayment,SANDBOX_ENDPOINT,type SandboxSnapshot} from '../lib/developerSandbox'
 import {copyToClipboard} from '../lib/utils'
 const field='mt-2 h-11 w-full rounded-xl border border-gray-200 bg-transparent px-3 text-sm dark:border-white/10'
 export default function SandboxPanel({profileId='personal'}:{profileId?:string}){
@@ -71,7 +71,7 @@ const {checkout} = await response.json();
       <label className="text-sm">Asset<span className="relative block"><span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"><AssetMark name={form.asset}/></span><select className={field+(['USDC','USDT'].includes(form.asset)?' pl-11':'')} value={form.asset} onChange={e=>setForm({...form,asset:e.target.value})}>{SANDBOX_ASSETS[form.network].map(a=><option key={a}>{a}</option>)}</select></span></label>
      </>}</fieldset><button disabled={busy} className="developer-primary mt-5">Create test payment</button>
     </form>
-    <div className="mt-5 space-y-3">{snapshot.payments.slice(0,20).map(p=><article key={p.id} className="rounded-xl border border-gray-200 p-4 dark:border-white/10"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold break-all">{p.title}</h3><span className="text-sm"><PortalAmount currency={p.asset} amount={p.amount}/></span></div><p className="mt-1 text-xs text-gray-500">{networkNames[p.network]??p.network} · Test · {p.status}</p><p className="mt-2 break-all font-mono text-xs text-gray-400">{p.id}</p>{p.business&&<div className="mt-3 space-y-1 text-sm">
+    <div className="mt-5 space-y-3">{snapshot.payments.filter(supportedSandboxPayment).slice(0,20).map(p=><article key={p.id} className="rounded-xl border border-gray-200 p-4 dark:border-white/10"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold break-all">{p.title}</h3><span className="text-sm"><PortalAmount currency={p.asset} amount={p.amount}/></span></div><p className="mt-1 text-xs text-gray-500">{networkNames[p.network]??p.network} · Test · {p.status}</p><p className="mt-2 break-all font-mono text-xs text-gray-400">{p.id}</p>{p.business&&<div className="mt-3 space-y-1 text-sm">
       <p>{{xpay:'XPay',link:'Pay link',api:'API checkout',marketplace:'Marketplace'}[p.business.channel]} / Fee {p.business.fee} USDC / Payer total {p.business.total} USDC</p>
       {p.business.stage!=='unfunded'&&p.business.balances.map(b=><p key={b.role}>{b.role==='commission'?'Commission':p.business?.channel==='marketplace'?'Seller':'Merchant'} / {p.business?.stage==='pending'?b.pending+' USDC pending':b.available+' USDC available'}</p>)}
       {p.business.payout&&<p>Test withdrawal / {p.business.payout}</p>}

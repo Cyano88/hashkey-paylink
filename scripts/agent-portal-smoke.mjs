@@ -13,6 +13,7 @@ for(const mode of ['success','desktop','blocked','expired']){
 const before=hits;await p.setViewportSize({width:mode==='desktop'?1440:390,height:845})
 await p.goto(home+'mcp/authorize?id=demo')
 await p.getByText('Demo store',{exact:true}).click()
+assert.equal(await p.locator('main img[src*="hash-logo"]').count(),1)
 await p.evaluate(mode=>{
 
  let tries=0
@@ -31,6 +32,7 @@ else{
 await p.waitForTimeout(500)
 if(await p.getByText('Codex connected').count())throw Error('premature success')
 await p.getByText('Codex connected').waitFor()
+assert.equal(await p.locator('main img[src*="hash-logo"]').count(),0)
 await p.getByText('Back to Hash PayLink').click()
 await p.waitForURL(home+'?environment=test')
 }

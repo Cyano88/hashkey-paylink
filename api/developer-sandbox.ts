@@ -3,7 +3,7 @@ import type {Request,Response} from 'express'
 import {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto'
 import {readDurableJson,mutateDurableJson} from './render-durable-store.js'
 import {businessFixture} from './developer-sandbox-business.js'
-import {SANDBOX_ASSETS,type SandboxPayment} from '../src/lib/developerSandbox.js'
+import {supportedSandboxPayment,type SandboxPayment} from '../src/lib/developerSandbox.js'
 
 type Key = {id:string;prefix:string;digest:string;createdAt:string;revokedAt?:string}
 type Store = {keys:Key[];payments:SandboxPayment[];requests:Record<string,{digest:string;id:string}>}
@@ -18,7 +18,7 @@ const empty=():Store=>({keys:[],payments:[],requests:{}})
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const fail=(message:string,status=400):never=>{throw Object.assign(Error(message),{status})}
 const same=(a:string,b:string)=>a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b))
-const snapshot=(store:Store)=>({payments:store.payments,keys:store.keys.map(({digest,...key})=>key)})
+const snapshot=(store:Store)=>({payments:store.payments.filter(supportedSandboxPayment),keys:store.keys.map(({digest,...key})=>key)})
 
 // Deliberately separate from live project stores, policies, wallets and provider adapters.
 // No function in this module sends funds, emails or webhooks.
@@ -58,7 +58,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
    const now=deps.now().toISOString()
    if(action==='webhook-fixture'){
     const checkout=current.payments.find(p=>p.id===req.body?.id)
-    if(!checkout||checkout.status!=='paid')fail('Choose a paid test checkout.',409)
+    if(!checkout||!supportedSandboxPayment(checkout)||checkout.status!=='paid')fail('Choose a paid test checkout.',409)
     const eventId='test_evt_'+hash(checkout!.id).slice(0,24)
     const signingSecret='whsec_test_'+randomBytes(32).toString('hex')
     const timestamp=String(Math.floor(deps.now().getTime()/1000))
@@ -81,7 +81,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
    if(action==='create-checkout'){
     const {amount,network,asset}=req.body??{}
     if(typeof amount!=='string'||!/^\d{1,7}(\.\d{1,6})?$/.test(amount)||Number(amount)<=0)fail('Enter a positive amount with up to 6 decimal places.')
-    if(typeof network!=='string'||!Object.prototype.hasOwnProperty.call(SANDBOX_ASSETS,network)||!SANDBOX_ASSETS[network].includes(asset))fail('Choose a supported checkout network and asset.')
+    if(!supportedSandboxPayment({network,asset}))fail('Choose a supported checkout network and asset.')
     const title=typeof req.body.title==='string'?req.body.title.trim():''
     if(!title||title.length>100)fail('Enter a title up to 100 characters.')
     const reference=req.body.reference
@@ -97,7 +97,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
      const next=store??empty();authorize(next)
      const prior=next.requests[hash(requestId as string)]
      if(prior){if(prior.digest!==fingerprint)fail('This idempotency key was used with different checkout details.',409);checkout=next.payments.find(p=>p.id===prior.id);if(!checkout)fail('Original test payment unavailable.',409);return next}
-     if(next.payments.length>=500)fail('Sandbox payment limit reached. Contact support to reset this workspace.',409)
+     if(next.payments.filter(supportedSandboxPayment).length>=500)fail('Sandbox payment limit reached. Contact support to reset this workspace.',409)
      checkout={id:'test_chk_'+randomUUID().replace(/-/g,''),title,amount,network,asset,reference,status:'pending',environment:'test',simulated:true,createdAt:now,updatedAt:now}
      if(channel)checkout.business=businessFixture(checkout.id,amount,channel,commissionBps,'unfunded')
      return {...next,payments:[checkout,...next.payments],requests:{...next.requests,[hash(requestId as string)]:{digest:fingerprint,id:checkout.id}}}
@@ -111,7 +111,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
     await deps.mutate(storeKey,store=>{
      const next=store??empty();authorize(next)
      const p=next.payments.find(row=>row.id===req.body?.id)
-     if(!p?.business||p.status!=='paid'||p.business.stage!=='available')return fail('Release test earnings first.',409)
+     if(!p?.business||!supportedSandboxPayment(p)||p.status!=='paid'||p.business.stage!=='available')return fail('Release test earnings first.',409)
      if(p.business.payout===status){checkout=p;return next}
      if(status==='reserved'?p.business.payout!==undefined:p.business.payout!=='reserved')return fail('Invalid test withdrawal transition.',409)
      checkout={...p,business:businessFixture(p.id,p.amount,p.business.channel,p.business.commissionBps,'available',status)}
@@ -124,7 +124,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
     await deps.mutate(storeKey,store=>{
      const next=store??empty();authorize(next)
      const p=next.payments.find(row=>row.id===req.body?.id)
-     if(!p?.business||p.status!=='paid')return fail('Choose a paid business simulation.',409)
+     if(!p?.business||!supportedSandboxPayment(p)||p.status!=='paid')return fail('Choose a paid business simulation.',409)
      if(p.business.stage==='available'){checkout=p;return next}
      checkout={...p,business:businessFixture(p.id,p.amount,p.business.channel,p.business.commissionBps,'available')}
      return {...next,payments:next.payments.map(row=>row.id===p.id?checkout!:row)}
@@ -137,7 +137,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
     let checkout:SandboxPayment|undefined
     await deps.mutate(storeKey,store=>{
      const next=store??empty();authorize(next);const payment=next.payments.find(p=>p.id===req.body?.id)
-     if(!payment)fail('Sandbox checkout not found.',404)
+     if(!payment||!supportedSandboxPayment(payment))fail('Sandbox checkout not found.',404)
      if(['paid','failed','expired'].includes(payment!.status)&&payment!.status!==status)fail('This test payment has finished. Create a new payment to test another outcome.',409)
      if(payment!.business&&status==='paid'&&payment!.status!=='paid')payment!.business=businessFixture(payment!.id,payment!.amount,payment!.business.channel,payment!.business.commissionBps,'pending')
      checkout={...payment!,status,updatedAt:payment!.status===status?payment!.updatedAt:now}

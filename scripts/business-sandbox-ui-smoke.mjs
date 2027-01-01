@@ -22,6 +22,8 @@ try{
   if(url.pathname!=='/api/developer-projects')return route.abort()
   const res={code:200,status(n){this.code=n;return this},json(v){this.payload=v}}
   await handler({method:request.method(),headers:request.headers(),query:Object.fromEntries(url.searchParams),body:request.postDataJSON()},res)
+  // Simulate an older server returning retired records before supported payments.
+  if(res.payload?.payments)res.payload.payments.unshift({id:'test_chk_retired',environment:'test',simulated:true,network:'xlayer',asset:'USDT',amount:'1.50',title:'Sandbox release check - no funds',status:'paid'})
   await route.fulfill({status:res.code,json:res.payload})
  })
  await p.goto('https://sandbox.invalid/')
@@ -45,6 +47,7 @@ try{
  await click('Simulate release')
  await p.getByText('Commission / 0.25 USDC available').waitFor()
  await p.getByText('Seller / 9.75 USDC available').waitFor()
+ assert.equal(await p.getByText('Sandbox release check - no funds').count(),0)
  assert.equal(stores.size,1)
  assert.equal(await p.getByText('Production on Render').count(),0)
  await p.goto('https://sandbox.invalid/?production')

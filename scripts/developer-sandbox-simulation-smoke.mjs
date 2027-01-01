@@ -11,6 +11,11 @@ const key=(await call({action:'create-key'})).body.apiKey
 const headers={'x-api-key':key,'idempotency-key':'test-order-1'}
 const body={action:'create-checkout',amount:'1.50',network:'base',asset:'USDC',title:'Test order',reference:'order-1'}
 const created=await call(body,headers);assert.equal(created.statusCode,201);const id=created.body.checkout.id
+const retired={...created.body.checkout,id:'test_chk_archived',network:'xlayer',asset:'USDT',status:'paid'}
+stores.values().next().value.payments.unshift(retired)
+assert.deepEqual((await call()).body.payments.map(p=>p.id),[id])
+assert.equal((await call({action:'webhook-fixture',id:retired.id})).statusCode,409)
+assert.equal((await call(undefined,{}, {id:retired.id})).body.checkout.network,'xlayer')
 assert.equal((await call(body,headers)).body.checkout.id,id)
 assert.equal((await call({...body,amount:'2'},headers)).statusCode,409)
 assert.equal((await call({...body,amount:'NaN'},{...headers,'idempotency-key':'bad-number'})).statusCode,400)
