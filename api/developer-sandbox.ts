@@ -2,6 +2,7 @@ import {validBuilderProfileId} from '../src/lib/builderProfiles.js'
 import type {Request,Response} from 'express'
 import {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto'
 import {readDurableJson,mutateDurableJson} from './render-durable-store.js'
+import {businessFixture} from './developer-sandbox-business.js'
 import {SANDBOX_ASSETS,type SandboxPayment} from '../src/lib/developerSandbox.js'
 
 type Key = {id:string;prefix:string;digest:string;createdAt:string;revokedAt?:string}
@@ -29,7 +30,8 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
    for(const hint of [req.query?.environment,req.body?.environment,req.headers['x-hashpaylink-environment']])if(hint!==undefined&&hint!=='test')fail('This endpoint only accepts environment test.')
    const bearer=String(req.headers.authorization??'').replace(/^Bearer\s+/i,'')
    const credential=String(req.headers['x-api-key']??bearer)
-   if(/^hpl_(live|app|cli)_/.test(credential))fail('Production credentials cannot access the sandbox.',403)
+   if([bearer,credential].some(value=>/^hpl_/i.test(value)&&!value.startsWith('hpl_test_')))fail('Production credentials cannot access the sandbox.',403)
+   if(bearer&&req.headers['x-api-key']!==undefined)fail('Supply only one credential.',400)
    const testKey=credential.startsWith('hpl_test_')
    if(testKey&&req.query?.profileId!==undefined)fail('A sandbox key is already bound to its profile. Omit profileId.',400)
    let owner:string
@@ -47,6 +49,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
    const authorize=(store:Store)=>{if(testKey&&!store.keys.some(key=>!key.revokedAt&&same(key.digest,hash(credential))))fail('Invalid or revoked sandbox key.',401)}
    const current=await deps.read(storeKey)??empty();authorize(current)
    if(req.method==='GET'){
+    if(req.query?.view==='capabilities')return res.json({ok:true,environment:'test',simulated:true,businessSimulation:1})
     const id=req.query?.id
     if(id!==undefined){if(typeof id!=='string')fail('Invalid checkout ID.');const checkout=current.payments.find(p=>p.id===id);if(!checkout)fail('Sandbox checkout not found.',404);return res.json({ok:true,environment:'test',simulated:true,checkout})}
     return res.json({ok:true,environment:'test',simulated:true,...snapshot(current)})
@@ -67,7 +70,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
     if(testKey)fail('Sign in to manage sandbox keys.',403)
     const raw='hpl_test_'+owner+'_'+randomBytes(32).toString('hex')
     const key:Key={id:randomUUID(),prefix:raw.slice(0,18)+"..."+raw.slice(-6),digest:hash(raw),createdAt:now}
-    await deps.mutate(storeKey,store=>{const next=store??empty();if(next.keys.filter(k=>!k.revokedAt).length>=5)fail('Revoke a sandbox key before creating another.',409);return {...next,keys:[...next.keys.slice(-49),key]}})
+    await deps.mutate(storeKey,store=>{const next=store??empty();if(next.keys.filter(k=>!k.revokedAt).length>=5)fail('Revoke a sandbox key before creating another.',409);return {...next,keys:[...next.keys.filter(k=>!k.revokedAt),...next.keys.filter(k=>k.revokedAt).slice(-44),key]}})
     return res.status(201).json({ok:true,environment:'test',apiKey:raw})
    }
    if(action==='revoke-key'){
@@ -85,17 +88,48 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
     if(typeof reference!=='string'||!reference.trim()||reference.length>100)fail('Include your order reference (up to 100 characters).')
     const requestId=req.headers['idempotency-key']
     if(typeof requestId!=='string'||! /^[\w-]{8,100}$/.test(requestId))fail('Include an Idempotency-Key header with 8 to 100 letters, numbers, underscores or dashes.')
-    const fingerprint=hash(JSON.stringify({amount,network,asset,title,reference}))
+    const {channel,commissionBps=0}=req.body
+    if(channel!==undefined&&(!['xpay','link','api','marketplace'].includes(channel)||network!=='base'||asset!=='USDC'))fail('Business simulation requires Base USDC.')
+    if(!Number.isInteger(commissionBps)||commissionBps<0||commissionBps>=10000||channel!=='marketplace'&&commissionBps!==0)fail('Invalid marketplace commission.')
+    const fingerprint=hash(JSON.stringify({amount,network,asset,title,reference,...(channel?{channel,commissionBps}:{})}))
     let checkout:SandboxPayment|undefined
     await deps.mutate(storeKey,store=>{
      const next=store??empty();authorize(next)
      const prior=next.requests[hash(requestId as string)]
-     if(prior){if(prior.digest!==fingerprint)fail('This idempotency key was used with different checkout details.',409);checkout=next.payments.find(p=>p.id===prior.id);return next}
+     if(prior){if(prior.digest!==fingerprint)fail('This idempotency key was used with different checkout details.',409);checkout=next.payments.find(p=>p.id===prior.id);if(!checkout)fail('Original test payment unavailable.',409);return next}
      if(next.payments.length>=500)fail('Sandbox payment limit reached. Contact support to reset this workspace.',409)
      checkout={id:'test_chk_'+randomUUID().replace(/-/g,''),title,amount,network,asset,reference,status:'pending',environment:'test',simulated:true,createdAt:now,updatedAt:now}
+     if(channel)checkout.business=businessFixture(checkout.id,amount,channel,commissionBps,'unfunded')
      return {...next,payments:[checkout,...next.payments],requests:{...next.requests,[hash(requestId as string)]:{digest:fingerprint,id:checkout.id}}}
     })
     return res.status(201).json({ok:true,environment:'test',simulated:true,checkout})
+   }
+   if(action==='simulate-withdrawal'){
+    const status=req.body?.status
+    if(!['reserved','settled','failed'].includes(status))fail('Choose a test withdrawal outcome.')
+    let checkout:SandboxPayment|undefined
+    await deps.mutate(storeKey,store=>{
+     const next=store??empty();authorize(next)
+     const p=next.payments.find(row=>row.id===req.body?.id)
+     if(!p?.business||p.status!=='paid'||p.business.stage!=='available')return fail('Release test earnings first.',409)
+     if(p.business.payout===status){checkout=p;return next}
+     if(status==='reserved'?p.business.payout!==undefined:p.business.payout!=='reserved')return fail('Invalid test withdrawal transition.',409)
+     checkout={...p,business:businessFixture(p.id,p.amount,p.business.channel,p.business.commissionBps,'available',status)}
+     return {...next,payments:next.payments.map(row=>row.id===p.id?checkout!:row)}
+    })
+    return res.json({ok:true,environment:'test',simulated:true,checkout})
+   }
+   if(action==='release'){
+    let checkout:SandboxPayment|undefined
+    await deps.mutate(storeKey,store=>{
+     const next=store??empty();authorize(next)
+     const p=next.payments.find(row=>row.id===req.body?.id)
+     if(!p?.business||p.status!=='paid')return fail('Choose a paid business simulation.',409)
+     if(p.business.stage==='available'){checkout=p;return next}
+     checkout={...p,business:businessFixture(p.id,p.amount,p.business.channel,p.business.commissionBps,'available')}
+     return {...next,payments:next.payments.map(row=>row.id===p.id?checkout!:row)}
+    })
+    return res.json({ok:true,environment:'test',simulated:true,checkout})
    }
    if(action==='simulate'){
     const status=req.body?.status
@@ -105,6 +139,7 @@ export function createDeveloperSandboxHandler(verify:Dependencies['verify'],over
      const next=store??empty();authorize(next);const payment=next.payments.find(p=>p.id===req.body?.id)
      if(!payment)fail('Sandbox checkout not found.',404)
      if(['paid','failed','expired'].includes(payment!.status)&&payment!.status!==status)fail('This test payment has finished. Create a new payment to test another outcome.',409)
+     if(payment!.business&&status==='paid'&&payment!.status!=='paid')payment!.business=businessFixture(payment!.id,payment!.amount,payment!.business.channel,payment!.business.commissionBps,'pending')
      checkout={...payment!,status,updatedAt:payment!.status===status?payment!.updatedAt:now}
      return {...next,payments:next.payments.map(p=>p.id===checkout!.id?checkout!:p)}
     })

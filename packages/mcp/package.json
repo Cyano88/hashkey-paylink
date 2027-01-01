@@ -1,0 +1,30 @@
+{
+  "name": "@hashpaylink/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "hashpaylink-mcp": "server.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "tools.mjs",
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && node --test test.mjs hosted.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.7",
+    "viem": "^2.51.2"
+  }
+}

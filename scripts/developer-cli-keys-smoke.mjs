@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { createScopedDeveloperKeysHandler, developerPolicyFromStore, developerGeneralProjectPolicyFromStore } from '../api/developer-projects.ts'
+import { hostingCommand,providerAdapter } from '../packages/cli/src/hosting.mjs'
 import { keyCommand } from '../packages/cli/src/key-management.mjs'
 const secret = 'fixture-portal-secret-more-than-thirty-two-characters'
 let now = Date.now(), sequence = 0
@@ -30,6 +31,31 @@ const deps={sessionStore,vaultStore,fetcher:async(_url,init)=>{
   const res=await call(body)
   return Response.json(res.body,{status:res.statusCode})
 }}
+// Exercise actual scoped-key issuance and Render serialization against isolated stores.
+{
+ const saved=structuredClone(store)
+ let value
+ const service='srv-renderdemo1'
+ const provider=providerAdapter({env:{RENDER_API_KEY:'fixture-provider'},fetcher:async(url,init)=>{
+  if(url==='https://api.render.com/v1/services/'+service)return Response.json({name:'Demo',type:'web_service',id:service})
+  assert.equal(url,'https://api.render.com/v1/services/'+service+'/env-vars/HASHPAYLINK_API_KEY')
+  if(init.method==='PUT')value=JSON.parse(init.body).value
+  return value?Response.json({value}):Response.json({},{status:404})
+ }})
+ const ctx={...deps,provider,confirm:async()=>true}
+ const {plan}=await hostingCommand('hosting prepare',{project:id,service,backend:true,'allow-create':true},ctx)
+ assert.equal(store.projects[id].keys.length,0)
+ const result=await hostingCommand('hosting apply',{plan:plan.id},ctx)
+ assert.equal(result.verified,true)
+ assert.equal(developerPolicyFromStore(store,value,secret,'checkout:create',now)?.partnerId,id)
+ assert.equal(developerPolicyFromStore(store,value,secret,'checkout:read',now)?.partnerId,id)
+ for(const s of ['project:read','wallet:arc','keys:manage','agreement:fund'])assert.equal(developerPolicyFromStore(store,value,secret,s,now),null)
+ assert.ok(!JSON.stringify({result,plan,store}).includes(value))
+ store=saved
+ sequence=0
+ vault=undefined
+ console.log('Render checkout handoff verified with the project key handler and isolated provider.')
+}
 const options={name:'Backend fixture','idempotency-key':'fixture_backend_0001',scopes:'project:read,checkout:read,checkout:create','expires-in-days':'7'}
 const created=await keyCommand('keys create',options,deps)
 const raw=vault.keys[0].value

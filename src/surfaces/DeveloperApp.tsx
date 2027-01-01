@@ -8,6 +8,7 @@ const DeveloperPortalPage = lazy(() => import('../pages/DeveloperPortalPage'))
 const OperationsWorkspacePage = lazy(() => import('../pages/OperationsWorkspacePage'))
 
 const MarketplaceSellerVerificationPage=lazy(()=>import('../pages/MarketplaceSellerVerificationPage'))
+const AgentConsent = lazy(() => import('../developer/AgentConsent'))
 const DeveloperCliAccessPage = lazy(() => import('../pages/DeveloperCliAccessPage'))
 
 export default function DeveloperApp() {
@@ -17,6 +18,7 @@ export default function DeveloperApp() {
     <Route element={<DeveloperLayout />}>
       <Route index element={<DeveloperPortalPage />} />
       <Route path="support" element={<Navigate to="/?support=open" replace />} />
+      <Route path="mcp/authorize" element={<AgentConsent />} />
       <Route path="cli/authorize" element={<DeveloperCliAccessPage />} />
       <Route path="developers" element={<DeveloperPortalPage />} />
       <Route path="admin/team" element={<OperationsWorkspacePage />} />

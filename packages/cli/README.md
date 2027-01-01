@@ -1,6 +1,6 @@
 # Hash PayLink CLI
 
-Version 0.3.2 provides owner-approved, project-scoped CLI access. It creates human
+Version 0.4.0 provides owner-approved, project-scoped CLI access. It creates human
 hosted checkouts and reads their recorded payment state. It can create scoped backend keys and hand them to a reviewed Render/Railway
 backend target. It cannot sign or transfer funds or configure settlement.
 
@@ -253,3 +253,35 @@ Agreement handoff is Render-only and writes `HASHPAYSTREAM_ARC_MAINNET_API_KEY`,
 ## Hosted wallet swaps
 
 Select Swap > Arc and/or X Layer in project Settings first. These save the independent `swap_arc` and `swap_xlayer` capabilities; Agreement selection does not enable Swap. Swap-only projects do not need a settlement receiving address. Request `wallet:swap` and `keys:manage` in the owner CLI grant. Create a separate backend key containing only `wallet:swap`; existing balance-read, Arc transfer and Agreement keys cannot open swap sessions. `hosting plan --product wallet-swap --provider render --service SERVICE_ID --key-id KEY_ID --backend --json` targets only `HASHPAYSTREAM_WALLET_SWAP_API_KEY`. Review then apply the returned plan. The key opens project-bound hosted sessions; participants approve their own wallet operations. See `docs/DEVELOPER_WALLET_SWAP_2026-09-25.md` for the session and custom UI API contract.
+
+## Render checkout setup from an agent
+
+Hosted MCP can generate setup commands with prepare_render_setup using a public
+app ID and service ID. It cannot read production details or perform the write.
+Run these steps in a trusted terminal outside the agent session. A local agent
+with shell access to your account can potentially read your environment or
+credential files. Keep it separate from the terminal used for these commands.
+
+1. Authorize the CLI for the chosen project. The CLI needs keys:manage and
+   checkout:read. Add checkout:create only for a backend creating payments.
+2. Complete the browser approval and run hashpaylink auth complete.
+3. Supply RENDER_API_KEY from a local secret manager. Limit workspace access
+   to Services read and service environment variables read/write. No deploy
+   permission is needed. Never put the value in a prompt or command argument.
+4. Run hashpaylink hosting prepare --project dev_PROJECTID --service srv-serviceid --backend
+   with your IDs. The defaults are status reads only and 30 days. Add
+   --allow-create for creation, --expires-in-days 1 through 30 for lifetime.
+   Use --replace only after checking the existing variable. A service-local
+   setting overrides an inherited value from a linked group.
+5. Review the plan and run hashpaylink hosting apply --plan PLAN_ID in your
+   interactive terminal within 15 minutes. Confirm the exact service ID.
+   The CLI creates an expiring key, stores it in the local vault and writes
+   only HASHPAYLINK_API_KEY. Verify the result before deploying separately.
+6. Retry an uncertain save with the same plan. Never prepare another key just
+   because a response timed out. If the plan expires, inspect the portal
+   key list and revoke unused keys. A previously issued key stays valid until
+   revoked or expired. After deploying and verifying the new checkout, revoke
+   the previous key. Log out of the CLI and revoke temporary Render access.
+   Disconnecting MCP alone does not revoke CLI grants or issued credentials.
+
+Webhook URL changes and signing secret rotation remain separate portal actions.

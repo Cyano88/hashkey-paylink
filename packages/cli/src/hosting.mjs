@@ -1,3 +1,4 @@
+import {prepareCheckout,applyCheckout} from './render-checkout.mjs'
 import { safeError } from './safe-error.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -112,6 +113,7 @@ function validateTarget(options) {
 export async function hostingCommand(command, options, deps) {
   const { fetcher, sessionStore, vaultStore } = deps
   const session = await activeManager(sessionStore)
+  if(command==='hosting prepare')return prepareCheckout(options,{...deps,session,provider:deps.provider??providerAdapter(deps)})
   const vault = await vaultStore.read()
   if (!vault) throw safeError('Create a scoped key in this CLI first.')
   let plan, entry
@@ -138,6 +140,7 @@ export async function hostingCommand(command, options, deps) {
   if (!uuid.test(options.plan ?? '')) throw safeError('Specify a reviewed hosting plan ID.')
   plan = vault.plans?.find(item => item.id === options.plan && item.projectId === session.grant.projectId)
   if (!plan || Date.parse(plan.expiresAt) <= Date.now()) throw safeError('Hosting plan is missing or expired. Create a new plan.')
+  if(plan.kind==='render-checkout')return applyCheckout(plan,options,{...deps,session,provider})
   entry = vault.keys.find(key => key.projectId === plan.projectId && key.metadata?.id === plan.keyId)
   if (!entry) throw safeError('Local key is unavailable.')
   const live = await keysApi({action:'list'}, {fetcher, session})

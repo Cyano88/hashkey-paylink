@@ -640,11 +640,12 @@ function adminProjectIndex(store: DeveloperStore | undefined) {
   }
 }
 
-export function createDeveloperProjectsHandler(dependencies: Dependencies = defaults) {
-  async function profilesForOwner(ownerId:string) {
+export async function developerProfilesForOwner(ownerId:string,dependencies:Dependencies=defaults) {
     const [projects,profiles,account]=await Promise.all([dependencies.read(STORE_KEY),dependencies.read('hashpaylink:developer-business-profiles:v1'),dependencies.read('hashpaylink:developer-profiles:v1')])
     return builderProfilesForProjects(Object.values(projects?.projects??{}).filter(p=>p.ownerId===ownerId),Object.values(profiles?.businessProfiles??{}).filter(p=>p.ownerId===ownerId).map(({ownerId,...profile})=>profile)).map(profile=>profile.id==='personal'&&account?.profiles?.[ownerId]?.name?{...profile,fullName:account.profiles[ownerId].name}:profile)
   }
+export function createDeveloperProjectsHandler(dependencies: Dependencies = defaults) {
+  const profilesForOwner=(id:string)=>developerProfilesForOwner(id,dependencies)
   async function ownedProfile(ownerId:string,id:unknown) {
     if(!validBuilderProfileId(id))throw Object.assign(Error('Choose a valid profile.'),{status:400})
     const profile=(await profilesForOwner(ownerId)).find(p=>p.id===id)
