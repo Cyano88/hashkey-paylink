@@ -1,3 +1,4 @@
+import {pausedBridge} from './bridge-provider-policy.js'
 import {relayBridgeQuoteError} from './bridge-quote-error.js'
 ﻿import {getOrderId,type Order} from '@relay-protocol/settlement-sdk'
 import {PublicKey,SystemProgram,TransactionInstruction} from '@solana/web3.js'
@@ -108,9 +109,6 @@ export function validateRelayStablecoinQuote(q:any,i:RelayStablecoinInput,now=Da
  }
  return {provider:'relay' as const,orderId,requestId,asset:i.asset,source:i.source,destination:i.destination,amountUnits:i.amountUnits,receiveUnits:out.expectedAmount,minimumUnits:out.minimumAmount,appFeeUnits:'0',expiresAt:Math.min(now+45000,order.output.deadline*1000),execution,refundOptions}
 }
-export async function quoteRelayStablecoin(i:RelayStablecoinInput,apiKey:string,fetcher=fetch,policy:RelayStablecoinPolicy={}){
- requireThat(apiKey.trim().length>0,'provider API key required')
- const response=await fetcher('https://api.relay.link/quote/v2',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(relayStablecoinRequest(i)),signal:AbortSignal.timeout(20000)})
- if(!response.ok)relayBridgeQuoteError(response.status,await response.json().catch(()=>null))
- return validateRelayStablecoinQuote(await response.json(),i,Date.now(),policy)
+export async function quoteRelayStablecoin(i:RelayStablecoinInput,apiKey:string,fetcher=fetch,policy:RelayStablecoinPolicy={}):Promise<ReturnType<typeof validateRelayStablecoinQuote>>{
+ return pausedBridge()
 }

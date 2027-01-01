@@ -1,3 +1,4 @@
+import {pausedBridge} from './bridge-provider-policy.js'
 ﻿import {getOrderId,type Order} from '@relay-protocol/settlement-sdk'
 import {PublicKey,SystemProgram,TransactionInstruction} from '@solana/web3.js'
 import {SOLANA_TOKEN_PROGRAM_ID as TOKEN_PROGRAM_ID,SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID as ASSOCIATED_TOKEN_PROGRAM_ID} from '../solana-token.js'
@@ -80,14 +81,6 @@ export function validateRelayUsdtQuote(q:any,i:RelayUsdtInput,now=Date.now()){
  }
  return {provider:'relay' as const,orderId,requestId,source:i.source,destination:i.destination,amountUnits:i.amountUnits,receiveUnits:out.expectedAmount,minimumUnits:out.minimumAmount,appFeeUnits:'0',expiresAt:Math.min(now+45000,order.output.deadline*1000),execution}
 }
-export async function quoteRelayUsdt(i:RelayUsdtInput,apiKey:string,fetcher=fetch){
- requireThat(apiKey.trim().length>0,'provider API key required')
- const response=await fetcher('https://api.relay.link/quote/v2',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(relayUsdtRequest(i)),signal:AbortSignal.timeout(20000)})
- if(!response.ok){
-  const failure=await response.json().catch(()=>null)
-  if([400,422].includes(response.status)&&failure?.errorCode==='AMOUNT_TOO_LOW')throw Object.assign(Error('Amount too small.'),{status:422})
-  if(response.status===429)throw Object.assign(Error('Bridge service is busy. Please try again shortly.'),{status:429})
-  throw Object.assign(Error('Bridge service is temporarily unavailable. Please try again.'),{status:503})
- }
- return validateRelayUsdtQuote(await response.json(),i)
+export async function quoteRelayUsdt(i:RelayUsdtInput,apiKey:string,fetcher=fetch):Promise<ReturnType<typeof validateRelayUsdtQuote>>{
+ return pausedBridge()
 }

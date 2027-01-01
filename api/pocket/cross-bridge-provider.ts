@@ -1,4 +1,5 @@
-import {isCeloCashConversion,quoteCeloCashConversion,validateCeloCashConversion} from './cross-bridge-celo-cash-conversion.js'
+import {pausedBridge,supportedLifiPair} from './bridge-provider-policy.js'
+import {validateCeloCashConversion} from './cross-bridge-celo-cash-conversion.js'
 import {crossBridgeSolanaNativeDeposit} from './cross-bridge-solana-native.js'
 import {validateNativeBridgeConversion} from './cross-bridge-evm-conversion.js'
 import {validateXLayerConversion} from './cross-bridge-xlayer-conversion.js'
@@ -119,39 +120,10 @@ export function validateCrossBridgeRelayQuote(q:any,i:CrossBridgeInput,now=Date.
 }
 export async function fetchCrossBridgeRelayReview(i:CrossBridgeInput,apiKey:string,fetcher=fetch,appFee:RelayBridgeAppFee|null=relayBridgeAppFee(),now=Date.now){
  assertCrossBridgeRollout(i.source,i.destination)
- requireThat(apiKey.trim().length>0,'provider API key required')
- const requestedAt=now()
- const response=await fetcher('https://api.relay.link/quote/v2',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(crossBridgeRelayRequest(i,appFee)),signal:AbortSignal.timeout(20000)})
- if(!response.ok){
-  const failure=await response.json().catch(()=>null),inputError=[400,422].includes(response.status)
-  const tooSmall=inputError&&failure?.errorCode==='AMOUNT_TOO_LOW',noRoute=inputError&&failure?.errorCode==='NO_SWAP_ROUTES_FOUND'
-  if(noRoute&&isCeloCashConversion(i)){
-   const swap=await quoteCeloCashConversion(i,requestedAt)
-   const conversion=validateCeloCashConversion(swap,i,requestedAt)
-   const bridgeInput={...i,from:'USDC',amountUnits:conversion.minimumUnits}
-   const bridgeResponse=await fetcher('https://api.relay.link/quote/v2',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(crossBridgeRelayRequest(bridgeInput,appFee)),signal:AbortSignal.timeout(20000)})
-   if(bridgeResponse.ok){
-    const providerQuote={kind:'celo-cash-conversion',swap,bridge:await bridgeResponse.json()}
-    const route=validateCrossBridgeRelayQuote(providerQuote,i,requestedAt,appFee)
-    if(route.expiresAt<=now())throw Error('Bridge quote expired. Review again.')
-    return {providerQuote,route,requestedAt}
-   }
-   if(bridgeResponse.status>=500||bridgeResponse.status===429)throw Object.assign(Error('Funding options are temporarily unavailable.'),{status:bridgeResponse.status,code:'provider_unavailable'})
-   const failure=await bridgeResponse.json().catch(()=>null)
-   if(failure?.errorCode==='AMOUNT_TOO_LOW')throw Object.assign(Error('Amount too small.'),{status:422,code:'amount_too_low'})
-  }
-  const outbound=i.source==='base'&&i.destination==='celo'&&(i.from==='cNGN'||i.from==='USDC')&&i.to==='cNGN'&&i.purpose===undefined
-  const inbound=i.source==='celo'&&i.destination==='base'&&i.from==='cNGN'&&i.to==='USDC'
-  if(noRoute&&(outbound||inbound)){
-   const revenue=lifiBridgeRevenue(BigInt(i.amountUnits))
-   if(appFee&&(!revenue||appFee.bps!==revenue.bps||appFee.recipient.toLowerCase()!==revenue.recipient.toLowerCase()))throw Object.assign(Error('Jumper fee collection is not enabled for this route.'),{status:503,code:'lifi_revenue_unavailable'})
-   return fetchCrossBridgeLifiReview(i,fetcher,now,revenue)
-  }
-  throw Object.assign(Error(tooSmall?'Amount too small.':noRoute?'No route is available for this token pair. Try another token or network.':response.status===429?'Bridge service is busy. Try again shortly.':'This bridge route is currently unavailable.'),{status:tooSmall||noRoute?422:response.status===429?429:503,code:tooSmall?'amount_too_low':noRoute?'route_unavailable':response.status===429?'rate_limited':'provider_unavailable',retryAfter:response.status===429?Math.max(1,Math.min(300,Number(response.headers.get('Retry-After'))||60)):undefined})
- }
- const providerQuote=await response.json(),route=validateCrossBridgeRelayQuote(providerQuote,i,requestedAt,appFee)
- if(route.expiresAt<=now())throw Error('Bridge quote expired. Review again.')
- return {providerQuote,route,requestedAt}
+ if(!supportedLifiPair(i))return pausedBridge()
+ const revenue=lifiBridgeRevenue(BigInt(i.amountUnits))
+ if(appFee&&(!revenue||appFee.bps!==revenue.bps||appFee.recipient.toLowerCase()!==revenue.recipient.toLowerCase()))return pausedBridge()
+ return fetchCrossBridgeLifiReview(i,fetcher,now,revenue)
 }
 
 export async function quoteCrossBridgeRelay(i:CrossBridgeInput,apiKey:string,fetcher=fetch,appFee:RelayBridgeAppFee|null=relayBridgeAppFee()){

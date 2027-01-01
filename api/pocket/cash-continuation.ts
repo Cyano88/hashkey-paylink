@@ -30,11 +30,12 @@ async function readSource(owner:string,kind:string,id:string):Promise<Source|und
 export async function verifiedCashSource(owner:string,wallet:string,chain:'base'|'arc',ref:string,units:string,read=readSource){
  const match=chain==='base'?/^(swap|stable):([a-zA-Z0-9_-]{1,128})$/.exec(ref):null
  if(chain==='base'&&!match)return false
- if(chain==='arc'&&/^0x[a-fA-F0-9]{64}$/.test(ref)){
+ const cctpSource=/^0x[a-fA-F0-9]{64}$/.test(ref)?'base':/^[1-9A-HJ-NP-Za-km-z]{87,88}$/.test(ref)?'solana':null
+ if(chain==='arc'&&cctpSource){
   const {findCirclePocketAction}=await import('../circle-pocket-action-journal.js')
-  const row=await findCirclePocketAction(owner,'pocket:bridge:base:'+ref,'wallet.bridge')
+  const row=await findCirclePocketAction(owner,'pocket:bridge:'+cctpSource+':'+ref,'wallet.bridge')
   const m=row?.metadata
-  return row?.ownerId===owner&&row.status==='completed'&&m?.gatewayFunding==='true'&&m.destination==='arc'&&m.source==='base'&&m.txHash===ref&&
+  return row?.ownerId===owner&&row.status==='completed'&&m?.gatewayFunding==='true'&&m.destination==='arc'&&m.source===cctpSource&&m.txHash===ref&&(cctpSource==='base'||!!m.destinationTxHash)&&
    /^\d{1,10}(?:\.\d{1,6})?$/.test(m.amount||'')&&String(parseUnits(m.amount,6))===units
  }
  const source=await read(owner,match?.[1]??'sol',match?.[2]??ref)

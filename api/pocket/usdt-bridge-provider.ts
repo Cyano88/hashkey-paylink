@@ -1,3 +1,4 @@
+import {assertNoRelayTool} from './bridge-provider-policy.js'
 import {createHmac, timingSafeEqual, randomUUID} from 'node:crypto'
 import {decodeFunctionData, encodeFunctionData, formatUnits, getAddress, pad, parseAbi, parseUnits, type Address, type Hex} from 'viem'
 import {POCKET_USDT_ASSETS} from '../../src/pocket/lib/pocketUsdtAssets.js'
@@ -30,7 +31,8 @@ export type UsdtBridgeQuote = {purpose?:'cash';revenue?:PocketBridgeRevenue;netw
 export function validateUsdtBridgeQuote(data:any,input:{source:UsdtBridgeNetwork;destination:UsdtBridgeNetwork;walletAddress:Address;destinationAddress:Address;amountUnits:bigint;revenue?:PocketBridgeRevenue}) {
   const from=POCKET_USDT_ASSETS[input.source],to=POCKET_USDT_ASSETS[input.destination]
   const a=data?.action,t=data?.transactionRequest,e=data?.estimate
-  if(data?.tool!=='across'||!a||!t||!e||a.fromChainId!==from.chainId||a.toChainId!==to.chainId||t.chainId!==from.chainId
+  assertNoRelayTool(data)
+ if(data?.tool!=='across'||!a||!t||!e||a.fromChainId!==from.chainId||a.toChainId!==to.chainId||t.chainId!==from.chainId
     ||!sameAddress(a.fromToken?.address,from.address)||!sameAddress(a.toToken?.address,to.address)||a.fromToken?.decimals!==6||a.toToken?.decimals!==6
     ||!sameAddress(a.fromAddress,input.walletAddress)||!sameAddress(a.toAddress,input.destinationAddress)||!sameAddress(t.from,input.walletAddress)
     ||!sameAddress(t.to,USDT_BRIDGE_ROUTER)||!sameAddress(e.approvalAddress,USDT_BRIDGE_ROUTER)||BigInt(t.value||'0')!==0n||String(a.fromAmount)!==String(input.amountUnits)

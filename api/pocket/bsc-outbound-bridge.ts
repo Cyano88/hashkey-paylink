@@ -1,3 +1,4 @@
+import {blockRelayWrite,unavailable} from './bridge-provider-policy.js'
 import {bridgeQuoteErrorFields} from './bridge-quote-error.js'
 import {sameBridgeDestination} from '../../src/pocket/lib/pocketBridgeDestination.js'
 import {cashBridgePurpose} from '../../src/pocket/lib/pocketCashBridgePurpose.js'
@@ -49,7 +50,8 @@ export function createBscOutboundService(env:NodeJS.ProcessEnv=process.env,fetch
   return op
  }
  const handler=async(req:Request,res:Response)=>{
-  res.setHeader('Cache-Control','no-store');let claimed:{q:BscOutboundQuote}|undefined
+  res.setHeader('Cache-Control','no-store')
+  if(req.method==='POST'&&blockRelayWrite(req.body?.action))return res.status(503).json(unavailable);let claimed:{q:BscOutboundQuote}|undefined
   try{
    const {userId}=await verifiedPrivyUser(req),action=req.method==='GET'?'capabilities':req.body?.action
    if(!['capabilities','quote','prepare','submit','cancel','status'].includes(action))fail('Unsupported bridge action.',400)

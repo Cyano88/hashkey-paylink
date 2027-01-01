@@ -41,6 +41,7 @@ export function createCrossBridgeSolanaRuntime(ownerId:string,userToken:string,p
   ready();const op=await service.read(ownerId,id)
   if(op.state!=='submitted'||typeof op.signedTransaction!=='string'||typeof op.solanaTransaction!=='string'||typeof op.lastValidBlockHeight!=='number')return op
   const r=await open(op.quoteToken,ownerId,true),tx=validateCrossBridgeSolanaTransaction(r,op.solanaTransaction,op.signedTransaction,true)
+  if(r.route.provider==='relay')return op
   if(!tx.signature||bs58.encode(tx.signature)!==op.sourceHash)return fail()
   const rpc=d.rpc();if(await rpc.getGenesisHash()!==CROSS_BRIDGE_SOLANA_GENESIS)return fail()
   const observed=(await rpc.getSignatureStatuses([op.sourceHash!],{searchTransactionHistory:true})).value[0]

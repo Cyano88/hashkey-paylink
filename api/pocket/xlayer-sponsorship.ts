@@ -246,6 +246,7 @@ export function createXLayerSponsorshipHandler(overrides: Partial<{
         if(!d.reimbursement)throw fail('Outbound bridging is not available yet.',503)
         let q
         try{q=openOutboundBridge(req.body.bridgeQuoteToken,identity.userId)}catch{throw fail('Bridge quote changed. Review the bridge again.',422)}
+        if(!q.lifi)throw fail('This route is temporarily unavailable.',503)
         if(q.fee.walletId!==embedded.id||q.fee.walletAddress.toLowerCase()!==wallet||q.fee.intentId!==possibleId||q.fee.expiresAt<=d.now())throw fail('Bridge quote expired or wallet changed. Review it again.',422)
         const canonical=makeSponsoredBatchRequest({appId:c.appId,walletId:embedded.id,attemptId:q.fee.intentId,expiresAt:q.fee.expiresAt,calls:q.fee.calls})
         if(!isDeepStrictEqual(request,canonical))throw fail('Payment request does not match the approved bridge.')

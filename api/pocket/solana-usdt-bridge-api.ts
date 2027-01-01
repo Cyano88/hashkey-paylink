@@ -1,22 +1,18 @@
+import {cashBridgePurpose} from '../../src/pocket/lib/pocketCashBridgePurpose.js'
+import {unavailable} from './bridge-provider-policy.js'
 import {solanaBridgeWallets} from './solana-external-bridge-wallets.js'
 import {reconcileSolanaExternalBridge} from './solana-external-bridge-settlement.js'
-import {bscRelayRequest} from './bsc-bridge-provider.js'
-import {relayStablecoinRequest} from './xlayer-bridge-provider.js'
-import {xlayerBridgeWalletEligible} from './xlayer-bridge-access.js'
-import {cashBridgePurpose} from '../../src/pocket/lib/pocketCashBridgePurpose.js'
 import type {Request,Response} from 'express'
-import {Connection,PublicKey} from '@solana/web3.js'
-import {formatUnits,parseUnits} from 'viem'
-import {getRpc,loadRelayer} from '../relay-solana.js'
-import {verifiedPrivyUser,readCircleLink,circleLinkKey} from '../privy-circle-link.js'
+import {Connection} from '@solana/web3.js'
+import {formatUnits} from 'viem'
+import {getRpc} from '../relay-solana.js'
+import {verifiedPrivyUser,readCircleLink} from '../privy-circle-link.js'
 import {readDurableJson,queryDurablePostgres,hasRenderDurableStore} from '../render-durable-store.js'
-import {relayUsdtRequest} from './usdt-relay-provider.js'
-import {prepareSolanaUsdtRelayTransaction} from './solana-usdt-relay-transaction.js'
 import {createSolanaUsdtBridgeState,type SolanaUsdtBridgeRecord} from './solana-usdt-bridge-state.js'
 import {reconcileSolanaUsdtSettlement} from './solana-usdt-bridge-settlement.js'
 import {recordCirclePocketAction} from '../circle-pocket-action-journal.js'
 
-export const solanaUsdtBridgeEnabled=()=>process.env.POCKET_SOLANA_USDT_BRIDGE_ENABLED==='true'
+export const solanaUsdtBridgeEnabled=()=>false
 export function solanaUsdtBridgePreview(r:SolanaUsdtBridgeRecord){const q=r.quote;return {
  quote:{...(r.purpose?{purpose:r.purpose}:{}),id:r.id,asset:q.asset,...(['bsc','xlayer'].includes(q.destination)?{rail:q.destination}:{}),source:'solana',destination:q.destination,walletAddress:r.walletAddress,destinationAddress:r.destinationAddress,amount:formatUnits(BigInt(q.amountUnits),6),receive:formatUnits(BigInt(q.receiveUnits),q.destination==='bsc'?18:6),minimumReceive:formatUnits(BigInt(q.minimumUnits),q.destination==='bsc'?18:6),fee:formatUnits(BigInt(q.providerFeeUnits)+BigInt(q.networkFeeUnits),6),total:formatUnits(BigInt(q.totalUnits),6),networkFeeUnits:q.networkFeeUnits,expiresAt:q.expiresAt},
  quoteToken:'solana:'+r.id,challengeId:r.challengeId,txHash:r.signature,sourceConfirmed:r.phase==='source_confirmed',awaitingApproval:r.phase==='awaiting_approval',
@@ -55,32 +51,10 @@ export function createSolanaUsdtBridgeHandler(overrides:Partial<typeof defaultDe
  try{
   if(req.method!=='POST')return res.status(405).json({ok:false,error:'Method not allowed.'})
   const identity=await deps.verifyUser(req),state=deps.state(),body=req.body||{}
-  if(body.action==='quote'){
-   const purpose=cashBridgePurpose(body.purpose,body.destination),external=body.destination==='bsc'||body.destination==='xlayer',asset=body.asset||'USDT'
-   if(!external&&!deps.enabled())return res.status(409).json({ok:false,error:'Solana USDT bridging is not available yet.'})
-   if(body.source!=='solana'||!['base','arbitrum','bsc','xlayer'].includes(body.destination)||!['USDC','USDT'].includes(asset)||!external&&asset!=='USDT'||typeof body.amount!=='string'||!/^\d+(\.\d{1,6})?$/.test(body.amount)||parseUnits(body.amount,6)<=0n)throw Error('Choose a supported route and amount.')
-   const [from,to]=external?await deps.externalWallets(identity.userId,body.destination).then(({from,to})=>[from,to] as const):await Promise.all(['solana',body.destination].map(n=>deps.readLink(circleLinkKey(identity.userId,n,'payment'))))
-   if(external&&(body.destination==='bsc'?process.env.POCKET_BSC_BRIDGE_ENABLED!=='true':process.env.POCKET_XLAYER_BRIDGE_ENABLED!=='true'||asset==='USDT'&&process.env.POCKET_XLAYER_USDT_BRIDGE_ENABLED!=='true'||!xlayerBridgeWalletEligible(to!.circleWalletAddress)))throw Error('This bridge is not available.')
-   if(!from||!to)throw Error('Open both Pocket wallets before bridging.')
-   const route={asset,source:'solana' as const,destination:body.destination as 'base'|'arbitrum'|'bsc'|'xlayer',sender:from.circleWalletAddress,recipient:to.circleWalletAddress,amountUnits:String(parseUnits(body.amount,6))}
-   const apiKey=process.env.RELAY_API_KEY?.trim();if(!apiKey)throw Error('Bridge provider is not configured.')
-   const reply=await fetch('https://api.relay.link/quote/v2',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(body.destination==='bsc'?bscRelayRequest(route):body.destination==='xlayer'?relayStablecoinRequest(route as any):relayUsdtRequest(route as any)),signal:AbortSignal.timeout(20000)})
-   if(!reply.ok)throw Error('Could not refresh the bridge quote.')
-   const quote=await prepareSolanaUsdtRelayTransaction({quote:await reply.json(),route,connection:new Connection(getRpc(),'confirmed'),relayer:loadRelayer(),treasury:new PublicKey(process.env.SOLANA_TREASURY||'')})
-   const record=await state.register({...purpose,ownerId:identity.userId,walletId:from.circleWalletId,walletAddress:from.circleWalletAddress,destinationAddress:to.circleWalletAddress,quote})
-   return res.json({ok:true,...solanaUsdtBridgePreview(record),sufficientBalance:true})
-  }
-  if(!['execute','submit','status','resume','cancel'].includes(body.action)||typeof body.quoteToken!=='string'||!body.quoteToken.startsWith('solana:'))return res.status(400).json({ok:false,error:'Invalid bridge request.'})
-  const id=body.quoteToken.slice(7),r=await state.read(identity.userId,id)
+  if(body.action!=='status'&&body.action!=='cancel')return res.status(503).json(unavailable)
+  if(typeof body.quoteToken!=='string'||!body.quoteToken.startsWith('solana:'))return res.status(400).json({ok:false,error:'Invalid bridge request.'})
+  const id=body.quoteToken.slice(7);await state.read(identity.userId,id)
   if(body.action==='cancel'){const saved=await state.cancelUnsigned(identity.userId,id);if(saved.phase==='cancelled')return res.json({ok:true,status:'cancelled'});return res.json(await recoverSolanaUsdtBridge(identity.userId,id,deps))}
-  if(body.action==='execute'||body.action==='resume'){
-   const [from,to]=['bsc','xlayer'].includes(r.quote.destination)?await deps.externalWallets(identity.userId,r.quote.destination).then(({from,to})=>[from,to] as const):await Promise.all(['solana',r.quote.destination].map(n=>deps.readLink(circleLinkKey(identity.userId,n,'payment'))))
-   if(!from||!to||from.circleWalletId!==r.walletId||from.circleWalletAddress!==r.walletAddress||to.circleWalletAddress.toLowerCase()!==r.destinationAddress.toLowerCase())throw Error('Linked bridge wallets changed.')
-   if(r.quote.expiresAt<=Date.now())throw Error('Bridge quote expired. Check its saved status before retrying.')
-   if(!['quoted','awaiting_approval'].includes(r.phase))throw Error('Bridge is already processing. Check its saved status.')
-   return res.json({ok:true,status:r.phase==='quoted'?'not_submitted':'awaiting_approval',bridgeId:r.id,transaction:r.quote.transaction,challengeId:r.challengeId})
-  }
-  if(body.action==='submit')await state.saveSigned(identity.userId,id,body.transaction)
   return res.json(await recoverSolanaUsdtBridge(identity.userId,id,deps))
  }catch(error){return res.status((error as any)?.status===404?404:409).json({ok:false,error:error instanceof Error?error.message:'Bridge is temporarily unavailable. Your saved transfer is retained.',...((error as any)?.maximumAmountUnits?{maximumAmountUnits:(error as any).maximumAmountUnits}:{})})}
  }

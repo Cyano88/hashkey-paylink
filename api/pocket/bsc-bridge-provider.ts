@@ -1,3 +1,4 @@
+import {pausedBridge} from './bridge-provider-policy.js'
 import {relayBridgeQuoteError} from './bridge-quote-error.js'
 ﻿import {getOrderId,type Order} from '@relay-protocol/settlement-sdk'
 import {PublicKey,SystemProgram,TransactionInstruction} from '@solana/web3.js'
@@ -111,9 +112,6 @@ export function validateBscRelayQuote(q:any,i:BscRelayInput,now=Date.now(),polic
  }
  return {provider:'relay' as const,orderId,requestId,asset:i.asset,source:i.source,destination:i.destination,amountUnits:i.amountUnits,receiveUnits:out.expectedAmount,minimumUnits:out.minimumAmount,appFeeUnits:'0',expiresAt:Math.min(now+45000,order.output.deadline*1000),execution,refundOptions}
 }
-export async function quoteBscRelay(i:BscRelayInput,apiKey:string,fetcher=fetch){
- requireThat(apiKey.trim().length>0,'provider API key required')
- const response=await fetcher('https://api.relay.link/quote/v2',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(bscRelayRequest(i)),signal:AbortSignal.timeout(20000)})
- if(!response.ok)relayBridgeQuoteError(response.status,await response.json().catch(()=>null))
- return validateBscRelayQuote(await response.json(),i,Date.now(),{allowXLayerUsdcRefund:i.source==='bsc'&&i.destination==='xlayer'})
+export async function quoteBscRelay(i:BscRelayInput,apiKey:string,fetcher=fetch):Promise<ReturnType<typeof validateBscRelayQuote>>{
+ return pausedBridge()
 }

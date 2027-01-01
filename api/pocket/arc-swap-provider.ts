@@ -1,3 +1,4 @@
+import {assertNoRelayTool} from './bridge-provider-policy.js'
 import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto'
 import { curatedArcPaymentTokens, isArcPaymentAddress } from '../../src/pocket/lib/pocketArcPaymentAssets.ts'
 import { decodeEventLog, decodeFunctionData, encodeFunctionData, formatUnits, getAddress, isAddress, parseAbi, parseUnits, type Address, type Hex } from 'viem'
@@ -31,6 +32,7 @@ export function swapToken(value: any): ArcSwapToken {
 async function provider(path: string, fetcher = fetch) {
   const response = await fetcher(`${API}${path}`, { headers: process.env.LIFI_API_KEY ? { 'x-lifi-api-key': process.env.LIFI_API_KEY } : {}, signal: AbortSignal.timeout(20_000) })
   const data = await response.json() as any
+  assertNoRelayTool(data)
   if (!response.ok) fail(response.status === 404 ? 'No swap route is available for this pair and amount.' : 'Arc swap quotes are temporarily unavailable.', 503)
   return data
 }
@@ -56,7 +58,7 @@ export function validateArcSwapQuote(data: any, input: { walletAddress: Address;
     || String(action.fromAmount) !== String(input.amountUnits) || !same(tx.to, ARC_SWAP_ROUTER)
     || !same(estimate.approvalAddress, ARC_SWAP_ROUTER) || BigInt(tx.value ?? '0') !== 0n
     || !/^0x(?:[0-9a-f]{2})+$/i.test(tx.data ?? '') || tx.data.length > 50_000
-    || !Array.isArray(data.includedSteps) || data.includedSteps.some((step: any) => !['swap', 'protocol'].includes(step.type) || step.action?.fromChainId !== 5042 || step.action?.toChainId !== 5042)) fail('The provider returned an invalid Arc-only swap route.', 502)
+    || /relay/i.test(String(data.tool)) || !Array.isArray(data.includedSteps) || data.includedSteps.some((step: any) => /relay/i.test(String(step.tool)) || !['swap', 'protocol'].includes(step.type) || step.action?.fromChainId !== 5042 || step.action?.toChainId !== 5042)) fail('The provider returned an invalid Arc-only swap route.', 502)
   const min = BigInt(estimate.toAmountMin), out = BigInt(estimate.toAmount)
   if (min <= 0n || out < min || min * 10_000n < out * 9_950n - 10_000n) fail('The quote exceeded the 0.5% slippage limit.', 502)
   // Verify the router's encoded receiver and minimum, not just the quote metadata.
@@ -79,7 +81,7 @@ export async function quoteArcSwap(input: { ownerId: string; walletId: string; w
   if (!/^\d+(?:\.\d+)?$/.test(input.amount) || input.amount.length > 70 || (input.amount.split('.')[1]?.length ?? 0) > tokenIn.decimals) fail('Enter an amount within the token precision.')
   const amountUnits = parseUnits(input.amount, tokenIn.decimals)
   if (amountUnits <= 0n) fail('Enter a positive swap amount.')
-  const query = new URLSearchParams({ fromChain: '5042', toChain: '5042', fromToken: tokenIn.address, toToken: tokenOut.address, fromAddress: input.walletAddress, toAddress: input.walletAddress, fromAmount: String(amountUnits), slippage: '0.005', integrator: 'hashpaylink' })
+  const query = new URLSearchParams({ denyBridges:'relay', denyExchanges:'relay', fromChain: '5042', toChain: '5042', fromToken: tokenIn.address, toToken: tokenOut.address, fromAddress: input.walletAddress, toAddress: input.walletAddress, fromAmount: String(amountUnits), slippage: '0.005', integrator: 'hashpaylink' })
   const data = await provider(`/quote?${query}`, fetcher)
   const { min, out, tx } = validateArcSwapQuote(data, { ...input, tokenIn, tokenOut, amountUnits })
   const approve = (value: bigint) => ({ target: tokenIn.address, value: 0n, data: encodeFunctionData({ abi: APPROVE, functionName: 'approve', args: [ARC_SWAP_ROUTER, value] }) })

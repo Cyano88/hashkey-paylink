@@ -1,3 +1,4 @@
+import {blockRelayWrite,unavailable} from './bridge-provider-policy.js'
 import {readBridgeSourceFailure,readBridgeSourceSuccess} from './bridge-source-failure.js'
 import {readEvmBridgeDelivery} from './bridge-evm-delivery.js'
 import {bridgeQuoteErrorFields} from './bridge-quote-error.js'
@@ -122,6 +123,7 @@ export function createXLayerBridgeHandler(overrides:Partial<typeof defaults>={})
  }
  const handler=async(req:Request,res:Response)=>{
   res.setHeader('Cache-Control','no-store')
+  if(req.method==='POST'&&blockRelayWrite(req.body?.action))return res.status(503).json(unavailable)
   if(req.method==='POST'&&(req.body?.source==='solana'||String(req.body?.quoteToken||'').startsWith('solana:')))return solanaBridgeHandler(req,res)
   try{
    if(!['GET','POST'].includes(req.method))return res.status(405).json({ok:false,error:'Method not allowed.'})

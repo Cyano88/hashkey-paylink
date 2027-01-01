@@ -1,3 +1,4 @@
+import {assertNoRelayTool} from './bridge-provider-policy.js'
 import {formatUnits,decodeEventLog,decodeFunctionData,type Address,type Hex} from 'viem'
 import {lifiAbi,LIFI_DIAMOND,validateLifiPlan,type LifiOutboundPlan,type LifiDestination} from '../../src/pocket/lib/pocketLifiOutbound.js'
 import {POCKET_USDT_ASSETS} from '../../src/pocket/lib/pocketUsdtAssets.js'
@@ -18,6 +19,7 @@ export async function quoteLifiOutbound(input:{destination:LifiDestination;owner
  const r=await fetcher('https://li.quest/v1/quote?'+params,{headers:process.env.LIFI_API_KEY?{'x-lifi-api-key':process.env.LIFI_API_KEY}:{},signal:AbortSignal.timeout(20000),redirect:'error'}),b=await r.json().catch(()=>null)
  if(r.status===429)deferLifiBridgeQuotes(b,r.headers.get('retry-after'))
  if(!r.ok)lifiBridgeQuoteError(r.status,b,{sourceChainId:196,destinationChainId:target.chainId,sourceToken,destinationToken:target.address,bridge:'layerswap'})
+ assertNoRelayTool(b)
  if(!b?.transactionRequest)fail('Bridge service returned incomplete details. Please try again.')
  const a=b.action,t=b.transactionRequest,e=b.estimate
  if(b.tool!=='layerswap'||a?.fromChainId!==196||a?.toChainId!==target.chainId||!same(a.fromAddress,input.owner)||!same(a.toAddress,input.recipient)||!same(a.fromToken?.address,sourceToken)||!same(a.toToken?.address,target.address)||a.fromToken?.decimals!==6||a.toToken?.decimals!==6||a.fromAmount!==input.amountUnits||e?.fromAmount!==input.amountUnits||!same(e.approvalAddress,LIFI_DIAMOND)||t.chainId!==196||!same(t.from,input.owner)||!same(t.to,LIFI_DIAMOND)||BigInt(t.value)!==0n)fail('This bridge route could not be verified. Try again.')

@@ -1,3 +1,4 @@
+import {unavailable,supportedLifiPair} from './bridge-provider-policy.js'
 import {crossBridgePrivyRequest} from './cross-bridge-privy-runtime.js'
 import {fetchCrossBridgeRelayReview} from './cross-bridge-provider.js'
 import {resolveCrossBridgeWallets} from './cross-bridge-wallets.js'
@@ -33,6 +34,7 @@ export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
    if(['preview','quote','prepare','submit'].includes(action)&&!d.enabled(owner))return res.status(409).json({ok:false,error:'Cross-chain swaps are temporarily unavailable.'})
    if(action==='quote'||action==='preview'){
     const source=crossBridgeNetwork(b.source),destination=crossBridgeNetwork(b.destination),pair=crossBridgePair(source,destination,b.from,b.to)
+    if(!supportedLifiPair({source,destination,from:b.from,to:b.to,purpose:b.purpose}))return res.status(503).json(unavailable)
     if(typeof b.amount!=='string'||!new RegExp('^\\d{1,20}(?:\\.\\d{1,'+pair.tokenIn.decimals+'})?$').test(b.amount))return res.status(400).json({ok:false,error:'Enter a valid amount.'})
     if(b.purpose!==undefined&&(b.purpose!=='cash'||!cashBridgeRoute(source,destination,b.to)))return res.status(400).json({ok:false,error:'Choose a supported cash funding route.'})
     if(action==='preview'){
@@ -42,7 +44,7 @@ export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
      const wallets=await resolveCrossBridgeWallets(owner,source,destination)
      const input={source,destination,from:b.from,to:b.to,amountUnits:String(amountUnits),sender:wallets.source.address,recipient:wallets.destination.address,...(b.purpose==='cash'?{purpose:'cash' as const}:{})}
      const {route}=await fetchCrossBridgeRelayReview(input,process.env.RELAY_API_KEY||'',fetch,relayBridgeAppFee(process.env))
-     const receiveUsdValue=route.provider==='lifi'?route.lifi.receiveUsdValue:route.receiveUsdValue
+     const receiveUsdValue=route.lifi.receiveUsdValue
      return res.json({ok:true,estimate:{source,destination,from:b.from,to:b.to,amount:b.amount,receive:formatUnits(BigInt(route.receiveUnits),pair.tokenOut.decimals),...(receiveUsdValue?{receiveUsdValue}:{}),expiresAt:route.expiresAt}})
     }
     // Privy does not currently offer app-paid gas for the Celo sender.
@@ -55,6 +57,7 @@ export function createCrossBridgeHandler(overrides:Partial<typeof defaults>={}){
     return res.json({ok:true,quote:crossBridgePreview(opened),quoteToken:saved.quoteToken,sufficientBalance:true,...(opened.quote.input.purpose==='cash'&&(opened.quote.walletGasUnits||['xlayer','bsc'].includes(opened.quote.input.source))&&opened.quote.wallets.source.provider==='privy'?{signingRequest:crossBridgePrivyRequest(opened,process.env.PRIVY_APP_ID||process.env.VITE_PRIVY_APP_ID||'')}:{})})
    }
    const token=typeof b.quoteToken==='string'?b.quoteToken:'',review=await d.open(token,owner,{recovery:!['prepare','submit'].includes(action)}),id=review.quote.id
+   if(['prepare','submit','signed'].includes(action)&&review.route.provider!=='lifi')return res.status(503).json(unavailable)
    if(action==='prepare'&&review.quote.input.purpose==='cash'&&review.quote.input.destination==='arc'&&!await d.canFundArc(owner))return res.status(409).json({ok:false,error:'Check your Arc wallet and any pending top-up before adding cash.'})
    if(['prepare','submit'].includes(action)&&review.quote.input.source==='celo'&&review.quote.input.purpose==='cash'&&review.quote.wallets.source.provider==='privy'&&!review.quote.walletGasUnits)
     return res.status(422).json({ok:false,code:'celo_cash_preview_only',error:'Cash top-ups from Celo are currently unavailable.'})

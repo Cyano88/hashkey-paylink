@@ -111,16 +111,8 @@ export function createSolanaUsdtBridgeState(store:SolanaUsdtBridgeStore=durableS
      return {...latest,phase:status.err?'source_failed':'source_confirmed',updatedAt:now()}
     })
    }
-   if(status)return r
-   // An expired blockhash with no observed result stays unresolved. Do not replace
-   // the transaction or invite a second debit based on one RPC's missing history.
-   if(await rpc.getBlockHeight('confirmed')>r.quote.lastValidBlockHeight)return r
-   const signature=await rpc.sendRawTransaction(Buffer.from(r.signedTransaction,'base64'),{skipPreflight:false,maxRetries:2})
-   if(signature!==r.signature)throw Error('Bridge submission returned a different signature.')
-   return store.update(id,current=>{
-    const latest=owned(current,ownerId)
-    return latest.phase==='signed'?{...latest,phase:'submitted',updatedAt:now()}:latest
-   })
+   // Historical Relay signatures may be observed, never rebroadcast.
+   return r
   },
  }
 }

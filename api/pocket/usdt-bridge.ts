@@ -1,3 +1,4 @@
+import {unavailable} from './bridge-provider-policy.js'
 import {readBridgeSourceFailure,readBridgeSourceSuccess} from './bridge-source-failure.js'
 import {readEvmBridgeDelivery} from './bridge-evm-delivery.js'
 import {bridgeQuoteErrorFields} from './bridge-quote-error.js'
@@ -6,7 +7,7 @@ import {inboundBridgeRpcUrl} from './inbound-bridge-networks.js'
 import type {Request,Response} from 'express'
 import {lifiRevenueProven,lifiRevenueMetadata} from './lifi-revenue-evidence.js'
 import {quoteEvmSolanaUsdt,solanaUsdtDestinationEnabled,relayUsdtDepositMatches,readEvmSolanaUsdtDelivery} from './evm-solana-usdt-bridge.js'
-import solanaUsdtBridgeHandler,{listPendingSolanaUsdtBridges,solanaUsdtBridgeEnabled,recoverSolanaUsdtBridge} from './solana-usdt-bridge-api.js'
+import solanaUsdtBridgeHandler,{listPendingSolanaUsdtBridges,recoverSolanaUsdtBridge} from './solana-usdt-bridge-api.js'
 import {createPublicClient,decodeEventLog,formatUnits,parseUnits,getAddress,http,parseAbi,type Hex} from 'viem'
 import {base,arbitrum,mainnet,polygon} from 'viem/chains'
 import {verifiedPrivyUser,circleLinkKey,readCircleLink} from '../privy-circle-link.js'
@@ -38,9 +39,10 @@ export default async function usdtBridgeHandler(req:Request,res:Response){
         const q=openUsdtBridgeQuote(r.metadata!.quoteToken,identity.userId,true)
         return {quote:preview(q),quoteToken:r.metadata!.quoteToken,challengeId:r.metadata?.challengeId,txHash:r.metadata?.txHash}
       })
-      return res.json({ok:true,pending:[...(await listPendingSolanaUsdtBridges(identity.userId)).filter(p=>!['bsc','xlayer'].includes(p.quote.destination)),...pending],solanaSourceEnabled:solanaUsdtBridgeEnabled(),solanaDestinationEnabled:solanaUsdtDestinationEnabled()})
+      return res.json({ok:true,pending:[...(await listPendingSolanaUsdtBridges(identity.userId)).filter(p=>!['bsc','xlayer'].includes(p.quote.destination)),...pending],solanaSourceEnabled:false,solanaDestinationEnabled:false})
     }
     const action=req.body?.action
+    if(action==='quote'&&req.body?.destination==='solana')return res.status(503).json(unavailable)
     if(action==='quote'){
       const source=usdtBridgeNetwork(req.body.source),destination=req.body.destination==='solana'?'solana':usdtBridgeNetwork(req.body.destination)
       if(destination==='solana'&&(!solanaUsdtDestinationEnabled()||source!=='arbitrum'))bridgeError('This Solana bridge route is not available yet.',409)
@@ -58,6 +60,7 @@ export default async function usdtBridgeHandler(req:Request,res:Response){
     }
     if(action!=='execute'&&action!=='status'&&action!=='resume'&&action!=='cancel')bridgeError('Unsupported bridge action.')
     const quoteToken=String(req.body.quoteToken||''),q=openUsdtBridgeQuote(quoteToken,identity.userId,true)
+    if(q.provider!=='across'&&action!=='status'&&action!=='cancel')return res.status(503).json(unavailable)
     const journalKey='pocket:usdt-bridge:'+q.id
     const existing=await findCirclePocketAction(identity.userId,journalKey,ACTION)
     const meta:Record<string,string>={...metadata(q,quoteToken),...(existing?.metadata||{})}

@@ -1,3 +1,4 @@
+import {assertNoRelayTool} from './bridge-provider-policy.js'
 import {decodeFunctionData,encodeFunctionData,parseAbi,type Address,type Hex} from 'viem'
 import type {CrossBridgeInput} from './cross-bridge-provider.js'
 import {crossBridgeAsset} from '../../src/pocket/lib/pocketCrossBridgeAssets.js'
@@ -34,6 +35,7 @@ export type CrossBridgeLifiDetails={transactionId:Hex;providerFeeUnits:string;re
 /** Narrow LI.FI fallback: only the verified Celo cNGN -> Base USDC Squid path.
  * It fails closed if LI.FI changes its route shape, fee model, or call targets. */
 export function validateCrossBridgeLifiQuote(q:CrossBridgeLifiQuote,i:CrossBridgeInput,now=Date.now(),revenue?:PocketBridgeRevenue){
+ assertNoRelayTool(q.response)
  if(i.source==='base'&&i.destination==='celo'&&(i.from==='cNGN'||i.from==='USDC')&&i.to==='cNGN'&&i.purpose===undefined)return validateBaseCeloCngnLifiQuote(q,i,now,revenue)
  const fail=()=>invalid()
  const reviewed=(q.response as any)?.mode==='celo-base-squid'

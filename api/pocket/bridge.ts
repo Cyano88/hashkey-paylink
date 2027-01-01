@@ -70,7 +70,7 @@ export function createPocketBridgeHandler(overrides: Partial<Dependencies> = {})
         const source = network(req.body?.source)
         const destination = network(req.body?.destination)
         const purpose=req.body?.purpose
-        const gatewayFunding=req.body?.gatewayFunding===true&&source==='base'&&destination==='arc'&&!purpose&&!req.body?.funding
+        const gatewayFunding=req.body?.gatewayFunding===true&&(source==='base'||source==='solana')&&destination==='arc'&&!purpose&&!req.body?.funding
         if(purpose!==undefined&&(purpose!=='cash'||destination!=='base'||req.body?.funding))throw Object.assign(new Error('Invalid Cash funding reference.'),{status:400})
         const amount = String(req.body?.amount ?? '').trim()
         parseUsdcAmount(amount)
