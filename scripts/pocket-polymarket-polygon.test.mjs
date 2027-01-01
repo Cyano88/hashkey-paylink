@@ -80,3 +80,14 @@ test('Withdrawal binds signer, destination, deadline and settlement without brid
  assert.equal(result.creditedUnits,'4999000')
  assert.equal(sends,1)
 })
+import {marketTransfer,polygonTestWallet} from '../api/pocket/polymarket-transfer.ts'
+test('Other accounts cannot opt in by setting the rail or enabling a global flag',async()=>{
+ const before=process.env.POCKET_PREDICT_POLYGON
+ try{
+  process.env.POCKET_PREDICT_POLYGON='true'
+  assert.equal(polygonTestWallet(wallet),false)
+  for(const request of [{action:'balances'},{action:'review',amount:'5000000'}]){
+   await assert.rejects(marketTransfer('other',{market,base:wallet,owner:market},{direction:'fund',rail:'polygon',...request},'',''),/Polygon unavailable/)
+  }
+ }finally{if(before===undefined)delete process.env.POCKET_PREDICT_POLYGON;else process.env.POCKET_PREDICT_POLYGON=before}
+})

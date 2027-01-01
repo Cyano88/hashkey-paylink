@@ -9,7 +9,7 @@ const abi=parseAbi(['function paused(address) view returns (bool)','function COL
  'function quoteExactOutputSingle((address,address,uint256,uint24,uint160)) returns (uint256,uint160,uint32,uint256)'])
 const check=(ok:unknown)=>{if(!ok)throw Error('Polygon transfers unavailable')}
 function rpc(){
- const url=process.env.POLYMARKET_RPC_URL
+ const url=process.env.POLYMARKET_RPC_URL?.trim()||process.env.POLYGON_RPC_URL?.trim()
  if(!url?.startsWith('https://'))throw Error('Polygon RPC unavailable')
  return createPublicClient({chain:polygon,transport:http(url,{timeout:5000,retryCount:0})})
 }

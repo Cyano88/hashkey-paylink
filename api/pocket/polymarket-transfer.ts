@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {polygonQuote,polygonBalance,polygonAccount} from './polymarket-polygon.js'
 import {marketBlockTag} from './polymarket-finality.js'
 import {createPublicClient,http,type Address,type Hex} from 'viem'
@@ -40,14 +41,18 @@ async function networks(){
  }))
  last=Date.now()+60000
 }
+// Bound to the authenticated Circle wallet, never to a client-supplied address.
+export function polygonTestWallet(base:Address){
+ return process.env.POCKET_PREDICT_POLYGON!=='false'&&createHash('sha256').update(base.toLowerCase()).digest('hex')==='e0ed7fc852b5c72eb40e097a49cbb24ad4285800d58e817b5ecbf1d9c81bd07b'
+}
 export async function marketTransfer(user:string,a:Account,input:Input,token:string,proof:string){
  if(!requestValid(input))throw Error()
  const fund=input.direction==='fund'
  const api=createFunding(),withdraw=withdrawals()
- const enabled=process.env.POCKET_PREDICT_POLYGON==='true'
+ const enabled=polygonTestWallet(a.base)
  const local=input.rail==='polygon'
  if(local){
-  if(!enabled&&!['balances','status','recheck'].includes(input.action))throw Error('Polygon unavailable')
+  if(!enabled&&!['status','recheck'].includes(input.action))throw Error('Polygon unavailable')
   const linked=await polygonAccount(user,input.action==='balances')
   if(!linked)return {rail:'polygon',needsWallet:enabled,enabled:false,networkReady:false,pusd:await marketBalance(a.market)}
   const {wallet}=linked
