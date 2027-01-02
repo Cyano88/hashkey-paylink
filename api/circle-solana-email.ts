@@ -646,14 +646,15 @@ export default async function handler(req: Request, res: Response) {
       return res.json({ ok: true, ...data })
     }
 
-    if(action==='prepareBusinessBaseWallet'||action==='enrollBusinessBaseWallet'){
+    if(action==='readBusinessBaseWallet'||action==='prepareBusinessBaseWallet'||action==='enrollBusinessBaseWallet'){
       res.setHeader('Cache-Control','no-store')
       const {projectId,userToken}=params
       if(!projectId||typeof projectId!=='string'||projectId.length>80||
          crypto.createHash('sha256').update(projectId).digest('hex')!=='72f5f0a09478b00ca83e133140f30f76c2bd6e55f9f111b27674457124f1c79a'||
-         process.env.POCKET_BUSINESS_WALLET_SETUP_DISABLED==='true'||!userToken||typeof userToken!=='string')return res.status(403).json({ok:false,error:'Business wallet setup unavailable.'})
+         process.env.POCKET_BUSINESS_WALLET_SETUP_DISABLED==='true'||(action!=='readBusinessBaseWallet'&&(!userToken||typeof userToken!=='string')))return res.status(403).json({ok:false,error:'Business wallet setup unavailable.'})
       try{
-        const {prepareBusinessWallet,enrollBaseDestination}=await import('./business-base-destination.js')
+        const {prepareBusinessWallet,enrollBaseDestination,readBusinessWallet}=await import('./business-base-destination.js')
+        if(action==='readBusinessBaseWallet')return res.json({ok:true,...await readBusinessWallet(req,projectId)})
         const result=await (action==='prepareBusinessBaseWallet'?prepareBusinessWallet:enrollBaseDestination)(req,projectId,userToken)
         return res.json({ok:true,...result})
       }catch{return res.status(409).json({ok:false,error:'Could not verify the business wallet.'})}

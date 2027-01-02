@@ -97,3 +97,33 @@ export async function prepareBusinessWallet(req:Request,id:string,userToken:stri
  const intent=await mutateDurableJson<{uuid:string}>(key+':create:'+scope(p),old=>old??{uuid:randomUUID()})
  return {challengeId:await createBusinessWalletChallenge(userToken,ref,intent.uuid)}
 }
+
+// Read the enrolled depositor even before checkout routing is enabled.
+// No creation challenge, client-supplied address, or Personal wallet fallback.
+export async function readBusinessGatewayBalance(address:Address){
+ const url=new URL('/v1/balances','https://gateway-api.circle.com')
+ const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
+  headers:{'Content-Type':'application/json',Accept:'application/json'},
+  body:JSON.stringify({token:'USDC',sources:[{domain:6,depositor:address}]})})
+ ensure(response.ok)
+ const body=await response.json()
+ ensure(body?.token==='USDC'&&Array.isArray(body.balances)&&body.balances.length===1)
+ const row=body.balances[0]
+ ensure(row?.domain===6&&getAddress(row.depositor)===address&&typeof row.balance==='string'&&/^\d{1,30}(?:\.\d{1,6})?$/.test(row.balance))
+ return row.balance as string
+}
+
+export async function readBusinessWallet(req:Request,id:string){
+ const {standaloneBaseBusiness,verifyDeveloperProjectOwner}=await import('./developer-projects.js')
+ const actor=await verifyDeveloperProjectOwner(req,id)
+ const p=await standaloneBaseBusiness(id)
+ ensure(p&&p.owner===actor.ownerId&&p.projectId===actor.id&&
+  createHash('sha256').update(p.owner).digest('hex')==='f4a0a8225e10b5a89114862ddecbd73d63703e01ce4de2be80423263de1cefcc'&&p.profile==='business_'+p.projectId)
+ const store=await readDurableJson<Registry>(key)
+ const d=store?.[scope(p)]
+ if(!d)return {enrolled:false}
+ const [personal,agent]=await links(p)
+ distinct({...p,recipient:d.address},d,personal,agent)
+ const balance=await readBusinessGatewayBalance(d.address).catch(()=>null)
+ return {enrolled:true,balance}
+}

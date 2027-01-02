@@ -40,10 +40,29 @@ const inventory=[{id:'personal',blockchain:'BASE',address:refund},{id:'business'
 assert.equal(proveDestination({...setup,recipient:merchant},personal,null,inventory).address,merchant)
 assert.throws(()=>proveDestination({...setup,recipient:merchant,refundAddress:merchant},personal,null,inventory))
 assert.throws(()=>proveDestination({...setup,recipient:merchant,profile:'other'},personal,null,inventory))
-for(const action of ['prepareBusinessBaseWallet','enrollBusinessBaseWallet']){
+for(const action of ['readBusinessBaseWallet','prepareBusinessBaseWallet','enrollBusinessBaseWallet']){
  const res={setHeader(){},status(code){this.code=code;return this},json(){}}
  await m.default({method:'POST',body:{action,projectId:'unrelated',userToken:'test'}},res)
  assert.equal(res.code,403)
 }
 assert.equal(requests,1)
 console.log('PASS mocked Circle setup, Personal isolation, project gate, legacy eligibility, refund and profile exclusion')
+const {readBusinessGatewayBalance}=await import('../api/business-base-destination.ts')
+const good={domain:6,depositor:merchant,balance:'0.000000'}
+let payload
+globalThis.fetch=async (url,init)=>{
+ assert.equal(String(url),'https://gateway-api.circle.com/v1/balances')
+ assert.deepEqual(JSON.parse(init.body),{token:'USDC',sources:[{domain:6,depositor:merchant}]})
+ return Response.json(payload)
+}
+for(const balance of ['0','0.000000','10.012345']){
+ payload={token:'USDC',balances:[{...good,balance}]}
+ assert.equal(await readBusinessGatewayBalance(merchant),balance)
+}
+for(const balances of [[],[good,good],[{...good,depositor:refund}],[{...good,domain:26}],[{...good,balance:'-2'}],[{...good,balance:0}]]){
+ payload={token:'USDC',balances}
+ await assert.rejects(readBusinessGatewayBalance(merchant))
+}
+payload={token:'USDT',balances:[good]}
+await assert.rejects(readBusinessGatewayBalance(merchant))
+console.log('PASS scoped Gateway balance reads and invalid response rejection')
