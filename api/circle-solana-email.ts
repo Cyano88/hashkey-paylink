@@ -226,6 +226,20 @@ export type CircleUserWallet = {
 }
 
 export async function listCircleUserWallets(userToken: string, chain: string): Promise<CircleUserWallet[]> {
+  const wallets=await listCircleInventory(userToken,chain)
+  return wallets.filter(w=>!w.refId?.startsWith('pocket-biz-'))
+}
+
+export async function createBusinessWalletChallenge(userToken:string,refId:string,idempotencyKey:string){
+  if(!userToken||!/^pocket-biz-[a-f0-9]{32}$/.test(refId))throw Error('Invalid business wallet request.')
+  const result=await circleJson<{challengeId:string}>('/v1/w3s/user/wallets',{
+    method:'POST',userToken,apiKey:circleApiKey({chain:'base'}),
+    body:JSON.stringify({accountType:'SCA',blockchains:['BASE'],idempotencyKey,metadata:[{name:'Pocket Business',refId}]})
+  })
+  if(!result.challengeId)throw Error('Wallet setup incomplete.')
+  return result.challengeId
+}
+export async function listCircleInventory(userToken: string, chain: string): Promise<CircleUserWallet[]> {
   if (!userToken) throw new Error('Missing Circle user token')
   const data = await circleJson<{ wallets: CircleUserWallet[] }>('/v1/w3s/wallets?pageSize=50', {
     method: 'GET',
@@ -246,7 +260,7 @@ export async function readCircleUserWallet(userToken: string, chain: string, wal
       headers: { accept: 'application/json' },
     },
   )
-  return data.wallet ?? null
+  return data.wallet?.refId?.startsWith('pocket-biz-')?null:data.wallet ?? null
 }
 
 export async function verifyCircleSolanaSigningWallet(
@@ -630,6 +644,19 @@ export default async function handler(req: Request, res: Response) {
         }),
       })
       return res.json({ ok: true, ...data })
+    }
+
+    if(action==='prepareBusinessBaseWallet'||action==='enrollBusinessBaseWallet'){
+      res.setHeader('Cache-Control','no-store')
+      const {projectId,userToken}=params
+      if(!projectId||typeof projectId!=='string'||projectId.length>80||
+         crypto.createHash('sha256').update(projectId).digest('hex')!=='72f5f0a09478b00ca83e133140f30f76c2bd6e55f9f111b27674457124f1c79a'||
+         process.env.POCKET_BUSINESS_WALLET_SETUP_DISABLED==='true'||!userToken||typeof userToken!=='string')return res.status(403).json({ok:false,error:'Business wallet setup unavailable.'})
+      try{
+        const {prepareBusinessWallet,enrollBaseDestination}=await import('./business-base-destination.js')
+        const result=await (action==='prepareBusinessBaseWallet'?prepareBusinessWallet:enrollBaseDestination)(req,projectId,userToken)
+        return res.json({ok:true,...result})
+      }catch{return res.status(409).json({ok:false,error:'Could not verify the business wallet.'})}
     }
 
     if (action === 'initializeUser') {

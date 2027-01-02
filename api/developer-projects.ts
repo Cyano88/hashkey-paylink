@@ -1583,6 +1583,31 @@ export async function resolveDeveloperProjectPolicy(
 
 // A previously authenticated selection session grants access only to its own order.
 // Recheck project eligibility without keeping the merchant's API key in that session.
+/** No HTTP exposure. Resolve ownership from the same record used for live eligibility. */
+export async function standaloneBaseBusiness(projectId:string) {
+  const secret=defaults.portalSecret()
+  if(!defaults.hasStore()||secret.length<32)return null
+  const project=(await defaults.read(STORE_KEY))?.projects?.[projectId]
+  return baseBusinessSetupPolicy(projectId,project)
+}
+
+// Owner setup needs no bank account decryption. This is not permission to collect payments.
+export async function baseBusinessSetupPolicy(projectId:string,project:DeveloperProject|undefined){
+  if(!project||project.id!==projectId||!project.ownerId||project.businessPausedAt||project.removal||
+    project.profileCountry!=='NG'||!['usdc','ngn'].includes(project.settlementMode)||
+    project.settlementStatus!=='ready'||projectCheckoutMode(project)!=='human'||
+    !productionCapabilities(project).includes('hosted_checkout')||
+    project.capabilities?.includes('marketplace_payments')||
+    !project.networks?.includes('base')||!project.recipients?.base||
+    !acceptedCheckoutAssets('base',project.acceptedAssets).includes('USDC'))return null
+  if(project.accountType==='individual'){
+    const identity=await readPocketKycLevel(project.ownerId)
+    if(identity.level!=='advanced'||identity.country!=='NG')return null
+  }else if((project.accountType??'business')!=='business'||project.businessVerification?.status!=='approved')return null
+  return {projectId,owner:project.ownerId,profile:projectBuilderProfileId(project),
+    recipient:project.recipients.base,refundAddress:project.refundAddress}
+}
+
 export async function resolveCheckoutSelectionPolicy(projectId:string) {
   const secret=defaults.portalSecret()
   if(!defaults.hasStore()||secret.length<32)return null
